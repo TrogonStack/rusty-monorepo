@@ -190,7 +190,9 @@ impl OAuthCredentialStore {
 #[async_trait]
 impl CredentialStore for OAuthCredentialStore {
     async fn load(&self) -> Result<Option<StoredCredentials>, AuthError> {
-        CredentialAccess::Load.traced(&self.server, self.read()).await
+        CredentialAccess::Load
+            .traced(&self.server, self.read(FallbackReads::Lenient))
+            .await
     }
 
     async fn save(&self, credentials: StoredCredentials) -> Result<(), AuthError> {
@@ -204,8 +206,28 @@ impl CredentialStore for OAuthCredentialStore {
     }
 }
 
+/// How a read treats a failure to read the shared fallback path.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FallbackReads {
+    /// A courtesy: the failure is logged and the slot is taken as empty, so
+    /// that a login or a proxy is not blocked by a path it does not depend on.
+    Lenient,
+    /// The failure is the answer, for a caller that reports what is stored and
+    /// must not call an unreadable slot empty.
+    Strict,
+}
+
 impl OAuthCredentialStore {
-    async fn read(&self) -> Result<Option<StoredCredentials>, AuthError> {
+    /// [`CredentialStore::load`], except that a failure to read the shared
+    /// fallback path is an error rather than an empty slot. For a listing,
+    /// where "logged out" would be a claim the read cannot back.
+    pub async fn load_strict(&self) -> Result<Option<StoredCredentials>, AuthError> {
+        CredentialAccess::Load
+            .traced(&self.server, self.read(FallbackReads::Strict))
+            .await
+    }
+
+    async fn read(&self, fallback_reads: FallbackReads) -> Result<Option<StoredCredentials>, AuthError> {
         // `read_from` is deliberately not reset on the way in. Resetting up
         // front would clear it for reads that then fail, and a read that
         // failed says nothing about where the credential rmcp is still
@@ -223,7 +245,7 @@ impl OAuthCredentialStore {
                 self.read_from.record(None);
                 Ok(None)
             }
-            Ok(None) => self.load_from_fallback().await,
+            Ok(None) => self.load_from_fallback(fallback_reads).await,
             // The primary path answered, so whatever comes of decoding it,
             // nothing is being served from the fallback any more.
             Ok(Some(map)) => {
@@ -344,7 +366,7 @@ impl OAuthCredentialStore {
     /// credential is still sitting at the pre-`machine_id` shared path: it is
     /// safe to read from there, but never to copy, move, or delete, so a hit
     /// here is reported rather than acted on.
-    async fn load_from_fallback(&self) -> Result<Option<StoredCredentials>, AuthError> {
+    async fn load_from_fallback(&self, fallback_reads: FallbackReads) -> Result<Option<StoredCredentials>, AuthError> {
         let Some(fallback) = self.fallback.clone() else {
             self.read_from.record(None);
             return Ok(None);
@@ -363,6 +385,7 @@ impl OAuthCredentialStore {
             // here is this method admitting it could not tell, and clearing
             // the slot on the way out would turn that into a claim that
             // nothing was ever read from the fallback. See `load`.
+            Err(e) if fallback_reads == FallbackReads::Strict => return Err(self.to_auth_error(e)),
             Err(e) => {
                 tracing::debug!(
                     path = %fallback,

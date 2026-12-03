@@ -11,9 +11,10 @@ use crate::commands::mcp::McpContext;
 use crate::exit_code::ExitCode;
 use crate::oauth::store::OAuthCredentialStore;
 use crate::oauth::telemetry::OAuthHttp;
-use crate::oauth::{ensure_credentials_for, EnsureError, EnsureOutcome};
+use crate::oauth::{ensure_credentials_for, EnsureError, EnsureOutcome, Reuse};
 use crate::output::{print_json, OutputFormat};
 use crate::secrets::SecretPath;
+use crate::shell::quote_for_shell;
 use crate::term;
 
 /// Display view over an `OAuthTokenResponse`.
@@ -109,6 +110,9 @@ impl<'a> StoredCredentialsView<'a> {
 #[derive(Subcommand)]
 pub enum AuthCommands {
     /// Run the interactive OAuth flow for a configured MCP server and exit.
+    ///
+    /// Stored credentials that still work are kept. Ones that have expired and
+    /// cannot be refreshed are replaced; `--force` replaces them regardless.
     Login(LoginArgs),
 
     /// Print the stored OAuth credential summary for a configured MCP server.
@@ -128,6 +132,21 @@ pub struct LoginArgs {
     /// under either one; `json` prints only the outcome of the flow.
     #[arg(long, value_enum, default_value_t = OutputFormat::Text)]
     pub output_format: OutputFormat,
+
+    /// Discard whatever is stored and run the flow again, even when the stored
+    /// credentials still work.
+    #[arg(long)]
+    pub force: bool,
+}
+
+impl LoginArgs {
+    fn reuse(&self) -> Reuse {
+        if self.force {
+            Reuse::Discard
+        } else {
+            Reuse::Verify
+        }
+    }
 }
 
 #[derive(Args, Debug, Clone)]
@@ -183,7 +202,7 @@ impl AuthCommands {
 
     pub async fn handle(self, ctx: &McpContext) -> ExitCode {
         match self {
-            AuthCommands::Login(args) => match login(args.output_format, ctx).await {
+            AuthCommands::Login(args) => match login(args.output_format, args.reuse(), ctx).await {
                 Ok(code) => code,
                 Err(e) => emit(e),
             },
@@ -218,7 +237,7 @@ fn emit<E: std::fmt::Display>(e: E) -> ExitCode {
         reason = "This function renders the CLI response or an operator action on its designated stream; tracing must not replace that output"
     )
 )]
-async fn login(format: OutputFormat, ctx: &McpContext) -> Result<ExitCode, AuthError> {
+async fn login(format: OutputFormat, reuse: Reuse, ctx: &McpContext) -> Result<ExitCode, AuthError> {
     let server = ctx.server_name.as_str();
     let where_stored = ctx.backend.describe();
     // No fallback: an explicit login is re-authorizing this machine, so a
@@ -226,7 +245,16 @@ async fn login(format: OutputFormat, ctx: &McpContext) -> Result<ExitCode, AuthE
     // being authorized, or the flow never runs and `cred_path` never gets
     // written.
     let http = OAuthHttp::traced().map_err(EnsureError::from)?;
-    let outcome = ensure_credentials_for(ctx.endpoint()?, server, &ctx.backend, &ctx.cred_path, None, &http).await?;
+    let outcome = ensure_credentials_for(
+        ctx.endpoint()?,
+        server,
+        &ctx.backend,
+        &ctx.cred_path,
+        None,
+        reuse,
+        &http,
+    )
+    .await?;
 
     if format.is_json() {
         #[derive(Serialize)]
@@ -242,6 +270,7 @@ async fn login(format: OutputFormat, ctx: &McpContext) -> Result<ExitCode, AuthE
                 EnsureOutcome::NoAuthRequired => "no_auth_required",
                 EnsureOutcome::AlreadyAuthorized(_) => "already_authorized",
                 EnsureOutcome::Authorized(_) => "authorized",
+                EnsureOutcome::Reauthorized(_) => "reauthorized",
             },
             backend: where_stored,
             path: ctx.cred_path.to_string(),
@@ -259,11 +288,12 @@ async fn login(format: OutputFormat, ctx: &McpContext) -> Result<ExitCode, AuthE
         EnsureOutcome::AlreadyAuthorized(_) => {
             println!(
                 "OAuth credentials already cached for `{server}` in {where_stored}. \
-                 Use `trg mcp auth logout --server {server}` to force re-auth."
+                 Use `trg mcp auth login --server {} --force` to re-authorize anyway.",
+                quote_for_shell(server),
             );
         }
-        EnsureOutcome::Authorized(_) => {
-            // Only this outcome reaches the browser, so only this one lands
+        EnsureOutcome::Authorized(_) | EnsureOutcome::Reauthorized(_) => {
+            // Only these outcomes reach the browser, so only they land
             // directly under the authorize URL the flow wrote to stderr. The
             // other two short-circuit before that and need no separation.
             println!();
@@ -414,7 +444,7 @@ fn present_chars(token: &str) -> String {
     format!("yes ({} chars)", token.chars().count())
 }
 
-fn format_duration(secs: u64) -> String {
+pub(super) fn format_duration(secs: u64) -> String {
     if secs == 0 {
         return "0s".to_string();
     }

@@ -59,3 +59,14 @@ fn an_endpoint_context_hands_its_endpoint_back() {
     let ctx = McpContext::with_endpoint("x".to_string(), backend(), path(), None, profile());
     assert!(ctx.endpoint().is_ok());
 }
+
+/// `list` answers about every server, so it has none to wire and needs no
+/// endpoint.
+#[test]
+fn list_names_no_server_and_needs_no_endpoint() {
+    let command = parse(&["list"]);
+
+    assert_eq!(command.server_name(), None);
+    assert!(!command.needs_endpoint());
+    assert_eq!(parse(&["proxy", "--server", " x "]).server_name(), Some("x"));
+}

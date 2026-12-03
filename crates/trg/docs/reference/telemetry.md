@@ -543,7 +543,7 @@ Attributes in the `trg.*` namespace.
 | `trg.doctor.healthy` | boolean | Every check of a backend diagnosis passed |
 | `trg.exec.env.var.count` | int | Variables in the launched command's environment |
 | `trg.mcp.server.name` | string | The `[mcp.servers.<name>]` entry |
-| `trg.mcp.auth.outcome` | string | `none`, `already_authorized`, `authorized` |
+| `trg.mcp.auth.outcome` | string | `none`, `already_authorized`, `authorized`, `reauthorized` |
 | `trg.mcp.exit.reason` | string | `host_eof`, `remote_closed`, `local_closed` |
 | `trg.mcp.message.direction` | string | `host_to_remote`, `remote_to_host` |
 | `trg.oauth.callback.outcome` | string | `received`, `timeout`, `state_mismatch`, `provider_error` |

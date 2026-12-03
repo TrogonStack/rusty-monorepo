@@ -226,3 +226,17 @@ async fn logout_propagates_a_fallback_read_error_instead_of_reporting_a_clean_lo
 
     assert!(matches!(err, AuthError::Store(_)), "{err}");
 }
+
+fn login_args(force: bool) -> LoginArgs {
+    LoginArgs {
+        server: "github".to_string(),
+        output_format: OutputFormat::Text,
+        force,
+    }
+}
+
+#[test]
+fn login_verifies_what_is_stored_unless_forced() {
+    assert_eq!(login_args(false).reuse(), Reuse::Verify);
+    assert_eq!(login_args(true).reuse(), Reuse::Discard);
+}

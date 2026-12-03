@@ -61,6 +61,7 @@ pub enum AuthOutcome {
     None,
     AlreadyAuthorized,
     Authorized,
+    Reauthorized,
 }
 
 impl AuthOutcome {
@@ -69,6 +70,7 @@ impl AuthOutcome {
             Self::None => "none",
             Self::AlreadyAuthorized => "already_authorized",
             Self::Authorized => "authorized",
+            Self::Reauthorized => "reauthorized",
         }
     }
 }

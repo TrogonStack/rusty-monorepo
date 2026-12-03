@@ -41,5 +41,5 @@ which is a difference in shape and not in exposure. The document also echoes
 the address it was given: `path` and `key`, `ref`, or `secret`, whichever the
 backend is addressed by, never more than one.
 
-`trg mcp auth status` never prints a token under either format. The `json` form
+`trg mcp auth status` and `trg mcp list` never print a token under either format. The `json` form
 carries the same redacted summary the text form describes.

@@ -1109,3 +1109,76 @@ fn loading_is_one_span_that_names_no_path_and_no_literal() {
         Some("unknown_exec_entry")
     );
 }
+
+fn listed(config: &str) -> Vec<ListedMcpServer> {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    write_secure_config(&path, config);
+    list_mcp_servers_at(&path).expect("list").0
+}
+
+#[test]
+fn listing_servers_is_sorted_and_notes_a_static_authorization_header() {
+    let servers = listed(
+        r#"
+[mcp.servers.zeta]
+url = "https://zeta.example.com/mcp"
+
+[mcp.servers.alpha]
+url = "https://alpha.example.com/mcp"
+headers = { authorization = "Bearer abc" }
+"#,
+    );
+
+    let names: Vec<_> = servers.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, ["alpha", "zeta"]);
+    assert!(servers[0].static_authorization);
+    assert!(!servers[1].static_authorization);
+}
+
+#[test]
+fn listing_never_shows_what_a_url_carries_beyond_its_endpoint() {
+    let servers = listed(
+        r#"
+[mcp.servers.a]
+url = "https://user:pw@a.example.com/mcp?api_key=SECRET#frag"
+"#,
+    );
+
+    assert_eq!(servers[0].url, "https://a.example.com/mcp");
+}
+
+#[test]
+fn listing_shows_a_var_in_a_url_as_its_placeholder_and_never_its_value() {
+    let servers = listed(
+        r#"
+[mcp.servers.a]
+url = ["https://h.example.com/", { var = "token" }, "/mcp?k=1"]
+
+[mcp.servers.a.vars]
+token = { env = "TRG_TEST_LISTED_TOKEN" }
+"#,
+    );
+
+    assert_eq!(servers[0].url, "https://h.example.com/${token}/mcp");
+}
+
+#[test]
+fn listing_a_url_that_is_only_a_var_shows_the_placeholder() {
+    let servers = listed(
+        r#"
+[mcp.servers.a]
+url = { var = "endpoint" }
+
+[mcp.servers.a.vars]
+endpoint = "https://h.example.com/sk-live-12345/mcp"
+"#,
+    );
+
+    assert_eq!(servers[0].url, "${endpoint}");
+}
+
+#[test]
+fn listing_a_config_without_servers_is_empty() {
+    assert!(listed("").is_empty());
+}

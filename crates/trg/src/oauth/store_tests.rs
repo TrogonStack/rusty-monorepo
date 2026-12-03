@@ -814,3 +814,13 @@ async fn fallback_is_reachable_reports_a_corrupt_shared_payload_as_still_there()
         "erring toward telling the operator something is there is the safe direction"
     );
 }
+
+#[tokio::test]
+async fn a_strict_load_reports_an_unreadable_fallback_that_a_lenient_load_takes_as_empty() {
+    let fallback = SecretPath::parse("shared").expect("parse");
+    let (backend, store) = store_with_fallback(fallback.clone());
+    fake(&backend).set_get_failure_at(fallback, FakeFailure::Transport);
+
+    assert!(store.load().await.expect("lenient").is_none());
+    assert!(store.load_strict().await.is_err());
+}

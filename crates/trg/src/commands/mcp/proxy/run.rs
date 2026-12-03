@@ -24,7 +24,7 @@ use super::telemetry::{
 use crate::commands::mcp::McpContext;
 use crate::config::ResolvedMcpServer;
 use crate::oauth::telemetry::{auth_error_type, record_error, OAuthHttp, OAuthStep};
-use crate::oauth::{ensure_credentials_for, EnsureError, EnsureOutcome};
+use crate::oauth::{ensure_credentials_for, EnsureError, EnsureOutcome, Reuse};
 use crate::telemetry::ContentCapture;
 
 #[derive(Debug, thiserror::Error)]
@@ -130,6 +130,7 @@ async fn serve(
                 &ctx.backend,
                 &ctx.cred_path,
                 ctx.fallback.as_ref(),
+                Reuse::Accept,
                 &http,
             )
             .await
@@ -153,10 +154,16 @@ async fn serve(
             let remote = StreamableHttpClientTransport::with_client(client, http_conf);
             bridge_stdio_to_remote(remote, session).await
         }
-        EnsureOutcome::AlreadyAuthorized(manager) | EnsureOutcome::Authorized(manager) => {
+        EnsureOutcome::AlreadyAuthorized(manager)
+        | EnsureOutcome::Authorized(manager)
+        | EnsureOutcome::Reauthorized(manager) => {
             info!(server = server_name, "auth: using AuthClient with stored credentials");
             let auth_client = AuthClient::new(reqwest::Client::new(), manager);
-            refresh_access_token(&auth_client, server_name).await;
+            if let Err(e) = refresh_access_token(&auth_client, server_name).await {
+                error!(server = server_name, error = %e, "access token refresh failed");
+                refuse_over_stdio(server_name, &e).await;
+                return Err(e.into());
+            }
             let client = ObservedHttpClient::new(auth_client, session);
             let remote = StreamableHttpClientTransport::with_client(client, http_conf);
             bridge_stdio_to_remote(remote, session).await
@@ -174,13 +181,20 @@ async fn serve(
 
 /// Fetches the access token once up front, refreshing it if it has expired,
 /// so the refresh shows in the trace as its own step rather than inside
-/// whichever request happened to need it first. A failure is left for the
-/// first request to meet, exactly as it would be without this.
-async fn refresh_access_token(client: &AuthClient<reqwest::Client>, server_name: &str) {
+/// whichever request happened to need it first.
+///
+/// A failure ends the proxy instead of being left for the first request to
+/// meet: that request would be refused with a 401, the bridge would die, and
+/// the host would report only that the connection closed. The error names the
+/// command that fixes it when the credential is what failed, and [`refuse_over_stdio`] carries it to the host.
+async fn refresh_access_token(client: &AuthClient<reqwest::Client>, server_name: &str) -> Result<(), EnsureError> {
     let span = OAuthStep::RefreshAccessToken.span(server_name);
-    if let Err(e) = client.get_access_token().instrument(span.clone()).await {
-        record_error(&span, auth_error_type(&e));
-        warn!(server = server_name, error = %e, "access token refresh failed");
+    match client.get_access_token().instrument(span.clone()).await {
+        Ok(_) => Ok(()),
+        Err(e) => {
+            record_error(&span, auth_error_type(&e));
+            Err(EnsureError::for_failed_token(server_name, e))
+        }
     }
 }
 

@@ -1,6 +1,8 @@
 mod auth;
+mod list;
 mod proxy;
 
+pub use list::{list, ListArgs};
 pub use proxy::ProxyArgs;
 
 use std::fmt::Display;
@@ -80,16 +82,21 @@ pub enum McpCommands {
     /// Manage OAuth credentials stored for MCP servers.
     #[command(subcommand)]
     Auth(AuthCommands),
+
+    /// List every configured MCP server and whether it is signed in.
+    List(ListArgs),
 }
 
 impl McpCommands {
-    /// The configured server every `trg mcp` subcommand operates on. `main`
-    /// needs this before it can resolve config, and it lives inside the parsed
-    /// args rather than beside them.
-    pub fn server_name(&self) -> &str {
+    /// The configured server this subcommand operates on. `main` needs this
+    /// before it can resolve config, and it lives inside the parsed args
+    /// rather than beside them. `list` operates on all of them, so it has none
+    /// and is answered by [`list`] without wiring a server.
+    pub fn server_name(&self) -> Option<&str> {
         match self {
-            McpCommands::Proxy(args) => args.server.trim(),
-            McpCommands::Auth(cmd) => cmd.server_name(),
+            McpCommands::Proxy(args) => Some(args.server.trim()),
+            McpCommands::Auth(cmd) => Some(cmd.server_name()),
+            McpCommands::List(_) => None,
         }
     }
 
@@ -101,6 +108,7 @@ impl McpCommands {
         match self {
             McpCommands::Proxy(_) => true,
             McpCommands::Auth(cmd) => cmd.needs_endpoint(),
+            McpCommands::List(_) => false,
         }
     }
 
@@ -111,6 +119,7 @@ impl McpCommands {
                 Err(e) => emit_proxy_err(e),
             },
             McpCommands::Auth(cmd) => cmd.handle(ctx).await,
+            McpCommands::List(_) => unreachable!("`main` answers `list` with `list`, before any server is wired"),
         }
     }
 }
@@ -144,8 +153,8 @@ fn emit_proxy_err(e: ProxyError) -> ExitCode {
 )]
 pub async fn report_startup_failure(command: &McpCommands, error: &dyn Display) -> ExitCode {
     eprintln!("{error}");
-    if matches!(command, McpCommands::Proxy(_)) {
-        refuse_over_stdio(command.server_name(), error).await;
+    if let McpCommands::Proxy(args) = command {
+        refuse_over_stdio(args.server.trim(), error).await;
     }
     ExitCode::Failed
 }
