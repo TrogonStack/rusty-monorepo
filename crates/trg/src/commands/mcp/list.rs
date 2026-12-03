@@ -5,6 +5,9 @@
 //! expired rather than refreshed. `trg mcp auth login` is what finds out
 //! whether an expired one can still be refreshed.
 
+mod constants;
+use constants::UNRESOLVED_URL;
+
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use clap::Args;
@@ -119,8 +122,6 @@ struct Row {
     url: Option<String>,
     state: AuthState,
 }
-
-const UNRESOLVED_URL: &str = "<unresolved>";
 
 pub async fn list(config_path: &std::path::Path, args: &ListArgs) -> ExitCode {
     let (servers, secrets) = match config::list_mcp_servers(config_path) {
