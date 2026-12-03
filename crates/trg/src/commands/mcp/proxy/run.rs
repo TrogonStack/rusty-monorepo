@@ -24,7 +24,7 @@ use super::telemetry::{
 use crate::commands::mcp::McpContext;
 use crate::config::ResolvedMcpServer;
 use crate::oauth::telemetry::{auth_error_type, record_error, OAuthHttp, OAuthStep};
-use crate::oauth::{ensure_credentials_for, EnsureError, EnsureOutcome};
+use crate::oauth::{ensure_credentials_for, EnsureError, EnsureOutcome, Reuse};
 use crate::telemetry::ContentCapture;
 
 #[derive(Debug, thiserror::Error)]
@@ -130,6 +130,7 @@ async fn serve(
                 &ctx.backend,
                 &ctx.cred_path,
                 ctx.fallback.as_ref(),
+                Reuse::Accept,
                 &http,
             )
             .await
@@ -153,7 +154,9 @@ async fn serve(
             let remote = StreamableHttpClientTransport::with_client(client, http_conf);
             bridge_stdio_to_remote(remote, session).await
         }
-        EnsureOutcome::AlreadyAuthorized(manager) | EnsureOutcome::Authorized(manager) => {
+        EnsureOutcome::AlreadyAuthorized(manager)
+        | EnsureOutcome::Authorized(manager)
+        | EnsureOutcome::Reauthorized(manager) => {
             info!(server = server_name, "auth: using AuthClient with stored credentials");
             let auth_client = AuthClient::new(reqwest::Client::new(), manager);
             refresh_access_token(&auth_client, server_name).await;

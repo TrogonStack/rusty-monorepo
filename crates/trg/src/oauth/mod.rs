@@ -8,7 +8,7 @@ pub mod telemetry;
 
 use http::header::AUTHORIZATION;
 use opentelemetry_semantic_conventions::attribute::ERROR_TYPE;
-use rmcp::transport::auth::{AuthError, AuthorizationManager};
+use rmcp::transport::auth::{AuthError, AuthorizationManager, CredentialStore};
 use secrecy::ExposeSecret;
 use tracing::field::Empty;
 use tracing::Instrument;
@@ -18,12 +18,36 @@ use crate::oauth::flow::{run_authorization, FlowConfig, FlowError};
 use crate::oauth::store::{OAuthCredentialStore, StorageFailure};
 use crate::oauth::telemetry::{auth_error_type, record_error, AuthOutcome, OAuthHttp, OAuthStep};
 use crate::secrets::{Backend, SecretPath};
+use crate::shell::quote_for_shell;
 use crate::telemetry::semconv::trg::{MCP_AUTH_OUTCOME, MCP_SERVER_NAME};
 
 pub enum EnsureOutcome {
     NoAuthRequired,
     AlreadyAuthorized(AuthorizationManager),
     Authorized(AuthorizationManager),
+    /// A stored credential was found, could not be used or refreshed, and was
+    /// replaced by running the flow again.
+    Reauthorized(AuthorizationManager),
+}
+
+/// What to do with a credential that is already stored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reuse {
+    /// Trust it. Whether it still works is for the first request to find out.
+    Accept,
+    /// Use it only if it yields an access token, refreshing if it has expired,
+    /// and otherwise replace it by running the flow.
+    Verify,
+    /// Discard it and run the flow.
+    Discard,
+}
+
+/// Whether a stored credential can still produce an access token.
+#[derive(Debug, PartialEq, Eq)]
+enum StoredState {
+    Usable,
+    /// Expired and not refreshable: re-authorizing is the only way forward.
+    Stale,
 }
 
 impl EnsureOutcome {
@@ -32,6 +56,7 @@ impl EnsureOutcome {
             Self::NoAuthRequired => AuthOutcome::None,
             Self::AlreadyAuthorized(_) => AuthOutcome::AlreadyAuthorized,
             Self::Authorized(_) => AuthOutcome::Authorized,
+            Self::Reauthorized(_) => AuthOutcome::Reauthorized,
         }
     }
 }
@@ -50,6 +75,20 @@ pub enum EnsureError {
     #[error("OAuth: {0}")]
     Flow(#[from] FlowError),
 
+    /// The credential is stored but cannot produce an access token, so the
+    /// first request would be refused and the host would only see the
+    /// connection close. Names the command that fixes it.
+    #[error(
+        "OAuth credentials for `{server}` could not be refreshed ({cause}). \
+         Run `trg mcp auth login --server {quoted}` to re-authorize"
+    )]
+    Unusable {
+        server: String,
+        quoted: String,
+        #[source]
+        cause: Box<AuthError>,
+    },
+
     #[error("OAuth completed but credentials are missing from the secrets backend, refusing to start")]
     MissingAfterFlow,
 
@@ -66,6 +105,7 @@ impl EnsureError {
             Self::Storage(_) => "storage_error",
             Self::Auth(error) => auth_error_type(error),
             Self::Flow(error) => error.error_type(),
+            Self::Unusable { .. } => "credentials_unusable",
             Self::MissingAfterFlow => "missing_after_flow",
             Self::NoEndpoint(_) => "no_endpoint",
         }
@@ -78,6 +118,41 @@ fn storage_or(failure: &StorageFailure, err: AuthError) -> EnsureError {
         Some(message) => EnsureError::Storage(message),
         None => EnsureError::Auth(err),
     }
+}
+
+impl EnsureError {
+    pub fn unusable(server: &str, cause: AuthError) -> Self {
+        Self::Unusable {
+            server: server.to_string(),
+            quoted: quote_for_shell(server),
+            cause: Box::new(cause),
+        }
+    }
+}
+
+/// Asks the manager for an access token, which refreshes one that has expired.
+/// Only a credential the provider will no longer honor is `Stale`: any other
+/// failure, such as the network being down, says nothing about the credential
+/// and must not cost the operator a working one.
+async fn stored_state(manager: &AuthorizationManager) -> Result<StoredState, AuthError> {
+    match manager.get_access_token().await {
+        Ok(_) => Ok(StoredState::Usable),
+        Err(AuthError::AuthorizationRequired | AuthError::TokenRefreshRejected(_) | AuthError::TokenExpired) => {
+            Ok(StoredState::Stale)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    expect(
+        debug_remnants,
+        reason = "This function renders the CLI response or an operator action on its designated stream; tracing must not replace that output"
+    )
+)]
+fn announce_stale(server_name: &str) {
+    eprintln!("Stored credentials for `{server_name}` are expired and could not be refreshed; starting login.");
 }
 
 /// Return a ready-to-use `AuthorizationManager` (running the interactive flow
@@ -96,6 +171,12 @@ fn storage_or(failure: &StorageFailure, err: AuthError) -> EnsureError {
 /// the proxy, pass the real fallback so a machine that has not logged in yet
 /// keeps working off the shared path without a forced re-login.
 ///
+/// `reuse` decides what a stored credential is worth. The proxy accepts it as
+/// found and checks it afterward, where it can answer the host. `trg mcp auth
+/// login` verifies it, because "already authorized" is only true if it still
+/// yields an access token, and `--force` discards it. Both of those clear
+/// `cred_path` alone before the flow runs.
+///
 /// The fallback is a read-time courtesy for a grant that already exists, and
 /// it applies to exactly one read: the initial `initialize_from_store` above.
 /// Once that has failed to find an already-authorized credential, every store
@@ -103,12 +184,14 @@ fn storage_or(failure: &StorageFailure, err: AuthError) -> EnsureError {
 /// persisted, is scoped to `cred_path` alone. The `AlreadyAuthorized` path is
 /// untouched, so a machine still on the shared path keeps reading and
 /// refreshing it in place.
+#[allow(clippy::too_many_arguments)]
 pub async fn ensure_credentials_for(
     profile: &ResolvedMcpServer,
     server_name: &str,
     backend: &Backend,
     cred_path: &SecretPath,
     fallback: Option<&SecretPath>,
+    reuse: Reuse,
     http: &OAuthHttp,
 ) -> Result<EnsureOutcome, EnsureError> {
     let span = tracing::info_span!(
@@ -118,7 +201,7 @@ pub async fn ensure_credentials_for(
         { MCP_AUTH_OUTCOME } = Empty,
         { ERROR_TYPE } = Empty,
     );
-    let result = ensure(profile, server_name, backend, cred_path, fallback, http)
+    let result = ensure(profile, server_name, backend, cred_path, fallback, reuse, http)
         .instrument(span.clone())
         .await;
     match &result {
@@ -136,6 +219,7 @@ async fn ensure(
     backend: &Backend,
     cred_path: &SecretPath,
     fallback: Option<&SecretPath>,
+    reuse: Reuse,
     http: &OAuthHttp,
 ) -> Result<EnsureOutcome, EnsureError> {
     if profile.http_headers.contains_key(&AUTHORIZATION) {
@@ -174,12 +258,29 @@ async fn ensure(
     let failure = store.failure();
     manager.set_credential_store(store);
 
-    if manager
+    let stored = manager
         .initialize_from_store()
         .await
-        .map_err(|e| storage_or(&failure, e))?
-    {
-        return Ok(EnsureOutcome::AlreadyAuthorized(manager));
+        .map_err(|e| storage_or(&failure, e))?;
+    let stale = match (stored, reuse) {
+        (true, Reuse::Accept) => return Ok(EnsureOutcome::AlreadyAuthorized(manager)),
+        (true, Reuse::Verify) => match stored_state(&manager).await.map_err(|e| storage_or(&failure, e))? {
+            StoredState::Usable => return Ok(EnsureOutcome::AlreadyAuthorized(manager)),
+            StoredState::Stale => {
+                announce_stale(server_name);
+                true
+            }
+        },
+        (true, Reuse::Discard) | (false, _) => false,
+    };
+
+    // Discarding only ever touches `cred_path`, through a store with no
+    // fallback: a credential at the shared path belongs to every machine
+    // reading it, and this machine re-authorizing must not sign them out.
+    if stored && reuse != Reuse::Accept {
+        let store = OAuthCredentialStore::new(backend.clone(), cred_path.clone(), server_name, None);
+        let failure = store.failure();
+        store.clear().await.map_err(|e| storage_or(&failure, e))?;
     }
 
     // Past this point we are minting a brand new grant, not reading an
@@ -217,7 +318,11 @@ async fn ensure(
     {
         return Err(EnsureError::MissingAfterFlow);
     }
-    Ok(EnsureOutcome::Authorized(manager))
+    Ok(if stale {
+        EnsureOutcome::Reauthorized(manager)
+    } else {
+        EnsureOutcome::Authorized(manager)
+    })
 }
 
 #[cfg(test)]
