@@ -421,6 +421,80 @@ fn list_exec_names_at(path: &Path) -> Result<Vec<String>, ConfigError> {
     Ok(names)
 }
 
+/// One `[mcp.servers.<name>]` entry as `trg mcp list` shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListedMcpServer {
+    pub name: String,
+    /// The endpoint without userinfo, query or fragment, which is where a
+    /// credential written into a URL would sit. `None` when working it out
+    /// would need a secrets backend or an unset environment variable, neither
+    /// of which a listing reaches for.
+    pub url: Option<String>,
+    /// The `[secrets.backends]` entry holding this server's OAuth credentials.
+    pub secrets: Option<String>,
+    /// A header named `Authorization` is configured, so OAuth is never used.
+    pub static_authorization: bool,
+}
+
+/// Every `[mcp.servers.<name>]` entry, sorted by name, with the
+/// `[secrets]` section the entries name their backends from.
+///
+/// An absent `[mcp]` table is an empty list rather than
+/// [`ConfigError::NoMcpServers`], for the reason [`list_exec_names`] gives.
+pub fn list_mcp_servers(path: &Path) -> Result<(Vec<ListedMcpServer>, SecretsSection), ConfigError> {
+    traced_load(|| list_mcp_servers_at(path, &|name| std::env::var(name).ok()))
+}
+
+fn list_mcp_servers_at(
+    path: &Path,
+    environment: &impl Fn(&str) -> Option<String>,
+) -> Result<(Vec<ListedMcpServer>, SecretsSection), ConfigError> {
+    let text = std::fs::read_to_string(path).map_err(|e| read_error(path, e))?;
+    let root: FileRoot = toml::from_str(&text)?;
+    let secrets = root.secrets.unwrap_or_default();
+    secrets.resolve_mirrors()?;
+    secrets.check_named()?;
+    check_signers(root.git.as_ref(), &secrets)?;
+
+    let mut listed = Vec::new();
+    for (name, raw) in root.mcp.map(|m| m.servers).unwrap_or_default() {
+        let entry = raw.into_resolved(&name, &secrets)?;
+        listed.push(ListedMcpServer {
+            url: displayable_url(&entry, environment),
+            secrets: entry.secrets.clone(),
+            static_authorization: entry
+                .headers
+                .iter()
+                .flat_map(HashMap::keys)
+                .any(|header| header.eq_ignore_ascii_case("authorization")),
+            name,
+        });
+    }
+    listed.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok((listed, secrets))
+}
+
+fn displayable_url(entry: &McpServerEntry, environment: &impl Fn(&str) -> Option<String>) -> Option<String> {
+    let nothing_fetched = FetchedSecrets::new();
+    let vars: HashMap<String, String> = entry
+        .vars
+        .iter()
+        .flatten()
+        .filter_map(|(key, source)| {
+            source
+                .resolve_with_env(&nothing_fetched, environment)
+                .ok()
+                .map(|value| (key.clone(), value))
+        })
+        .collect();
+    let mut url = reqwest::Url::parse(entry.url.resolve(&vars).ok()?.trim()).ok()?;
+    let _ = url.set_username("");
+    let _ = url.set_password(None);
+    url.set_query(None);
+    url.set_fragment(None);
+    Some(url.to_string())
+}
+
 /// The `[secrets]` section on its own.
 ///
 /// `load_mcp` refuses a config without `[mcp.servers]`, which is the right

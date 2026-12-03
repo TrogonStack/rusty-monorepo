@@ -442,7 +442,7 @@ fn present_chars(token: &str) -> String {
     format!("yes ({} chars)", token.chars().count())
 }
 
-fn format_duration(secs: u64) -> String {
+pub(super) fn format_duration(secs: u64) -> String {
     if secs == 0 {
         return "0s".to_string();
     }

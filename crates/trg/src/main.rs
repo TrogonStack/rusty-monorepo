@@ -38,8 +38,8 @@ enum WireError {
 /// load. So the commands that only touch stored credentials stop before the
 /// fetch: an unreachable backend takes the proxy down without also taking down
 /// the command that recovers from it.
-async fn wire_mcp(config_path: &Path, command: &McpCommands) -> Result<McpContext, Box<WireError>> {
-    let server_name = command.server_name().to_string();
+async fn wire_mcp(config_path: &Path, server_name: &str, command: &McpCommands) -> Result<McpContext, Box<WireError>> {
+    let server_name = server_name.to_string();
     let pending = config::load_mcp(config_path, &server_name).map_err(WireError::from)?;
     let registry = Registry::new(pending.secrets.clone());
 
@@ -171,9 +171,15 @@ async fn run(cli: Cli, command_identity: trg::telemetry::CommandIdentity) -> Exi
             Commands::Ai { command } => match command {
                 AiCommands::Skills { command } => Outcome::Exit(command.handle(&fs)),
             },
-            Commands::Mcp { command } => Outcome::Exit(match wire_mcp(config_path, &command).await {
-                Ok(ctx) => command.handle(&ctx).await,
-                Err(e) => report_startup_failure(&command, &e).await,
+            Commands::Mcp { command } => Outcome::Exit(match command.server_name().map(str::to_owned) {
+                Some(server_name) => match wire_mcp(config_path, &server_name, &command).await {
+                    Ok(ctx) => command.handle(&ctx).await,
+                    Err(e) => report_startup_failure(&command, &e).await,
+                },
+                None => match command {
+                    McpCommands::List(args) => trg::commands::mcp::list(config_path, &args).await,
+                    _ => unreachable!("only `list` has no server"),
+                },
             }),
             Commands::Secret { command } => Outcome::Exit(match wire_secrets(config_path) {
                 Ok(registry) => command.handle(&registry).await,

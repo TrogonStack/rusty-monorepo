@@ -86,9 +86,37 @@ security find-generic-password -s "trg MCP Credentials" -a linear
 The secret itself is the JSON-encoded `StoredCredentials` payload.
 `security` prints metadata only, not the secret, unless you add `-w`.
 
-## 5. Re-auth or wipe credentials
+## 5. See every server at once
 
-Token expired without a refresh token, or you want to switch accounts:
+```sh
+trg mcp list
+```
+
+Prints each `[mcp.servers.<name>]` with its URL and sign-in state: `no auth`
+(a static `Authorization` header is configured), `logged out`,
+`valid (expires in 50m)`, `expired (refresh token present)` or `expired`. It
+reads only what is stored; no request reaches the provider, so an expired
+token is reported rather than refreshed. A server whose credential cannot be
+read shows the error on its own row and the rest still list. Query strings,
+userinfo and tokens are never printed. Add `--output-format json` for a
+machine-readable form.
+
+## 6. Re-auth or wipe credentials
+
+When a stored token has expired and cannot be refreshed, `trg mcp auth login`
+notices, says so, discards the stale credential and runs the browser flow
+again. When the stored token still works it stops with "already authorized".
+To redo the flow regardless, for example to switch accounts:
+
+```sh
+trg mcp auth login --server linear --force
+```
+
+`trg mcp proxy` does not start a browser flow of its own in that case. If it
+cannot get a usable access token it stops, tells the host over stdio, and
+names `trg mcp auth login --server linear` as the fix.
+
+To only remove credentials:
 
 ```sh
 trg mcp auth logout --server linear

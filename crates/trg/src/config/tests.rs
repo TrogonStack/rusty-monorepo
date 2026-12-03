@@ -1109,3 +1109,67 @@ fn loading_is_one_span_that_names_no_path_and_no_literal() {
         Some("unknown_exec_entry")
     );
 }
+
+fn listed(config: &str, environment: &impl Fn(&str) -> Option<String>) -> Vec<ListedMcpServer> {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    write_secure_config(&path, config);
+    list_mcp_servers_at(&path, environment).expect("list").0
+}
+
+#[test]
+fn listing_servers_is_sorted_and_notes_a_static_authorization_header() {
+    let servers = listed(
+        r#"
+[mcp.servers.zeta]
+url = "https://zeta.example.com/mcp"
+
+[mcp.servers.alpha]
+url = "https://alpha.example.com/mcp"
+headers = { authorization = "Bearer abc" }
+"#,
+        &|_| None,
+    );
+
+    let names: Vec<_> = servers.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, ["alpha", "zeta"]);
+    assert!(servers[0].static_authorization);
+    assert!(!servers[1].static_authorization);
+}
+
+#[test]
+fn listing_never_shows_what_a_url_carries_beyond_its_endpoint() {
+    let servers = listed(
+        r#"
+[mcp.servers.a]
+url = "https://user:pw@a.example.com/mcp?api_key=SECRET#frag"
+"#,
+        &|_| None,
+    );
+
+    assert_eq!(servers[0].url.as_deref(), Some("https://a.example.com/mcp"));
+}
+
+#[test]
+fn listing_resolves_an_env_var_url_and_gives_up_on_an_unset_one() {
+    let config = r#"
+[mcp.servers.a]
+url = [{ var = "host" }, "/mcp"]
+
+[mcp.servers.a.vars]
+host = { env = "TRG_TEST_HOST" }
+"#;
+
+    let set = listed(config, &|name| {
+        (name == "TRG_TEST_HOST").then(|| "https://h.example.com".to_string())
+    });
+    let unset = listed(config, &|_| None);
+
+    assert_eq!(set[0].url.as_deref(), Some("https://h.example.com/mcp"));
+    assert_eq!(unset[0].url, None);
+}
+
+#[test]
+fn listing_a_config_without_servers_is_empty() {
+    assert!(listed("", &|_| None).is_empty());
+}
