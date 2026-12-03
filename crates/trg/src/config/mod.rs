@@ -425,11 +425,9 @@ fn list_exec_names_at(path: &Path) -> Result<Vec<String>, ConfigError> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListedMcpServer {
     pub name: String,
-    /// The endpoint without userinfo, query or fragment, which is where a
-    /// credential written into a URL would sit. `None` when working it out
-    /// would need a secrets backend or an unset environment variable, neither
-    /// of which a listing reaches for.
-    pub url: Option<String>,
+    /// The configured URL without userinfo, query or fragment, and with every
+    /// var reference left as `${name}`: nothing is resolved for display.
+    pub url: String,
     /// The `[secrets.backends]` entry holding this server's OAuth credentials.
     pub secrets: Option<String>,
     /// A header named `Authorization` is configured, so OAuth is never used.
@@ -442,13 +440,10 @@ pub struct ListedMcpServer {
 /// An absent `[mcp]` table is an empty list rather than
 /// [`ConfigError::NoMcpServers`], for the reason [`list_exec_names`] gives.
 pub fn list_mcp_servers(path: &Path) -> Result<(Vec<ListedMcpServer>, SecretsSection), ConfigError> {
-    traced_load(|| list_mcp_servers_at(path, &|name| std::env::var(name).ok()))
+    traced_load(|| list_mcp_servers_at(path))
 }
 
-fn list_mcp_servers_at(
-    path: &Path,
-    environment: &impl Fn(&str) -> Option<String>,
-) -> Result<(Vec<ListedMcpServer>, SecretsSection), ConfigError> {
+fn list_mcp_servers_at(path: &Path) -> Result<(Vec<ListedMcpServer>, SecretsSection), ConfigError> {
     let text = std::fs::read_to_string(path).map_err(|e| read_error(path, e))?;
     let root: FileRoot = toml::from_str(&text)?;
     let secrets = root.secrets.unwrap_or_default();
@@ -460,7 +455,7 @@ fn list_mcp_servers_at(
     for (name, raw) in root.mcp.map(|m| m.servers).unwrap_or_default() {
         let entry = raw.into_resolved(&name, &secrets)?;
         listed.push(ListedMcpServer {
-            url: displayable_url(&entry, environment),
+            url: displayable_url(&entry),
             secrets: entry.secrets.clone(),
             static_authorization: entry
                 .headers
@@ -474,25 +469,23 @@ fn list_mcp_servers_at(
     Ok((listed, secrets))
 }
 
-fn displayable_url(entry: &McpServerEntry, environment: &impl Fn(&str) -> Option<String>) -> Option<String> {
-    let nothing_fetched = FetchedSecrets::new();
-    let vars: HashMap<String, String> = entry
-        .vars
-        .iter()
-        .flatten()
-        .filter_map(|(key, source)| {
-            source
-                .resolve_with_env(&nothing_fetched, environment)
-                .ok()
-                .map(|value| (key.clone(), value))
-        })
-        .collect();
-    let mut url = reqwest::Url::parse(entry.url.resolve(&vars).ok()?.trim()).ok()?;
-    let _ = url.set_username("");
-    let _ = url.set_password(None);
-    url.set_query(None);
-    url.set_fragment(None);
-    Some(url.to_string())
+/// The URL as configured, with a reference to a var left as `${name}` rather
+/// than looked up, so that a value fetched from the environment or a secrets
+/// backend, which may sit anywhere in the path, never reaches a listing. What
+/// could carry a credential on its own, userinfo, query and fragment, is cut.
+fn displayable_url(entry: &McpServerEntry) -> String {
+    let template = entry.url.unexpanded();
+    let template = template.trim();
+    let (scheme, rest) = template.split_once("://").map_or(("", template), |(s, r)| (s, r));
+    let rest = rest.split(['?', '#']).next().unwrap_or_default();
+    let (authority, path) = rest.split_once('/').map_or((rest, ""), |(a, p)| (a, p));
+    let host = authority.rsplit('@').next().unwrap_or_default();
+    let separator = if scheme.is_empty() { "" } else { "://" };
+    if path.is_empty() && !rest.contains('/') {
+        format!("{scheme}{separator}{host}")
+    } else {
+        format!("{scheme}{separator}{host}/{path}")
+    }
 }
 
 /// The `[secrets]` section on its own.

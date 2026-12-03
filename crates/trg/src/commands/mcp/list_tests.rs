@@ -89,7 +89,7 @@ async fn a_stored_credential_is_read_from_the_backend_without_being_printed() {
     assert_eq!(state, AuthState::Expired { refresh_token: true });
     let rows = [Row {
         name: "weather".to_string(),
-        url: Some("https://example.com/mcp".to_string()),
+        url: "https://example.com/mcp".to_string(),
         state,
     }];
     let rendered = format!(
@@ -117,10 +117,10 @@ async fn an_empty_backend_is_logged_out() {
     assert_eq!(stored_state(backend, "weather", NOW).await, AuthState::LoggedOut);
 }
 
-fn row(name: &str, url: Option<&str>, state: AuthState) -> Row {
+fn row(name: &str, url: &str, state: AuthState) -> Row {
     Row {
         name: name.to_string(),
-        url: url.map(str::to_string),
+        url: url.to_string(),
         state,
     }
 }
@@ -128,13 +128,13 @@ fn row(name: &str, url: Option<&str>, state: AuthState) -> Row {
 #[test]
 fn the_table_aligns_its_columns_and_keeps_going_past_a_row_that_errored() {
     let rows = [
+        row("observability", "https://mcp.example.com/api", AuthState::LoggedOut),
         row(
-            "observability",
-            Some("https://mcp.example.com/api"),
-            AuthState::LoggedOut,
+            "x",
+            "${host}/mcp",
+            AuthState::Unreadable("backend unreachable".to_string()),
         ),
-        row("x", None, AuthState::Unreadable("backend unreachable".to_string())),
-        row("static", Some("https://s.example.com/"), AuthState::NoAuth),
+        row("static", "https://s.example.com/", AuthState::NoAuth),
     ];
 
     let table = table(&rows);
@@ -144,7 +144,7 @@ fn the_table_aligns_its_columns_and_keeps_going_past_a_row_that_errored() {
         "\
 NAME           URL                          AUTH
 observability  https://mcp.example.com/api  logged out
-x              <unresolved>                 error: backend unreachable
+x              ${host}/mcp                  error: backend unreachable
 static         https://s.example.com/       no auth"
     );
 }
@@ -152,19 +152,15 @@ static         https://s.example.com/       no auth"
 #[test]
 fn the_json_document_carries_the_state_of_each_server() {
     let rows = [
-        row(
-            "a",
-            Some("https://a.example.com/"),
-            AuthState::Valid { expires_in: Some(90) },
-        ),
+        row("a", "https://a.example.com/", AuthState::Valid { expires_in: Some(90) }),
         row(
             "b",
-            Some("https://b.example.com/"),
+            "https://b.example.com/",
             AuthState::Expired { refresh_token: true },
         ),
-        row("c", None, AuthState::Unreadable("boom".to_string())),
-        row("d", Some("https://d.example.com/"), AuthState::NoAuth),
-        row("e", Some("https://e.example.com/"), AuthState::LoggedOut),
+        row("c", "https://c.example.com/", AuthState::Unreadable("boom".to_string())),
+        row("d", "https://d.example.com/", AuthState::NoAuth),
+        row("e", "https://e.example.com/", AuthState::LoggedOut),
     ];
 
     let value = serde_json::to_value(document(&rows)).expect("json");
@@ -174,9 +170,44 @@ fn the_json_document_carries_the_state_of_each_server() {
         json!({ "servers": [
             { "name": "a", "url": "https://a.example.com/", "auth": "valid", "expires_in_seconds": 90 },
             { "name": "b", "url": "https://b.example.com/", "auth": "expired", "refresh_token_present": true },
-            { "name": "c", "auth": "error", "error": "boom" },
+            { "name": "c", "url": "https://c.example.com/", "auth": "error", "error": "boom" },
             { "name": "d", "url": "https://d.example.com/", "auth": "no_auth" },
             { "name": "e", "url": "https://e.example.com/", "auth": "logged_out" },
         ] })
     );
+}
+
+#[test]
+fn a_value_behind_a_var_in_the_url_reaches_neither_the_table_nor_the_json() {
+    let dir = tempfile::tempdir().expect("dir");
+    let path = dir.path().join("config.toml");
+    std::fs::write(
+        &path,
+        r#"
+[mcp.servers.a]
+url = ["https://h.example.com/", { var = "token" }, "/mcp"]
+
+[mcp.servers.a.vars]
+token = "sk-live-12345"
+"#,
+    )
+    .expect("write");
+    let (servers, _) = config::list_mcp_servers(&path).expect("list");
+    let rows: Vec<Row> = servers
+        .into_iter()
+        .map(|server| Row {
+            name: server.name,
+            url: server.url,
+            state: AuthState::LoggedOut,
+        })
+        .collect();
+
+    let rendered = format!(
+        "{}{}",
+        table(&rows),
+        serde_json::to_string(&document(&rows)).expect("json")
+    );
+
+    assert!(rendered.contains("https://h.example.com/${token}/mcp"), "{rendered}");
+    assert!(!rendered.contains("sk-live-12345"), "{rendered}");
 }

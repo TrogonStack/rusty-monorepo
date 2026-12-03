@@ -1054,6 +1054,19 @@ pub enum VarTemplate {
 }
 
 impl VarTemplate {
+    /// The template as written, each reference shown as `${name}`. Nothing is
+    /// looked up, so no value from `vars` or a secrets backend can appear in it.
+    pub fn unexpanded(&self) -> String {
+        let piece = |segment: &Segment| match segment {
+            Segment::Literal(text) => text.clone(),
+            Segment::Ref(VarRef { var }) => format!("${{{var}}}"),
+        };
+        match self {
+            VarTemplate::Single(segment) => piece(segment),
+            VarTemplate::Segments(segments) => segments.iter().map(piece).collect(),
+        }
+    }
+
     pub fn resolve(&self, vars: &HashMap<String, String>) -> Result<String, VarResolveError> {
         match self {
             VarTemplate::Single(s) => s.resolve(vars),

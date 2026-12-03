@@ -132,3 +132,52 @@ fn an_unusable_credential_names_the_command_that_fixes_it() {
 fn reauthorized_is_its_own_outcome() {
     assert_eq!(AuthOutcome::Reauthorized.as_str(), "reauthorized");
 }
+
+async fn seed_raw(backend: &Backend, path: &SecretPath, raw: &str) {
+    let mut map = crate::secrets::SecretMap::new();
+    map.insert(
+        crate::secrets::SecretKey::parse(crate::oauth::store::CREDENTIALS_KEY).expect("key"),
+        SecretString::from(raw.to_string()),
+    );
+    backend.set(path, &map).await.expect("seed");
+}
+
+#[tokio::test]
+async fn a_malformed_stored_credential_blocks_a_read_but_not_clearing_the_primary_path() {
+    let backend = Backend::Fake(FakeBackend::new());
+    let path = SecretPath::parse("mcp/laptop/weather").expect("path");
+    let shared = SecretPath::parse("mcp/weather").expect("shared");
+    seed_raw(&backend, &path, "{ not json").await;
+    seed_token(&backend, &shared, now(), 3600, true).await;
+    let mut manager = manager_over(&backend, &path).await;
+    assert!(manager.initialize_from_store().await.is_err(), "the read must fail");
+
+    clear_primary(&backend, &path, "weather").await.expect("clear");
+
+    assert!(backend.get(&path).await.expect("get").is_none());
+    assert!(
+        backend.get(&shared).await.expect("get").is_some(),
+        "shared path is kept"
+    );
+}
+
+#[test]
+fn a_token_that_failed_for_another_reason_does_not_blame_the_credential() {
+    let error = EnsureError::for_failed_token("weather", AuthError::InternalError("network down".to_string()));
+
+    let message = error.to_string();
+
+    assert!(
+        message.contains("could not refresh access token for `weather`"),
+        "{message}"
+    );
+    assert!(!message.contains("trg mcp auth login"), "{message}");
+    assert_eq!(error.error_type(), "token_unavailable");
+}
+
+#[test]
+fn a_rejected_credential_is_still_unusable() {
+    let error = EnsureError::for_failed_token("weather", AuthError::TokenExpired);
+
+    assert_eq!(error.error_type(), "credentials_unusable");
+}

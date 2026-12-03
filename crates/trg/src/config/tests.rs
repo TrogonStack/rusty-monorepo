@@ -1110,11 +1110,11 @@ fn loading_is_one_span_that_names_no_path_and_no_literal() {
     );
 }
 
-fn listed(config: &str, environment: &impl Fn(&str) -> Option<String>) -> Vec<ListedMcpServer> {
+fn listed(config: &str) -> Vec<ListedMcpServer> {
     let dir = tempdir().unwrap();
     let path = dir.path().join("config.toml");
     write_secure_config(&path, config);
-    list_mcp_servers_at(&path, environment).expect("list").0
+    list_mcp_servers_at(&path).expect("list").0
 }
 
 #[test]
@@ -1128,7 +1128,6 @@ url = "https://zeta.example.com/mcp"
 url = "https://alpha.example.com/mcp"
 headers = { authorization = "Bearer abc" }
 "#,
-        &|_| None,
     );
 
     let names: Vec<_> = servers.iter().map(|s| s.name.as_str()).collect();
@@ -1144,32 +1143,42 @@ fn listing_never_shows_what_a_url_carries_beyond_its_endpoint() {
 [mcp.servers.a]
 url = "https://user:pw@a.example.com/mcp?api_key=SECRET#frag"
 "#,
-        &|_| None,
     );
 
-    assert_eq!(servers[0].url.as_deref(), Some("https://a.example.com/mcp"));
+    assert_eq!(servers[0].url, "https://a.example.com/mcp");
 }
 
 #[test]
-fn listing_resolves_an_env_var_url_and_gives_up_on_an_unset_one() {
-    let config = r#"
+fn listing_shows_a_var_in_a_url_as_its_placeholder_and_never_its_value() {
+    let servers = listed(
+        r#"
 [mcp.servers.a]
-url = [{ var = "host" }, "/mcp"]
+url = ["https://h.example.com/", { var = "token" }, "/mcp?k=1"]
 
 [mcp.servers.a.vars]
-host = { env = "TRG_TEST_HOST" }
-"#;
+token = { env = "TRG_TEST_LISTED_TOKEN" }
+"#,
+    );
 
-    let set = listed(config, &|name| {
-        (name == "TRG_TEST_HOST").then(|| "https://h.example.com".to_string())
-    });
-    let unset = listed(config, &|_| None);
+    assert_eq!(servers[0].url, "https://h.example.com/${token}/mcp");
+}
 
-    assert_eq!(set[0].url.as_deref(), Some("https://h.example.com/mcp"));
-    assert_eq!(unset[0].url, None);
+#[test]
+fn listing_a_url_that_is_only_a_var_shows_the_placeholder() {
+    let servers = listed(
+        r#"
+[mcp.servers.a]
+url = { var = "endpoint" }
+
+[mcp.servers.a.vars]
+endpoint = "https://h.example.com/sk-live-12345/mcp"
+"#,
+    );
+
+    assert_eq!(servers[0].url, "${endpoint}");
 }
 
 #[test]
 fn listing_a_config_without_servers_is_empty() {
-    assert!(listed("", &|_| None).is_empty());
+    assert!(listed("").is_empty());
 }

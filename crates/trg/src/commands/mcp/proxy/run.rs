@@ -186,14 +186,14 @@ async fn serve(
 /// A failure ends the proxy instead of being left for the first request to
 /// meet: that request would be refused with a 401, the bridge would die, and
 /// the host would report only that the connection closed. The error names the
-/// command that fixes it, and [`refuse_over_stdio`] carries it to the host.
+/// command that fixes it when the credential is what failed, and [`refuse_over_stdio`] carries it to the host.
 async fn refresh_access_token(client: &AuthClient<reqwest::Client>, server_name: &str) -> Result<(), EnsureError> {
     let span = OAuthStep::RefreshAccessToken.span(server_name);
     match client.get_access_token().instrument(span.clone()).await {
         Ok(_) => Ok(()),
         Err(e) => {
             record_error(&span, auth_error_type(&e));
-            Err(EnsureError::unusable(server_name, e))
+            Err(EnsureError::for_failed_token(server_name, e))
         }
     }
 }

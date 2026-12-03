@@ -89,6 +89,16 @@ pub enum EnsureError {
         cause: Box<AuthError>,
     },
 
+    /// An access token could not be had for a reason that says nothing about
+    /// the credential, such as the network being down. Re-authorizing would not
+    /// help, so no command is suggested.
+    #[error("could not refresh access token for `{server}`: {cause}")]
+    TokenUnavailable {
+        server: String,
+        #[source]
+        cause: Box<AuthError>,
+    },
+
     #[error("OAuth completed but credentials are missing from the secrets backend, refusing to start")]
     MissingAfterFlow,
 
@@ -106,6 +116,7 @@ impl EnsureError {
             Self::Auth(error) => auth_error_type(error),
             Self::Flow(error) => error.error_type(),
             Self::Unusable { .. } => "credentials_unusable",
+            Self::TokenUnavailable { .. } => "token_unavailable",
             Self::MissingAfterFlow => "missing_after_flow",
             Self::NoEndpoint(_) => "no_endpoint",
         }
@@ -130,6 +141,31 @@ impl EnsureError {
     }
 }
 
+/// Whether `error` means the provider will no longer honor the credential, so
+/// that re-authorizing is the only way forward.
+fn credential_is_rejected(error: &AuthError) -> bool {
+    matches!(
+        error,
+        AuthError::AuthorizationRequired | AuthError::TokenRefreshRejected(_) | AuthError::TokenExpired
+    )
+}
+
+impl EnsureError {
+    /// What failing to get an access token for `server` means: a rejected
+    /// credential is [`EnsureError::Unusable`] and says to log in again, anything
+    /// else is [`EnsureError::TokenUnavailable`] and does not.
+    pub fn for_failed_token(server: &str, cause: AuthError) -> Self {
+        if credential_is_rejected(&cause) {
+            Self::unusable(server, cause)
+        } else {
+            Self::TokenUnavailable {
+                server: server.to_string(),
+                cause: Box::new(cause),
+            }
+        }
+    }
+}
+
 /// Asks the manager for an access token, which refreshes one that has expired.
 /// Only a credential the provider will no longer honor is `Stale`: any other
 /// failure, such as the network being down, says nothing about the credential
@@ -137,9 +173,7 @@ impl EnsureError {
 async fn stored_state(manager: &AuthorizationManager) -> Result<StoredState, AuthError> {
     match manager.get_access_token().await {
         Ok(_) => Ok(StoredState::Usable),
-        Err(AuthError::AuthorizationRequired | AuthError::TokenRefreshRejected(_) | AuthError::TokenExpired) => {
-            Ok(StoredState::Stale)
-        }
+        Err(error) if credential_is_rejected(&error) => Ok(StoredState::Stale),
         Err(error) => Err(error),
     }
 }
@@ -213,6 +247,12 @@ pub async fn ensure_credentials_for(
     result
 }
 
+async fn clear_primary(backend: &Backend, cred_path: &SecretPath, server_name: &str) -> Result<(), EnsureError> {
+    let store = OAuthCredentialStore::new(backend.clone(), cred_path.clone(), server_name, None);
+    let failure = store.failure();
+    store.clear().await.map_err(|e| storage_or(&failure, e))
+}
+
 async fn ensure(
     profile: &ResolvedMcpServer,
     server_name: &str,
@@ -258,12 +298,20 @@ async fn ensure(
     let failure = store.failure();
     manager.set_credential_store(store);
 
-    let stored = manager
-        .initialize_from_store()
-        .await
-        .map_err(|e| storage_or(&failure, e))?;
+    // A forced login must not depend on the stored credential being readable:
+    // a malformed one is exactly what `--force` is for. Only `cred_path` is
+    // cleared, through a store with no fallback, because a credential at the
+    // shared path belongs to every machine reading it and this machine
+    // re-authorizing must not sign them out.
+    if reuse == Reuse::Discard {
+        clear_primary(backend, cred_path, server_name).await?;
+    }
+    let stored = reuse != Reuse::Discard
+        && manager
+            .initialize_from_store()
+            .await
+            .map_err(|e| storage_or(&failure, e))?;
     let stale = match (stored, reuse) {
-        (true, Reuse::Accept) => return Ok(EnsureOutcome::AlreadyAuthorized(manager)),
         (true, Reuse::Verify) => match stored_state(&manager).await.map_err(|e| storage_or(&failure, e))? {
             StoredState::Usable => return Ok(EnsureOutcome::AlreadyAuthorized(manager)),
             StoredState::Stale => {
@@ -271,16 +319,11 @@ async fn ensure(
                 true
             }
         },
-        (true, Reuse::Discard) | (false, _) => false,
+        (true, _) => return Ok(EnsureOutcome::AlreadyAuthorized(manager)),
+        (false, _) => false,
     };
-
-    // Discarding only ever touches `cred_path`, through a store with no
-    // fallback: a credential at the shared path belongs to every machine
-    // reading it, and this machine re-authorizing must not sign them out.
-    if stored && reuse != Reuse::Accept {
-        let store = OAuthCredentialStore::new(backend.clone(), cred_path.clone(), server_name, None);
-        let failure = store.failure();
-        store.clear().await.map_err(|e| storage_or(&failure, e))?;
+    if stale {
+        clear_primary(backend, cred_path, server_name).await?;
     }
 
     // Past this point we are minting a brand new grant, not reading an

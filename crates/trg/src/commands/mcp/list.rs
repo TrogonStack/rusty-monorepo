@@ -5,14 +5,11 @@
 //! expired rather than refreshed. `trg mcp auth login` is what finds out
 //! whether an expired one can still be refreshed.
 
-mod constants;
-use constants::UNRESOLVED_URL;
-
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use clap::Args;
 use oauth2::TokenResponse;
-use rmcp::transport::auth::{CredentialStore, StoredCredentials};
+use rmcp::transport::auth::StoredCredentials;
 use serde::Serialize;
 
 use super::auth::format_duration;
@@ -111,7 +108,7 @@ pub(super) async fn stored_state(backend: Backend, name: &str, now: u64) -> Auth
 
     let store = OAuthCredentialStore::new(backend, cred_path, name, fallback);
     let failure = store.failure();
-    match store.load().await {
+    match store.load_strict().await {
         Ok(stored) => classify(stored.as_ref(), now),
         Err(e) => AuthState::Unreadable(failure.take().unwrap_or_else(|| e.to_string())),
     }
@@ -119,7 +116,7 @@ pub(super) async fn stored_state(backend: Backend, name: &str, now: u64) -> Auth
 
 struct Row {
     name: String,
-    url: Option<String>,
+    url: String,
     state: AuthState,
 }
 
@@ -149,8 +146,7 @@ pub async fn list(config_path: &std::path::Path, args: &ListArgs) -> ExitCode {
 #[derive(Serialize)]
 struct ServerDocument<'a> {
     name: &'a str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    url: Option<&'a str>,
+    url: &'a str,
     auth: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     expires_in_seconds: Option<u64>,
@@ -170,7 +166,7 @@ fn document(rows: &[Row]) -> ListDocument<'_> {
         .iter()
         .map(|row| ServerDocument {
             name: &row.name,
-            url: row.url.as_deref(),
+            url: &row.url,
             auth: row.state.code(),
             expires_in_seconds: match row.state {
                 AuthState::Valid { expires_in } => expires_in,
@@ -193,13 +189,10 @@ fn document(rows: &[Row]) -> ListDocument<'_> {
 /// spaces on the last one.
 fn table(rows: &[Row]) -> String {
     let cells: Vec<[String; 3]> = std::iter::once(["NAME".to_string(), "URL".to_string(), "AUTH".to_string()])
-        .chain(rows.iter().map(|row| {
-            [
-                row.name.clone(),
-                row.url.clone().unwrap_or_else(|| UNRESOLVED_URL.to_string()),
-                row.state.describe(),
-            ]
-        }))
+        .chain(
+            rows.iter()
+                .map(|row| [row.name.clone(), row.url.clone(), row.state.describe()]),
+        )
         .collect();
     let width = |column: usize| cells.iter().map(|row| row[column].chars().count()).max().unwrap_or(0);
     let (name_width, url_width) = (width(0), width(1));

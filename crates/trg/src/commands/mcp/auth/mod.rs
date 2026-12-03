@@ -14,6 +14,7 @@ use crate::oauth::telemetry::OAuthHttp;
 use crate::oauth::{ensure_credentials_for, EnsureError, EnsureOutcome, Reuse};
 use crate::output::{print_json, OutputFormat};
 use crate::secrets::SecretPath;
+use crate::shell::quote_for_shell;
 use crate::term;
 
 /// Display view over an `OAuthTokenResponse`.
@@ -287,7 +288,8 @@ async fn login(format: OutputFormat, reuse: Reuse, ctx: &McpContext) -> Result<E
         EnsureOutcome::AlreadyAuthorized(_) => {
             println!(
                 "OAuth credentials already cached for `{server}` in {where_stored}. \
-                 Use `trg mcp auth login --server {server} --force` to re-authorize anyway."
+                 Use `trg mcp auth login --server {} --force` to re-authorize anyway.",
+                quote_for_shell(server),
             );
         }
         EnsureOutcome::Authorized(_) | EnsureOutcome::Reauthorized(_) => {

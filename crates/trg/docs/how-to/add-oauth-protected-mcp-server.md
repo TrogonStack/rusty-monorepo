@@ -97,8 +97,10 @@ Prints each `[mcp.servers.<name>]` with its URL and sign-in state: `no auth`
 `valid (expires in 50m)`, `expired (refresh token present)` or `expired`. It
 reads only what is stored; no request reaches the provider, so an expired
 token is reported rather than refreshed. A server whose credential cannot be
-read shows the error on its own row and the rest still list. Query strings,
-userinfo and tokens are never printed. Add `--output-format json` for a
+read shows the error on its own row and the rest still list. The URL is shown as
+configured, minus userinfo, query and fragment, and a part built from a var
+appears as its placeholder (`${token}`), never its value. Tokens are never
+printed. Add `--output-format json` for a
 machine-readable form.
 
 ## 6. Re-auth or wipe credentials
