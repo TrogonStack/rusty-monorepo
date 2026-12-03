@@ -181,3 +181,34 @@ fn a_rejected_credential_is_still_unusable() {
 
     assert_eq!(error.error_type(), "credentials_unusable");
 }
+
+#[tokio::test]
+async fn a_flow_that_left_only_the_rejected_credential_behind_is_told_apart_from_a_fresh_grant() {
+    let backend = Backend::Fake(FakeBackend::new());
+    let path = SecretPath::parse("mcp/weather").expect("path");
+    seed_token(&backend, &path, 0, 1, true).await;
+    let rejected = primary_access_token(&backend, &path, "weather").await.expect("read");
+
+    let unchanged = primary_access_token(&backend, &path, "weather").await.expect("read");
+    assert!(same_token(rejected.as_ref(), unchanged.as_ref()));
+
+    seed_raw(
+        &backend,
+        &path,
+        r#"{"client_id":"c","token_response":{"access_token":"fresh-access","token_type":"bearer"},"granted_scopes":[],"token_received_at":0}"#,
+    )
+    .await;
+    let replaced = primary_access_token(&backend, &path, "weather").await.expect("read");
+    assert!(!same_token(rejected.as_ref(), replaced.as_ref()));
+}
+
+#[tokio::test]
+async fn nothing_stored_is_never_mistaken_for_the_rejected_credential() {
+    let backend = Backend::Fake(FakeBackend::new());
+    let path = SecretPath::parse("mcp/weather").expect("path");
+
+    let stored = primary_access_token(&backend, &path, "weather").await.expect("read");
+
+    assert!(stored.is_none());
+    assert!(!same_token(None, stored.as_ref()));
+}

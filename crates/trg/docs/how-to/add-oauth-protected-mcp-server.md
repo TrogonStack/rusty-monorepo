@@ -106,8 +106,8 @@ machine-readable form.
 ## 6. Re-auth or wipe credentials
 
 When a stored token has expired and cannot be refreshed, `trg mcp auth login`
-notices, says so, discards the stale credential and runs the browser flow
-again. When the stored token still works it stops with "already authorized".
+notices, says so, and runs the browser flow again, which replaces the stale
+credential. When the stored token still works it stops with "already authorized".
 To redo the flow regardless, for example to switch accounts:
 
 ```sh

@@ -7,9 +7,10 @@ pub mod store;
 pub mod telemetry;
 
 use http::header::AUTHORIZATION;
+use oauth2::TokenResponse;
 use opentelemetry_semantic_conventions::attribute::ERROR_TYPE;
 use rmcp::transport::auth::{AuthError, AuthorizationManager, CredentialStore};
-use secrecy::ExposeSecret;
+use secrecy::{ExposeSecret, SecretString};
 use tracing::field::Empty;
 use tracing::Instrument;
 
@@ -208,8 +209,8 @@ fn announce_stale(server_name: &str) {
 /// `reuse` decides what a stored credential is worth. The proxy accepts it as
 /// found and checks it afterward, where it can answer the host. `trg mcp auth
 /// login` verifies it, because "already authorized" is only true if it still
-/// yields an access token, and `--force` discards it. Both of those clear
-/// `cred_path` alone before the flow runs.
+/// yields an access token, and replaces a stale one by running the flow.
+/// `--force` clears `cred_path` alone before the flow runs.
 ///
 /// The fallback is a read-time courtesy for a grant that already exists, and
 /// it applies to exactly one read: the initial `initialize_from_store` above.
@@ -251,6 +252,27 @@ async fn clear_primary(backend: &Backend, cred_path: &SecretPath, server_name: &
     let store = OAuthCredentialStore::new(backend.clone(), cred_path.clone(), server_name, None);
     let failure = store.failure();
     store.clear().await.map_err(|e| storage_or(&failure, e))
+}
+
+/// The access token stored at `cred_path` alone, ignoring any fallback.
+async fn primary_access_token(
+    backend: &Backend,
+    cred_path: &SecretPath,
+    server_name: &str,
+) -> Result<Option<SecretString>, EnsureError> {
+    let store = OAuthCredentialStore::new(backend.clone(), cred_path.clone(), server_name, None);
+    let failure = store.failure();
+    let stored = store.load().await.map_err(|e| storage_or(&failure, e))?;
+    Ok(stored
+        .and_then(|credentials| credentials.token_response)
+        .map(|token| SecretString::from(token.access_token().secret().clone())))
+}
+
+fn same_token(a: Option<&SecretString>, b: Option<&SecretString>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => a.expose_secret() == b.expose_secret(),
+        _ => false,
+    }
 }
 
 async fn ensure(
@@ -322,9 +344,15 @@ async fn ensure(
         (true, _) => return Ok(EnsureOutcome::AlreadyAuthorized(manager)),
         (false, _) => false,
     };
-    if stale {
-        clear_primary(backend, cred_path, server_name).await?;
-    }
+    // A stale credential is left where it is rather than erased: the flow
+    // overwrites it on success, and erasing it here could also erase a
+    // replacement another process saved meanwhile. It is remembered only so
+    // the check after the flow can tell it apart from a fresh grant.
+    let rejected = if stale {
+        primary_access_token(backend, cred_path, server_name).await?
+    } else {
+        None
+    };
 
     // Past this point we are minting a brand new grant, not reading an
     // existing one: swap in a store with no fallback so it can only ever be
@@ -354,10 +382,15 @@ async fn ensure(
     let store = OAuthCredentialStore::new(backend.clone(), cred_path.clone(), server_name, None);
     let failure = store.failure();
     manager.set_credential_store(store);
-    if !manager
+    let persisted = manager
         .initialize_from_store()
         .await
-        .map_err(|e| storage_or(&failure, e))?
+        .map_err(|e| storage_or(&failure, e))?;
+    if !persisted
+        || same_token(
+            rejected.as_ref(),
+            primary_access_token(backend, cred_path, server_name).await?.as_ref(),
+        )
     {
         return Err(EnsureError::MissingAfterFlow);
     }
