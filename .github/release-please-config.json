@@ -14,6 +14,7 @@
   ],
   "packages": {
     "crates/trg": {
+      "component": "trg",
       "extra-files": [
         {
           "type": "toml",
@@ -24,12 +25,14 @@
       "initial-version": "0.2.0"
     },
     "crates/trogon_dylint_lints": {
+      "component": "trogon_dylint_lints",
       "extra-files": [
         "README.md"
       ],
       "initial-version": "0.1.0"
     },
     "crates/trogon_object_id": {
+      "component": "trogon_object_id",
       "extra-files": [
         {
           "type": "toml",
@@ -40,6 +43,7 @@
       "initial-version": "0.1.0"
     },
     "crates/trogon_object_id_derive": {
+      "component": "trogon_object_id_derive",
       "extra-files": [
         {
           "type": "toml",
@@ -55,6 +59,7 @@
       "initial-version": "0.1.0"
     },
     "crates/trogon_uuid": {
+      "component": "trogon_uuid",
       "extra-files": [
         {
           "type": "toml",
