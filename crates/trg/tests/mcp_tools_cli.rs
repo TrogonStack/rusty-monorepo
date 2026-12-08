@@ -183,3 +183,33 @@ fn call_preserves_structured_output_and_tool_errors_for_pipelines() {
         );
     }
 }
+
+#[test]
+fn failed_discovery_and_calls_do_not_echo_the_configured_endpoint() {
+    let unused = std::net::TcpListener::bind("127.0.0.1:0").expect("reserve endpoint");
+    let address = format!(
+        "http://{}/private-endpoint-marker?routing=private-endpoint-marker",
+        unused.local_addr().expect("address")
+    );
+    drop(unused);
+    for (name, config_text) in [
+        ("oauth", format!("[mcp.servers.oauth]\nurl = {address:?}\n")),
+        ("static", server_entry("static", &address)),
+    ] {
+        let config = tempfile::NamedTempFile::new().expect("config");
+        fs::write(config.path(), config_text).expect("fixture configuration");
+        for args in [
+            vec!["mcp", "search", "anything"],
+            vec!["mcp", "call", "--server", name, "echo"],
+        ] {
+            let output = trg(&config).args(args).write_stdin("{}").output().expect("run CLI");
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(output.status.code(), Some(1));
+            assert!(stderr.contains(name), "identify the failed server");
+            assert!(
+                !stderr.contains("private-endpoint-marker"),
+                "keep connection URLs and query parameters out of diagnostics"
+            );
+        }
+    }
+}
