@@ -16,7 +16,7 @@ A complete search exits successfully, including when nothing matches. If a serve
 ## Call
 
 ```sh
-printf '%s\n' '{"city":"Boston"}' | trg mcp call --server weather forecast
+printf '%s\n' '{"city":"Boston"}' | trg mcp call --server weather --tool forecast
 ```
 
 Use the configured server name and exact tool name returned by search. Supply one JSON object on stdin. For a tool with no arguments use `{}`. Stdout carries one MCP result document, preserving content blocks and structured output. When the server returns `isError: true`, stdout still carries that result and the command exits with status 1. Invalid input, failed connections, and protocol errors produce a diagnostic on stderr and exit with status 1.

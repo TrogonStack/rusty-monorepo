@@ -13,6 +13,7 @@ pub struct CallArgs {
     #[arg(long)]
     pub server: String,
     /// Exact name of the tool on this server.
+    #[arg(long)]
     pub tool: String,
 }
 
