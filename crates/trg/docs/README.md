@@ -3,6 +3,7 @@
 ## Reference
 
 - [Config file reference](reference/config.md)
+- [MCP tool search and invocation](reference/mcp-tools.md)
 - [AI skills eval](reference/ai-skills-eval.md)
 - [Output format](reference/output-format.md)
 - [Telemetry](reference/telemetry.md)

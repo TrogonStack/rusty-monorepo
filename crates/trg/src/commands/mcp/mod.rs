@@ -1,9 +1,11 @@
 mod auth;
+mod call;
 mod client;
 mod list;
 mod proxy;
 mod search;
 
+pub use call::CallArgs;
 pub use list::{list, ListArgs};
 pub use proxy::ProxyArgs;
 pub use search::SearchArgs;
@@ -91,6 +93,9 @@ pub enum McpCommands {
 
     /// Find tools by name or description across configured MCP servers.
     Search(SearchArgs),
+
+    /// Call a tool with a JSON object on stdin and write its MCP result as JSON.
+    Call(CallArgs),
 }
 
 impl McpCommands {
@@ -102,6 +107,7 @@ impl McpCommands {
         match self {
             McpCommands::Proxy(args) => Some(args.server.trim()),
             McpCommands::Auth(cmd) => Some(cmd.server_name()),
+            McpCommands::Call(args) => Some(args.server.trim()),
             McpCommands::List(_) | McpCommands::Search(_) => None,
         }
     }
@@ -112,7 +118,7 @@ impl McpCommands {
     /// a var's backend is unreachable.
     pub fn needs_endpoint(&self) -> bool {
         match self {
-            McpCommands::Proxy(_) => true,
+            McpCommands::Proxy(_) | McpCommands::Call(_) => true,
             McpCommands::Auth(cmd) => cmd.needs_endpoint(),
             McpCommands::List(_) | McpCommands::Search(_) => false,
         }
@@ -125,6 +131,7 @@ impl McpCommands {
                 Err(e) => emit_proxy_err(e),
             },
             McpCommands::Auth(cmd) => cmd.handle(ctx).await,
+            McpCommands::Call(args) => args.run(ctx).await,
             McpCommands::List(_) | McpCommands::Search(_) => unreachable!("list and search operate on all servers"),
         }
     }
