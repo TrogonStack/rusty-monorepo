@@ -464,7 +464,7 @@ fn list_mcp_servers_at(path: &Path) -> Result<(Vec<ListedMcpServer>, SecretsSect
 }
 
 /// Read the configuration once so discovery uses the same snapshot for every server.
-pub(crate) fn pending_mcp_servers(path: &Path) -> Result<Vec<(String, Result<PendingMcp, ConfigError>)>, ConfigError> {
+pub(crate) fn pending_mcp_servers(path: &Path) -> Result<Vec<PendingServer>, ConfigError> {
     traced_load(|| {
         let (servers, secrets) = mcp_entries(path)?;
         Ok(servers
@@ -482,6 +482,8 @@ pub(crate) fn pending_mcp_servers(path: &Path) -> Result<Vec<(String, Result<Pen
             .collect())
     })
 }
+
+type PendingServer = (String, Result<PendingMcp, ConfigError>);
 
 fn mcp_entries(path: &Path) -> Result<(HashMap<String, McpServerEntryRaw>, SecretsSection), ConfigError> {
     let text = std::fs::read_to_string(path).map_err(|e| read_error(path, e))?;

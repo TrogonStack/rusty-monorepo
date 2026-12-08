@@ -1,21 +1,19 @@
 use std::borrow::Cow;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
+mod constants;
+use constants::{DISCOVERY_TIMEOUT, MAX_CONCURRENT_SERVERS};
 
 use clap::Args;
 use futures_util::{stream, StreamExt};
 use rmcp::model::{JsonObject, Tool};
 use serde::Serialize;
 
-use super::client::connect;
+use super::client::{connect, ToolClientError};
 use crate::config;
 use crate::exit_code::ExitCode;
 use crate::output::{print_json, OutputFormat};
 use crate::wiring::wire_server;
-
-const MAX_CONCURRENT_SERVERS: usize = 8;
-const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Args, Debug, Clone)]
 pub struct SearchArgs {
@@ -50,7 +48,7 @@ impl SearchArgs {
         let servers = match config::pending_mcp_servers(config_path) {
             Ok(servers) => servers,
             Err(error) => {
-                eprintln!("{error}");
+                eprintln!("could not read MCP configuration ({})", error.error_type());
                 return ExitCode::Failed;
             }
         };
@@ -61,7 +59,7 @@ impl SearchArgs {
             .map(|(name, pending)| async move {
                 let result = tokio::time::timeout(DISCOVERY_TIMEOUT, discover(&name, pending))
                     .await
-                    .map_err(|_| "discovery timed out".to_owned())
+                    .map_err(ToolClientError::Timeout)
                     .and_then(|result| result);
                 (name, result)
             })
@@ -110,13 +108,14 @@ impl SearchArgs {
     }
 }
 
-async fn discover(name: &str, pending: Result<config::PendingMcp, config::ConfigError>) -> Result<Vec<Tool>, String> {
-    let ctx = wire_server(name.to_owned(), pending.map_err(|e| e.to_string())?, true)
-        .await
-        .map_err(|e| e.to_string())?;
-    let mut client = connect(&ctx).await.map_err(|e| e.to_string())?;
+async fn discover(
+    name: &str,
+    pending: Result<config::PendingMcp, config::ConfigError>,
+) -> Result<Vec<Tool>, ToolClientError> {
+    let ctx = wire_server(name.to_owned(), pending?, true).await?;
+    let mut client = connect(&ctx).await?;
     let tools = if client.peer_info().is_some_and(|info| info.capabilities.tools.is_some()) {
-        client.list_all_tools().await.map_err(|e| e.to_string())
+        client.list_all_tools().await.map_err(ToolClientError::Request)
     } else {
         Ok(Vec::new())
     };

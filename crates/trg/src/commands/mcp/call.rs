@@ -2,7 +2,7 @@ use clap::Args;
 use rmcp::model::{CallToolRequestParams, JsonObject};
 use std::io::stdin;
 
-use super::client::connect;
+use super::client::{connect, ToolClientError};
 use super::McpContext;
 use crate::exit_code::ExitCode;
 use crate::output::print_json;
@@ -46,7 +46,7 @@ impl CallArgs {
         match result {
             Ok(result) => print_json(&result, ExitCode::from_success(!result.is_error.unwrap_or(false))),
             Err(error) => {
-                eprintln!("{}: {error}", ctx.server_name);
+                eprintln!("{}: tools/call: {}", ctx.server_name, ToolClientError::Request(error));
                 ExitCode::Failed
             }
         }

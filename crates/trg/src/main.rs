@@ -7,8 +7,30 @@ use trg::commands::ai::AiCommands;
 use trg::commands::exec::{ExecCommands, PreparedLaunch};
 use trg::commands::mcp::{report_startup_failure, McpCommands};
 use trg::commands::Commands;
+use trg::config;
 use trg::exit_code::ExitCode;
-use trg::wiring::{wire_exec, wire_mcp, wire_secrets};
+use trg::secrets::{vars, Registry};
+use trg::wiring::{wire_mcp, WireError};
+
+/// `trg doctor` reads the config for the backends alone, since a config that
+/// declares one before declaring anything that uses it is still a config this
+/// command can answer about.
+fn wire_secrets(config_path: &Path) -> Result<Registry, Box<WireError>> {
+    let section = config::load_secrets(config_path).map_err(WireError::from)?;
+    Ok(Registry::new(section))
+}
+
+/// Resolve one `[exec.<name>]` entry, the same two-step shape as `wire_mcp`:
+/// the config is parsed and the entry located before a secrets backend needs
+/// to be reachable.
+async fn wire_exec(config_path: &Path, name: &str) -> Result<config::LoadedExec, Box<WireError>> {
+    let pending = config::load_exec(config_path, name).map_err(WireError::from)?;
+    let registry = Registry::new(pending.secrets.clone());
+    let fetched = vars::fetch(&registry, &pending.secret_vars())
+        .await
+        .map_err(WireError::from)?;
+    pending.finish(&fetched).map_err(|e| Box::new(WireError::from(e)))
+}
 
 /// How a subcommand hands control back to `main`: most exit with a code, but
 /// `trg exec run` replaces the process, which can only happen once the root

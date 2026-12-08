@@ -122,7 +122,12 @@ async fn serve(
 
     let http_conf = streamable_http_config(resolved)?;
 
-    let (auth_outcome, auth_client) = match authorized_client(ctx, Reuse::Accept).await {
+    let prepare = async {
+        let outcome = credentials(ctx, Reuse::Accept).await?;
+        session.record_auth(outcome.auth_outcome());
+        authorized_client(server_name, outcome).await
+    };
+    let auth_client = match prepare.await {
         Ok(ready) => ready,
         Err(error) => {
             error!(server = server_name, error = %error, "authentication failed");
@@ -130,7 +135,6 @@ async fn serve(
             return Err(error.into());
         }
     };
-    session.record_auth(auth_outcome);
 
     let exit = match auth_client {
         None => {
@@ -156,17 +160,11 @@ async fn serve(
     Ok(exit)
 }
 
-pub(in crate::commands::mcp) async fn authorized_client(
+pub(in crate::commands::mcp) async fn credentials(
     ctx: &McpContext,
     reuse: Reuse,
-) -> Result<
-    (
-        crate::oauth::telemetry::AuthOutcome,
-        Option<AuthClient<reqwest::Client>>,
-    ),
-    EnsureError,
-> {
-    let outcome = ensure_credentials_for(
+) -> Result<EnsureOutcome, EnsureError> {
+    ensure_credentials_for(
         ctx.endpoint()?,
         &ctx.server_name,
         &ctx.backend,
@@ -175,19 +173,24 @@ pub(in crate::commands::mcp) async fn authorized_client(
         reuse,
         &OAuthHttp::traced()?,
     )
-    .await?;
-    let auth_outcome = outcome.auth_outcome();
+    .await
+}
+
+pub(in crate::commands::mcp) async fn authorized_client(
+    server_name: &str,
+    outcome: EnsureOutcome,
+) -> Result<Option<AuthClient<reqwest::Client>>, EnsureError> {
     let client = match outcome {
         EnsureOutcome::NoAuthRequired => None,
         EnsureOutcome::AlreadyAuthorized(manager)
         | EnsureOutcome::Authorized(manager)
         | EnsureOutcome::Reauthorized(manager) => {
             let client = AuthClient::new(reqwest::Client::new(), manager);
-            refresh_access_token(&client, &ctx.server_name).await?;
+            refresh_access_token(&client, server_name).await?;
             Some(client)
         }
     };
-    Ok((auth_outcome, client))
+    Ok(client)
 }
 
 /// Fetches the access token once up front, refreshing it if it has expired,

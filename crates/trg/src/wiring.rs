@@ -1,7 +1,8 @@
 use std::path::Path;
 
+use crate::commands::mcp::McpContext;
+use crate::config;
 use crate::secrets::{vars, CredentialPathError, Registry, ServerBackendError, VarFetchError};
-use crate::{commands::mcp::McpContext, config};
 
 #[derive(Debug, thiserror::Error)]
 pub enum WireError {
@@ -16,6 +17,17 @@ pub enum WireError {
 
     #[error("{0}")]
     VarFetch(#[from] VarFetchError),
+}
+
+impl WireError {
+    pub fn error_type(&self) -> &'static str {
+        match self {
+            Self::Config(error) => error.error_type(),
+            Self::Backend(_) => "secrets_backend",
+            Self::CredentialPath(_) => "credential_path",
+            Self::VarFetch(error) => error.error_type(),
+        }
+    }
 }
 
 /// Resolve everything `trg mcp` depends on. This is the only place that reads
@@ -68,24 +80,4 @@ pub(crate) async fn wire_server(
         fallback,
         loaded.server,
     ))
-}
-
-/// `trg doctor` reads the config for the backends alone, since a config that
-/// declares one before declaring anything that uses it is still a config this
-/// command can answer about.
-pub fn wire_secrets(config_path: &Path) -> Result<Registry, Box<WireError>> {
-    let section = config::load_secrets(config_path).map_err(WireError::from)?;
-    Ok(Registry::new(section))
-}
-
-/// Resolve one `[exec.<name>]` entry, the same two-step shape as `wire_mcp`:
-/// the config is parsed and the entry located before a secrets backend needs
-/// to be reachable.
-pub async fn wire_exec(config_path: &Path, name: &str) -> Result<config::LoadedExec, Box<WireError>> {
-    let pending = config::load_exec(config_path, name).map_err(WireError::from)?;
-    let registry = Registry::new(pending.secrets.clone());
-    let fetched = vars::fetch(&registry, &pending.secret_vars())
-        .await
-        .map_err(WireError::from)?;
-    pending.finish(&fetched).map_err(|e| Box::new(WireError::from(e)))
 }
