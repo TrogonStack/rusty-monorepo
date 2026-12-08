@@ -45,6 +45,23 @@ impl Endpoint {
                         Some("tools/list") => json!({"nextCursor":"more","tools":[
                             {"name":"unrelated","inputSchema":{"type":"object"}}
                         ]}),
+                        Some("tools/call") => {
+                            assert!(
+                                request
+                                    .headers()
+                                    .iter()
+                                    .any(|header| header.field.equiv("Authorization")
+                                        && header.value.as_str() == "fixture"),
+                                "use the configured header"
+                            );
+                            match rpc["params"]["name"].as_str() {
+                                Some("echo") => json!({"content": [], "structuredContent": rpc["params"]["arguments"]}),
+                                Some("refuse") => {
+                                    json!({"content":[{"type":"text","text":"rejected"}], "isError": true})
+                                }
+                                other => panic!("unexpected tool {other:?}"),
+                            }
+                        }
                         other => panic!("unexpected method {other:?}"),
                     };
                     let reply = json!({"jsonrpc":"2.0","id":id,"result":result});
@@ -121,4 +138,48 @@ fn search_keeps_paginated_matches_when_a_configured_server_is_unavailable() {
         String::from_utf8_lossy(&out.stderr).contains("offline"),
         "name the incomplete server"
     );
+}
+
+#[test]
+fn call_preserves_structured_output_and_tool_errors_for_pipelines() {
+    let endpoint = Endpoint::start();
+    let config = tempfile::NamedTempFile::new().expect("temp config");
+    fs::write(config.path(), server_entry("local", &endpoint.address)).expect("fixture config");
+    let arguments = json!({"nested": [42, "a\nb"]});
+    let result = trg(&config)
+        .args(["mcp", "call", "--server", "local", "echo"])
+        .write_stdin(arguments.to_string())
+        .output()
+        .expect("run call");
+    assert!(
+        result.status.success(),
+        "call failed: {}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let document: Value = serde_json::from_slice(&result.stdout).expect("one JSON result");
+    assert_eq!(document["structuredContent"], arguments);
+
+    let refused = trg(&config)
+        .args(["mcp", "call", "--server", "local", "refuse"])
+        .write_stdin("{}")
+        .output()
+        .expect("refused call");
+    assert_eq!(refused.status.code(), Some(1));
+    let document: Value = serde_json::from_slice(&refused.stdout).expect("tool error is still an MCP result");
+    assert_eq!(document["isError"], true);
+    assert_eq!(document["content"][0]["text"], "rejected");
+
+    for invalid in ["", "[]", "{} {}", "{"] {
+        let result = trg(&config)
+            .args(["mcp", "call", "--server", "local", "echo"])
+            .write_stdin(invalid)
+            .output()
+            .expect("invalid call");
+        assert_eq!(result.status.code(), Some(1), "invalid input {invalid:?}");
+        assert!(result.stdout.is_empty(), "invalid calls produce no tool result");
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains("JSON object"),
+            "expected an input diagnostic"
+        );
+    }
 }
