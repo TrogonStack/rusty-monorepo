@@ -147,7 +147,7 @@ fn call_preserves_structured_output_and_tool_errors_for_pipelines() {
     fs::write(config.path(), server_entry("local", &endpoint.address)).expect("fixture config");
     let arguments = json!({"nested": [42, "a\nb"]});
     let result = trg(&config)
-        .args(["mcp", "call", "--server", "local", "echo"])
+        .args(["mcp", "call", "--server", "local", "--tool", "echo"])
         .write_stdin(arguments.to_string())
         .output()
         .expect("run call");
@@ -160,7 +160,7 @@ fn call_preserves_structured_output_and_tool_errors_for_pipelines() {
     assert_eq!(document["structuredContent"], arguments);
 
     let refused = trg(&config)
-        .args(["mcp", "call", "--server", "local", "refuse"])
+        .args(["mcp", "call", "--server", "local", "--tool", "refuse"])
         .write_stdin("{}")
         .output()
         .expect("refused call");
@@ -171,7 +171,7 @@ fn call_preserves_structured_output_and_tool_errors_for_pipelines() {
 
     for invalid in ["", "[]", "{} {}", "{"] {
         let result = trg(&config)
-            .args(["mcp", "call", "--server", "local", "echo"])
+            .args(["mcp", "call", "--server", "local", "--tool", "echo"])
             .write_stdin(invalid)
             .output()
             .expect("invalid call");
@@ -200,7 +200,7 @@ fn failed_discovery_and_calls_do_not_echo_the_configured_endpoint() {
         fs::write(config.path(), config_text).expect("fixture configuration");
         for args in [
             vec!["mcp", "search", "anything"],
-            vec!["mcp", "call", "--server", name, "echo"],
+            vec!["mcp", "call", "--server", name, "--tool", "echo"],
         ] {
             let output = trg(&config).args(args).write_stdin("{}").output().expect("run CLI");
             let stderr = String::from_utf8_lossy(&output.stderr);
@@ -211,5 +211,28 @@ fn failed_discovery_and_calls_do_not_echo_the_configured_endpoint() {
                 "keep connection URLs and query parameters out of diagnostics"
             );
         }
+    }
+}
+
+#[test]
+fn call_requires_a_named_tool() {
+    let config = tempfile::NamedTempFile::new().expect("temp config");
+    for args in [vec!["--server", "local"], vec!["--server", "local", "echo"]] {
+        let output = trg(&config)
+            .args(["mcp", "call"])
+            .args(args)
+            .write_stdin("{}")
+            .output()
+            .expect("run CLI");
+        assert_eq!(
+            output.status.code(),
+            Some(2),
+            "invalid invocation must fail argument parsing"
+        );
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("--tool"),
+            "show the required tool option"
+        );
+        assert!(output.stdout.is_empty(), "rejected calls produce no tool result");
     }
 }
