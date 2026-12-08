@@ -41,3 +41,5 @@ pub mod shell;
 pub mod telemetry;
 #[cfg_attr(dylint_lib = "trogon_dylint_lints", deny(acyclic_modules))]
 pub mod term;
+
+pub mod wiring;

@@ -3012,6 +3012,7 @@ dependencies = [
  "base64 0.23.1",
  "chrono",
  "clap",
+ "futures-util",
  "gray_matter",
  "http",
  "jsonschema",

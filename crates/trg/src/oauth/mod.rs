@@ -36,6 +36,8 @@ pub enum EnsureOutcome {
 pub enum Reuse {
     /// Trust it. Whether it still works is for the first request to find out.
     Accept,
+    /// Use existing grants only. A shell tool request must never open a browser.
+    ExistingOnly,
     /// Use it only if it yields an access token, refreshing if it has expired,
     /// and otherwise replace it by running the flow.
     Verify,
@@ -103,6 +105,9 @@ pub enum EnsureError {
     #[error("OAuth completed but credentials are missing from the secrets backend, refusing to start")]
     MissingAfterFlow,
 
+    #[error("OAuth login required; run `trg mcp auth login --server {quoted}`")]
+    LoginRequired { quoted: String },
+
     /// The commands that only read or delete stored credentials never reach the
     /// endpoint, so no endpoint is resolved for them. Reaching this means a
     /// command that does reach one was wired as though it did not.
@@ -119,6 +124,7 @@ impl EnsureError {
             Self::Unusable { .. } => "credentials_unusable",
             Self::TokenUnavailable { .. } => "token_unavailable",
             Self::MissingAfterFlow => "missing_after_flow",
+            Self::LoginRequired { .. } => "login_required",
             Self::NoEndpoint(_) => "no_endpoint",
         }
     }
@@ -342,6 +348,11 @@ async fn ensure(
             }
         },
         (true, _) => return Ok(EnsureOutcome::AlreadyAuthorized(manager)),
+        (false, Reuse::ExistingOnly) => {
+            return Err(EnsureError::LoginRequired {
+                quoted: quote_for_shell(server_name),
+            })
+        }
         (false, _) => false,
     };
     // A stale credential is left where it is rather than erased: the flow

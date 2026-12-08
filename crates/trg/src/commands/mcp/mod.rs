@@ -1,9 +1,12 @@
 mod auth;
+mod client;
 mod list;
 mod proxy;
+mod search;
 
 pub use list::{list, ListArgs};
 pub use proxy::ProxyArgs;
+pub use search::SearchArgs;
 
 use std::fmt::Display;
 
@@ -85,6 +88,9 @@ pub enum McpCommands {
 
     /// List every configured MCP server and whether it is signed in.
     List(ListArgs),
+
+    /// Find tools by name or description across configured MCP servers.
+    Search(SearchArgs),
 }
 
 impl McpCommands {
@@ -96,7 +102,7 @@ impl McpCommands {
         match self {
             McpCommands::Proxy(args) => Some(args.server.trim()),
             McpCommands::Auth(cmd) => Some(cmd.server_name()),
-            McpCommands::List(_) => None,
+            McpCommands::List(_) | McpCommands::Search(_) => None,
         }
     }
 
@@ -108,7 +114,7 @@ impl McpCommands {
         match self {
             McpCommands::Proxy(_) => true,
             McpCommands::Auth(cmd) => cmd.needs_endpoint(),
-            McpCommands::List(_) => false,
+            McpCommands::List(_) | McpCommands::Search(_) => false,
         }
     }
 
@@ -119,7 +125,7 @@ impl McpCommands {
                 Err(e) => emit_proxy_err(e),
             },
             McpCommands::Auth(cmd) => cmd.handle(ctx).await,
-            McpCommands::List(_) => unreachable!("`main` answers `list` with `list`, before any server is wired"),
+            McpCommands::List(_) | McpCommands::Search(_) => unreachable!("list and search operate on all servers"),
         }
     }
 }
