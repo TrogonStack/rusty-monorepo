@@ -161,8 +161,8 @@ async fn authorize(
         outcome
     };
 
-    let (code, state) = match wait_outcome {
-        CallbackWait::Success { code, state } => (code, state),
+    let (code, state, issuer) = match wait_outcome {
+        CallbackWait::Success { code, state, issuer } => (code, state, issuer),
         CallbackWait::Timeout => {
             if let Some(source) = browser_err {
                 return Err(FlowError::BrowserOpenFailed { url: auth_url, source });
@@ -180,7 +180,7 @@ async fn authorize(
     let token_result = {
         let exchange = OAuthStep::ExchangeCode.span(server_name);
         session
-            .handle_callback(&code, &state)
+            .handle_callback_with_issuer(&code, &state, issuer.as_deref())
             .instrument(exchange.clone())
             .await
             .inspect_err(|e| record_error(&exchange, auth_error_type(e)))?
@@ -232,8 +232,15 @@ fn oauth_state_from_authorization_url(auth_url: &str) -> Option<String> {
 
 #[derive(Debug)]
 enum ParsedOAuthCallback {
-    Success { code: String, state: String },
-    Provider { error: String, description: Option<String> },
+    Success {
+        code: String,
+        state: String,
+        issuer: Option<String>,
+    },
+    Provider {
+        error: String,
+        description: Option<String>,
+    },
 }
 
 #[derive(Debug)]
@@ -262,12 +269,15 @@ fn parse_oauth_callback_url(url_input: &str) -> Result<ParsedOAuthCallback, Call
 
     let mut code = None;
     let mut state = None;
+    let mut issuer = None;
     let mut error = None;
     let mut error_description = None;
     for (k, v) in url.query_pairs() {
         match k.as_ref() {
             "code" => code = Some(v.into_owned()),
             "state" => state = Some(v.into_owned()),
+            // RFC 9207: rmcp rejects the response without it when the server advertises support.
+            "iss" => issuer = Some(v.into_owned()),
             "error" => error = Some(v.into_owned()),
             "error_description" => error_description = Some(v.into_owned()),
             _ => {}
@@ -282,15 +292,25 @@ fn parse_oauth_callback_url(url_input: &str) -> Result<ParsedOAuthCallback, Call
     }
 
     match (code, state) {
-        (Some(code), Some(state)) => Ok(ParsedOAuthCallback::Success { code, state }),
+        (Some(code), Some(state)) => Ok(ParsedOAuthCallback::Success { code, state, issuer }),
         _ => Err(CallbackPathError::Incomplete),
     }
 }
 
 enum CallbackWait {
-    Success { code: String, state: String },
-    StateMismatch { expected: String, got: String },
-    Provider { error: String, description: Option<String> },
+    Success {
+        code: String,
+        state: String,
+        issuer: Option<String>,
+    },
+    StateMismatch {
+        expected: String,
+        got: String,
+    },
+    Provider {
+        error: String,
+        description: Option<String>,
+    },
     Timeout,
 }
 
@@ -355,9 +375,9 @@ fn wait_for_callback(
 
         let url_str = request.url();
         match parse_oauth_callback_url(url_str) {
-            Ok(ParsedOAuthCallback::Success { code, state }) if state == expected_state => {
+            Ok(ParsedOAuthCallback::Success { code, state, issuer }) if state == expected_state => {
                 let _ = request.respond(success_response(&server_name));
-                return CallbackWait::Success { code, state };
+                return CallbackWait::Success { code, state, issuer };
             }
             Ok(ParsedOAuthCallback::Success { state, .. }) => {
                 let _ = request.respond(bad_request_response());

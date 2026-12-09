@@ -22,6 +22,7 @@ fn a_received_callback_is_not_an_error() {
         CallbackWait::Success {
             code: "code".to_string(),
             state: "state".to_string(),
+            issuer: None,
         }
         .record_on(&callback_wait_span("weather"));
     });
@@ -147,11 +148,14 @@ fn flow_config_default_callback_timeout_is_300_seconds() {
 
 #[test]
 fn parses_code_and_state_from_full_callback_url() {
-    let parsed = parse_oauth_callback_url("http://127.0.0.1:9999/oauth/callback?code=abc&state=xyz");
+    let parsed = parse_oauth_callback_url(
+        "http://127.0.0.1:9999/oauth/callback?code=abc&state=xyz&iss=https%3A%2F%2Fauth.example%2Fapi",
+    );
     match parsed {
-        Ok(ParsedOAuthCallback::Success { code, state }) => {
+        Ok(ParsedOAuthCallback::Success { code, state, issuer }) => {
             assert_eq!(code, "abc");
             assert_eq!(state, "xyz");
+            assert_eq!(issuer.as_deref(), Some("https://auth.example/api"));
         }
         other => panic!("unexpected {other:?}"),
     }
