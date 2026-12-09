@@ -117,7 +117,15 @@ fn search_keeps_paginated_matches_when_a_configured_server_is_unavailable() {
     .expect("fixture configuration");
 
     let out = trg(&config)
-        .args(["mcp", "search", "Greet", "--input-schema", "--output-format", "json"])
+        .args([
+            "mcp",
+            "search",
+            "--query",
+            "Greet",
+            "--input-schema",
+            "--output-format",
+            "json",
+        ])
         .output()
         .expect("run search");
     assert_eq!(
@@ -137,6 +145,49 @@ fn search_keeps_paginated_matches_when_a_configured_server_is_unavailable() {
     assert!(
         String::from_utf8_lossy(&out.stderr).contains("offline"),
         "name the incomplete server"
+    );
+}
+
+#[test]
+fn search_requires_a_named_query_before_loading_servers() {
+    let config = tempfile::NamedTempFile::new().expect("temp config");
+    fs::write(config.path(), "[").expect("write invalid config");
+    for args in [vec![], vec!["weather"]] {
+        let output = trg(&config)
+            .args(["mcp", "search"])
+            .args(args)
+            .output()
+            .expect("run search");
+        assert_eq!(output.status.code(), Some(2), "expected argument parsing to fail");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("--query"),
+            "show the required query option"
+        );
+        assert!(output.stdout.is_empty(), "rejected searches produce no matches");
+    }
+}
+
+#[test]
+fn search_with_an_explicit_empty_query_lists_all_tools() {
+    let endpoint = Endpoint::start();
+    let config = tempfile::NamedTempFile::new().expect("temp config");
+    fs::write(config.path(), server_entry("local", &endpoint.address)).expect("fixture config");
+    let output = trg(&config)
+        .args(["mcp", "search", "--query", "", "--output-format", "json"])
+        .output()
+        .expect("run search");
+    assert!(
+        output.status.success(),
+        "empty query should list every tool: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let rows: Value = serde_json::from_slice(&output.stdout).expect("search rows");
+    assert_eq!(
+        rows,
+        json!([
+            {"server":"local","name":"echo","description":"Find a greeting"},
+            {"server":"local","name":"unrelated","description":null}
+        ])
     );
 }
 
@@ -199,7 +250,7 @@ fn failed_discovery_and_calls_do_not_echo_the_configured_endpoint() {
         let config = tempfile::NamedTempFile::new().expect("config");
         fs::write(config.path(), config_text).expect("fixture configuration");
         for args in [
-            vec!["mcp", "search", "anything"],
+            vec!["mcp", "search", "--query", "anything"],
             vec!["mcp", "call", "--server", name, "--tool", "echo"],
         ] {
             let output = trg(&config).args(args).write_stdin("{}").output().expect("run CLI");
