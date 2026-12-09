@@ -5,11 +5,11 @@ Both commands use the endpoints, headers, and credentials in the selected [trg c
 ## Search
 
 ```sh
-trg mcp search weather
-trg mcp search weather --input-schema --output-format json
+trg mcp search --query weather
+trg mcp search --query weather --input-schema --output-format json
 ```
 
-Search matches a case-insensitive substring of the tool name or description across configured servers and follows each inventory's pagination. An empty query matches every tool. The result is sorted by server and tool name. The JSON form is an array with `server`, `name`, and nullable `description`. The `--input-schema` flag adds `inputSchema`.
+Search matches a case-insensitive substring of the tool name or description across configured servers and follows each inventory's pagination. Use `--query ""` to list every tool. The result is sorted by server and tool name. The JSON form is an array with `server`, `name`, and nullable `description`. The `--input-schema` flag adds `inputSchema`.
 
 A complete search exits successfully, including when nothing matches. If a server cannot be searched, stdout retains the available matches, stderr identifies the failed server, and the command exits with status 1.
 

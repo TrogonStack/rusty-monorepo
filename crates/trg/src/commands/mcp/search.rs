@@ -18,6 +18,7 @@ use crate::wiring::wire_server;
 #[derive(Args, Debug, Clone)]
 pub struct SearchArgs {
     /// Case-insensitive substring of a tool name or description.
+    #[arg(long)]
     pub query: String,
     /// Include each matching tool's JSON input schema.
     #[arg(long)]
