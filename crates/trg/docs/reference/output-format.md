@@ -27,11 +27,13 @@ Exit codes do not change with the format. The one exception is a document that
 cannot be rendered, which exits `1` because the command produced nothing a
 caller can read.
 
-## The one command without it
+## MCP commands with fixed output
 
 `trg mcp proxy` has no `--output-format`. Its stdout is the JSON-RPC stream it
 speaks to whichever client launched it, so there is no result to render and no
 choice to offer.
+
+`trg mcp call` writes the returned MCP result as JSON so scripts can pipe it directly. See [MCP tool search and invocation](mcp-tools.md).
 
 ## Secrets
 

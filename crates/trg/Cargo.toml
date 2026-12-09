@@ -35,6 +35,7 @@ rmcp = { version = "3.9.0", features = [
     "transport-streamable-http-client",
     "transport-streamable-http-client-reqwest",
 ] }
+futures-util = "0.3"
 async-trait = "0.1"
 oauth2 = { version = "5.0", default-features = false }
 tiny_http = "0.12"

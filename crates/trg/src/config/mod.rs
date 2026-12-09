@@ -444,15 +444,9 @@ pub fn list_mcp_servers(path: &Path) -> Result<(Vec<ListedMcpServer>, SecretsSec
 }
 
 fn list_mcp_servers_at(path: &Path) -> Result<(Vec<ListedMcpServer>, SecretsSection), ConfigError> {
-    let text = std::fs::read_to_string(path).map_err(|e| read_error(path, e))?;
-    let root: FileRoot = toml::from_str(&text)?;
-    let secrets = root.secrets.unwrap_or_default();
-    secrets.resolve_mirrors()?;
-    secrets.check_named()?;
-    check_signers(root.git.as_ref(), &secrets)?;
-
+    let (servers, secrets) = mcp_entries(path)?;
     let mut listed = Vec::new();
-    for (name, raw) in root.mcp.map(|m| m.servers).unwrap_or_default() {
+    for (name, raw) in servers {
         let entry = raw.into_resolved(&name, &secrets)?;
         listed.push(ListedMcpServer {
             url: displayable_url(&entry),
@@ -467,6 +461,38 @@ fn list_mcp_servers_at(path: &Path) -> Result<(Vec<ListedMcpServer>, SecretsSect
     }
     listed.sort_by(|a, b| a.name.cmp(&b.name));
     Ok((listed, secrets))
+}
+
+/// Read the configuration once so discovery uses the same snapshot for every server.
+pub(crate) fn pending_mcp_servers(path: &Path) -> Result<Vec<PendingServer>, ConfigError> {
+    traced_load(|| {
+        let (servers, secrets) = mcp_entries(path)?;
+        Ok(servers
+            .into_iter()
+            .map(|(name, raw)| {
+                let pending = raw
+                    .into_resolved(&name, &secrets)
+                    .map(|entry| PendingMcp {
+                        entry,
+                        secrets: secrets.clone(),
+                    })
+                    .map_err(ConfigError::from);
+                (name, pending)
+            })
+            .collect())
+    })
+}
+
+type PendingServer = (String, Result<PendingMcp, ConfigError>);
+
+fn mcp_entries(path: &Path) -> Result<(HashMap<String, McpServerEntryRaw>, SecretsSection), ConfigError> {
+    let text = std::fs::read_to_string(path).map_err(|e| read_error(path, e))?;
+    let root: FileRoot = toml::from_str(&text)?;
+    let secrets = root.secrets.unwrap_or_default();
+    secrets.resolve_mirrors()?;
+    secrets.check_named()?;
+    check_signers(root.git.as_ref(), &secrets)?;
+    Ok((root.mcp.map(|m| m.servers).unwrap_or_default(), secrets))
 }
 
 /// The URL as configured, with a reference to a var left as `${name}` rather

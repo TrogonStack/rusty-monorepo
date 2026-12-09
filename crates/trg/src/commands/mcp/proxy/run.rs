@@ -122,48 +122,29 @@ async fn serve(
 
     let http_conf = streamable_http_config(resolved)?;
 
-    let ensured = match OAuthHttp::traced() {
-        Ok(http) => {
-            ensure_credentials_for(
-                resolved,
-                server_name,
-                &ctx.backend,
-                &ctx.cred_path,
-                ctx.fallback.as_ref(),
-                Reuse::Accept,
-                &http,
-            )
-            .await
-        }
-        Err(e) => Err(EnsureError::from(e)),
+    let prepare = async {
+        let outcome = credentials(ctx, Reuse::Accept).await?;
+        session.record_auth(outcome.auth_outcome());
+        authorized_client(server_name, outcome).await
     };
-    let outcome = match ensured {
-        Ok(outcome) => outcome,
-        Err(e) => {
-            error!(server = server_name, error = %e, "ensure_credentials failed");
-            refuse_over_stdio(server_name, &e).await;
-            return Err(e.into());
+    let auth_client = match prepare.await {
+        Ok(ready) => ready,
+        Err(error) => {
+            error!(server = server_name, error = %error, "authentication failed");
+            refuse_over_stdio(server_name, &error).await;
+            return Err(error.into());
         }
     };
-    session.record_auth(outcome.auth_outcome());
 
-    let exit = match outcome {
-        EnsureOutcome::NoAuthRequired => {
+    let exit = match auth_client {
+        None => {
             info!(server = server_name, "auth: none required, using plain client");
             let client = ObservedHttpClient::new(default_http_client()?, session);
             let remote = StreamableHttpClientTransport::with_client(client, http_conf);
             bridge_stdio_to_remote(remote, session).await
         }
-        EnsureOutcome::AlreadyAuthorized(manager)
-        | EnsureOutcome::Authorized(manager)
-        | EnsureOutcome::Reauthorized(manager) => {
+        Some(auth_client) => {
             info!(server = server_name, "auth: using AuthClient with stored credentials");
-            let auth_client = AuthClient::new(reqwest::Client::new(), manager);
-            if let Err(e) = refresh_access_token(&auth_client, server_name).await {
-                error!(server = server_name, error = %e, "access token refresh failed");
-                refuse_over_stdio(server_name, &e).await;
-                return Err(e.into());
-            }
             let client = ObservedHttpClient::new(auth_client, session);
             let remote = StreamableHttpClientTransport::with_client(client, http_conf);
             bridge_stdio_to_remote(remote, session).await
@@ -177,6 +158,39 @@ async fn serve(
         }
     }
     Ok(exit)
+}
+
+pub(in crate::commands::mcp) async fn credentials(
+    ctx: &McpContext,
+    reuse: Reuse,
+) -> Result<EnsureOutcome, EnsureError> {
+    ensure_credentials_for(
+        ctx.endpoint()?,
+        &ctx.server_name,
+        &ctx.backend,
+        &ctx.cred_path,
+        ctx.fallback.as_ref(),
+        reuse,
+        &OAuthHttp::traced()?,
+    )
+    .await
+}
+
+pub(in crate::commands::mcp) async fn authorized_client(
+    server_name: &str,
+    outcome: EnsureOutcome,
+) -> Result<Option<AuthClient<reqwest::Client>>, EnsureError> {
+    let client = match outcome {
+        EnsureOutcome::NoAuthRequired => None,
+        EnsureOutcome::AlreadyAuthorized(manager)
+        | EnsureOutcome::Authorized(manager)
+        | EnsureOutcome::Reauthorized(manager) => {
+            let client = AuthClient::new(reqwest::Client::new(), manager);
+            refresh_access_token(&client, server_name).await?;
+            Some(client)
+        }
+    };
+    Ok(client)
 }
 
 /// Fetches the access token once up front, refreshing it if it has expired,
@@ -199,7 +213,7 @@ async fn refresh_access_token(client: &AuthClient<reqwest::Client>, server_name:
 }
 
 /// The client rmcp's `from_config` would build, which it does not expose.
-fn default_http_client() -> Result<reqwest::Client, TransportBuildError> {
+pub(in crate::commands::mcp) fn default_http_client() -> Result<reqwest::Client, TransportBuildError> {
     reqwest::Client::builder()
         .pool_max_idle_per_host(0)
         .redirect(reqwest::redirect::Policy::none())
@@ -338,7 +352,9 @@ fn remote_receive_to_host_send(msg: RxJsonRpcMessage<RoleClient>) -> TxJsonRpcMe
     msg
 }
 
-fn streamable_http_config(cfg: &ResolvedMcpServer) -> Result<StreamableHttpClientTransportConfig, TransportBuildError> {
+pub(in crate::commands::mcp) fn streamable_http_config(
+    cfg: &ResolvedMcpServer,
+) -> Result<StreamableHttpClientTransportConfig, TransportBuildError> {
     let mut custom_headers = HashMap::new();
 
     for (name, secret) in &cfg.http_headers {

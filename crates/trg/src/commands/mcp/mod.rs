@@ -1,11 +1,16 @@
 mod auth;
+mod call;
+mod client;
 mod list;
 mod proxy;
+mod search;
 
+pub use call::CallArgs;
 pub use list::{list, ListArgs};
 pub use proxy::ProxyArgs;
+pub use search::SearchArgs;
 
-use std::fmt::Display;
+use crate::wiring::WireError;
 
 use clap::Subcommand;
 
@@ -17,9 +22,7 @@ use crate::config::ResolvedMcpServer;
 use crate::oauth::EnsureError;
 use crate::secrets::{Backend, SecretPath};
 
-/// Everything `trg mcp` needs, resolved once in `main` and injected down.
-///
-/// Nothing below this point reads config or constructs a backend.
+/// The endpoint and credential store selected for one configured MCP server.
 pub struct McpContext {
     pub server_name: String,
     pub backend: Backend,
@@ -85,30 +88,34 @@ pub enum McpCommands {
 
     /// List every configured MCP server and whether it is signed in.
     List(ListArgs),
+
+    /// Find tools by name or description across configured MCP servers.
+    Search(SearchArgs),
+
+    /// Call a tool with a JSON object on stdin and write its MCP result as JSON.
+    Call(CallArgs),
 }
 
 impl McpCommands {
-    /// The configured server this subcommand operates on. `main` needs this
-    /// before it can resolve config, and it lives inside the parsed args
-    /// rather than beside them. `list` operates on all of them, so it has none
-    /// and is answered by [`list`] without wiring a server.
+    /// Select the server to wire. Inventory commands resolve their own set.
     pub fn server_name(&self) -> Option<&str> {
         match self {
             McpCommands::Proxy(args) => Some(args.server.trim()),
             McpCommands::Auth(cmd) => Some(cmd.server_name()),
-            McpCommands::List(_) => None,
+            McpCommands::Call(args) => Some(args.server.trim()),
+            McpCommands::List(_) | McpCommands::Search(_) => None,
         }
     }
 
-    /// Whether this command reaches the server's endpoint, and so needs a
+    /// Whether a single-server command reaches the server's endpoint, and so needs a
     /// resolved URL and headers. The two that only read or delete stored
     /// credentials do not, and skipping the resolution keeps them working when
     /// a var's backend is unreachable.
     pub fn needs_endpoint(&self) -> bool {
         match self {
-            McpCommands::Proxy(_) => true,
+            McpCommands::Proxy(_) | McpCommands::Call(_) => true,
             McpCommands::Auth(cmd) => cmd.needs_endpoint(),
-            McpCommands::List(_) => false,
+            McpCommands::List(_) | McpCommands::Search(_) => false,
         }
     }
 
@@ -119,7 +126,8 @@ impl McpCommands {
                 Err(e) => emit_proxy_err(e),
             },
             McpCommands::Auth(cmd) => cmd.handle(ctx).await,
-            McpCommands::List(_) => unreachable!("`main` answers `list` with `list`, before any server is wired"),
+            McpCommands::Call(args) => args.run(ctx).await,
+            McpCommands::List(_) | McpCommands::Search(_) => unreachable!("list and search operate on all servers"),
         }
     }
 }
@@ -151,7 +159,11 @@ fn emit_proxy_err(e: ProxyError) -> ExitCode {
         reason = "This function renders the CLI response or an operator action on its designated stream; tracing must not replace that output"
     )
 )]
-pub async fn report_startup_failure(command: &McpCommands, error: &dyn Display) -> ExitCode {
+pub async fn report_startup_failure(command: &McpCommands, error: &WireError) -> ExitCode {
+    if let McpCommands::Call(args) = command {
+        eprintln!("{}: could not prepare MCP server ({})", args.server, error.error_type());
+        return ExitCode::Failed;
+    }
     eprintln!("{error}");
     if let McpCommands::Proxy(args) = command {
         refuse_over_stdio(args.server.trim(), error).await;
