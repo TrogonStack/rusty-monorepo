@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.19.0](https://github.com/TrogonStack/rusty-monorepo/compare/trg@v0.18.0...trg@v0.19.0) (2026-12-09)
+
+
+### Features
+
+* **trg:** Search MCP tools and call them from the shell ([#419](https://github.com/TrogonStack/rusty-monorepo/issues/419)) ([3708399](https://github.com/TrogonStack/rusty-monorepo/commit/3708399a6c761b23c247badc85cd157fd889681c))
+
+
+### Bug Fixes
+
+* **trg:** Accept OAuth logins from servers that send the issuer ([#422](https://github.com/TrogonStack/rusty-monorepo/issues/422)) ([1e83221](https://github.com/TrogonStack/rusty-monorepo/commit/1e83221a0d50dd52176be50a73cfe769a460d768))
+
 ## [0.18.0](https://github.com/TrogonStack/rusty-monorepo/compare/trg@v0.17.0...trg@v0.18.0) (2026-12-03)
 
 
