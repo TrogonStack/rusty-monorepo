@@ -68,10 +68,10 @@ pub(crate) fn project_member(
     };
     if raw.kind() == RawKind::Array {
         let elements = raw
-            .as_array()
+            .projected_elements()
             .ok_or_else(|| fail(ClaimValueError::WrongType { expected: "array" }))?;
         let mut skipped = false;
-        for element in &elements {
+        for element in elements {
             match scalar_value(name, element).map_err(fail)? {
                 Some(value) => push(value),
                 None => skipped = true,

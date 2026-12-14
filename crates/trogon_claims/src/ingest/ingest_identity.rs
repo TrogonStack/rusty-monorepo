@@ -46,7 +46,7 @@ impl<C: IngestClaims + ClaimSet> Identity<C> {
     pub fn ingest(raw: &RawClaims, profile: &IngestProfile) -> Result<Ingested<C>, IngestError> {
         let key = principal_key(raw, profile)?;
         let claims = C::try_from_raw(raw, &key)?;
-        let token_issuer = Arc::new(key.issuer().clone());
+        let token_issuer = std::cell::LazyCell::new(|| Arc::new(key.issuer().clone()));
         let actor = match raw.get_named(WellKnownClaim::Act.as_str()) {
             Some(value) => Some(Arc::new(parse_act(value, &token_issuer)?)),
             None => None,
