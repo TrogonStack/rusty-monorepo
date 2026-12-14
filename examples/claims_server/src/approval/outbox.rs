@@ -14,8 +14,14 @@ use trogon_claims::ObjectId;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Actor {
-    User { id: ObjectId },
-    OnBehalfOf { service: ObjectId, user: ObjectId },
+    User {
+        id: ObjectId,
+    },
+    OnBehalfOf {
+        service: ObjectId,
+        user: ObjectId,
+        history: Vec<Option<ObjectId>>,
+    },
 }
 
 impl Actor {
@@ -27,37 +33,34 @@ impl Actor {
     }
 
     fn attribution(&self) -> Attribution<'_> {
-        let user = User {
-            id: self.user().as_str(),
+        let act = match self {
+            Self::User { .. } => None,
+            Self::OnBehalfOf { service, history, .. } => {
+                let mut prior = None;
+                for id in history.iter().rev() {
+                    prior = Some(Box::new(Attribution {
+                        sub: id.as_ref().map(ObjectId::as_str),
+                        act: prior,
+                    }));
+                }
+                Some(Box::new(Attribution {
+                    sub: Some(service.as_str()),
+                    act: prior,
+                }))
+            }
         };
-        match self {
-            Self::User { .. } => Attribution::User(user),
-            Self::OnBehalfOf { service, .. } => Attribution::Service(Service {
-                id: service.as_str(),
-                on_behalf_of: user,
-            }),
+        Attribution {
+            sub: Some(self.user().as_str()),
+            act,
         }
     }
 }
 
 #[derive(Serialize)]
-#[serde(tag = "kind", rename = "user")]
-struct User<'a> {
-    id: &'a str,
-}
-
-#[derive(Serialize)]
-#[serde(untagged)]
-enum Attribution<'a> {
-    User(User<'a>),
-    Service(Service<'a>),
-}
-
-#[derive(Serialize)]
-#[serde(tag = "kind", rename = "service")]
-struct Service<'a> {
-    id: &'a str,
-    on_behalf_of: User<'a>,
+struct Attribution<'a> {
+    sub: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    act: Option<Box<Attribution<'a>>>,
 }
 
 #[derive(Serialize)]
@@ -120,7 +123,7 @@ pub async fn approve(pool: &PgPool, document: &ObjectId, actor: &Actor) -> Resul
         specversion: "1.0",
         id: &id,
         source: "urn:example:documents",
-        r#type: "example.document.approved.v1",
+        r#type: "example.document.approved.v2",
         subject: format!("document:{document}"),
         datacontenttype: "application/json",
         data: DocumentApproved {

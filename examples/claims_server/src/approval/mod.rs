@@ -45,23 +45,29 @@ fn direct(caller: DirectCaller) -> Result<Actor, RequestError> {
     })
 }
 
-fn delegated(caller: DelegatedCaller) -> Result<Actor, RequestError> {
-    let actor = caller.current_actor();
-    let ActorIssuer::Stated(issuer) = actor.key().issuer() else {
-        return Err(RequestError::Denied);
+fn service_id(key: &ActorKey) -> Option<ObjectId> {
+    let ActorIssuer::Stated(issuer) = key.issuer() else {
+        return None;
     };
-    if issuer.as_str() != "https://services.example" || actor.prior_actors().next().is_some() {
-        return Err(RequestError::Denied);
+    if issuer.as_str() != "https://services.example" {
+        return None;
     }
-    let service = match actor.key() {
-        ActorKey::Subject { sub, .. } if sub.as_str() == "app-1" => object_id!("assistant"),
-        ActorKey::Subject { sub, .. } if sub.as_str() == "app-2" => object_id!("other-service"),
-        ActorKey::Client { client_id, .. } if client_id.as_str() == "assistant-client" => object_id!("assistant"),
-        _ => return Err(RequestError::Denied),
-    };
+    match key {
+        ActorKey::Subject { sub, .. } if sub.as_str() == "app-1" => Some(object_id!("assistant")),
+        ActorKey::Subject { sub, .. } if sub.as_str() == "app-2" => Some(object_id!("other-service")),
+        ActorKey::Subject { sub, .. } if sub.as_str() == "app-3" => Some(object_id!("workflow")),
+        ActorKey::Client { client_id, .. } if client_id.as_str() == "assistant-client" => Some(object_id!("assistant")),
+        _ => None,
+    }
+}
+
+fn delegated(caller: DelegatedCaller) -> Result<Actor, RequestError> {
+    let current = caller.current_actor();
     Ok(Actor::OnBehalfOf {
-        service,
+        service: service_id(current.key()).ok_or(RequestError::Denied)?,
         user: account(caller.key())?,
+        // History is audit data. Only the current service needs a delegation grant.
+        history: current.prior_actors().map(|prior| service_id(prior.key())).collect(),
     })
 }
 
@@ -90,7 +96,7 @@ impl Approvals {
             None,
         );
         let grant = self.require(review, Consistency::FullyConsistent).await?;
-        if let Actor::OnBehalfOf { service, user } = &actor {
+        if let Actor::OnBehalfOf { service, user, .. } = &actor {
             let agent = SubjectReference::new(object_type!("service"), service.clone());
             let delegation = CheckRequest::new(
                 ObjectReference::new(object_type!("user"), user.clone()),
