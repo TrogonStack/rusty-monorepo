@@ -32,9 +32,9 @@ fn review(document: &str, user: &str, verified: Option<bool>) -> Result<CheckReq
 #[ignore = "requires a fresh local SpiceDB from mise run claims:approval"]
 async fn live_permissions_revisions_and_caveats() -> Result<(), TestError> {
     let endpoint = std::env::var("CLAIMS_SPICEDB_ENDPOINT")?;
-    let token = std::env::var("CLAIMS_SPICEDB_TOKEN")
-        .ok()
-        .ok_or("missing fixture token")?;
+    let Ok(token) = std::env::var("CLAIMS_SPICEDB_TOKEN") else {
+        return Err("missing fixture token".into());
+    };
     spice::seed(&endpoint, &token).await?;
     assert!(
         spice::seed(&endpoint, &token).await.is_err(),
