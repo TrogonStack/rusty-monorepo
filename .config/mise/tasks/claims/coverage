@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+#MISE description = "Measure claims coverage with optional features enabled"
+set -euo pipefail
+cd "${MISE_PROJECT_ROOT:?}"
+report=target/claims-coverage
+cargo tarpaulin --locked --skip-clean --engine Llvm --all-features \
+  --packages trogon_claims trogon_claims_middleware \
+  --include-files 'crates/trogon_claims/src/*' 'crates/trogon_claims_middleware/src/*' \
+  --out Xml --output-dir "$report" --timeout 300
+.config/mise/tasks/github/workflows/ci/check-claims-coverage "$report/cobertura.xml"

@@ -1,0 +1,144 @@
+//! Run HTTP and Connect clients against one short-lived Tokio listener.
+
+mod issuer;
+mod proto;
+
+use std::io::{self, Write};
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::middleware::from_fn_with_state;
+use axum::routing::get;
+use axum::Router;
+use buffa_types::google::protobuf::StringValue;
+use connectrpc::{Encodable, RequestContext, Response, ServiceRequest, ServiceResult};
+use reqwest::header::WWW_AUTHENTICATE;
+use reqwest::{Client, StatusCode};
+use serde::Deserialize;
+use tokio::net::TcpListener;
+use tokio::sync::oneshot;
+use trogon_claims::{AuthenticatedPrincipal, DynamicClaims, RoleName};
+use trogon_claims_middleware::axum::require_bearer;
+use trogon_claims_middleware::connectrpc::authenticated;
+use trogon_claims_middleware::BearerAuth;
+
+use crate::proto::example::v1::IdentityService;
+
+type DemoError = Box<dyn std::error::Error + Send + Sync>;
+
+fn describe(caller: AuthenticatedPrincipal) -> String {
+    let member = RoleName::try_new("member").expect("fixed role name");
+    format!(
+        "subject={} member={}",
+        caller.key().sub().as_str(),
+        caller.primary().is_in_role(&member)
+    )
+}
+
+struct Identity;
+
+impl IdentityService for Identity {
+    async fn who_am_i<'a>(
+        &'a self,
+        ctx: RequestContext,
+        _request: ServiceRequest<'_, buffa_types::Empty>,
+    ) -> ServiceResult<impl Encodable<StringValue> + Send + use<'a>> {
+        let caller = authenticated::<DynamicClaims>(&ctx)?;
+        Response::ok(StringValue::from(describe(caller)))
+    }
+}
+
+fn routes(verifier: issuer::Verifier) -> Router {
+    let auth = BearerAuth::new(verifier);
+    let rpc = connectrpc::Router::new()
+        .add_service(Arc::new(Identity))
+        .into_axum_service()
+        .with_interceptor(auth.clone());
+
+    Router::new()
+        .route(
+            "/me",
+            get(|caller: AuthenticatedPrincipal| async move { describe(caller) }),
+        )
+        .route_layer(from_fn_with_state(auth, require_bearer::<issuer::Verifier>))
+        .fallback_service(rpc)
+}
+
+#[derive(Deserialize)]
+struct RpcError {
+    code: String,
+}
+
+async fn exercise(address: SocketAddr, accepted: &str, wrong_audience: &str) -> Result<(), DemoError> {
+    let client = Client::builder().no_proxy().timeout(Duration::from_secs(5)).build()?;
+    for (path, rpc) in [("/me", false), ("/example.v1.IdentityService/WhoAmI", true)] {
+        let url = format!("http://{address}{path}");
+        for (case, token, challenge) in [
+            ("missing", None, Some("Bearer")),
+            (
+                "wrong audience",
+                Some(wrong_audience),
+                Some("Bearer error=\"invalid_token\""),
+            ),
+            ("valid", Some(accepted), None),
+        ] {
+            let mut request = if rpc {
+                client
+                    .post(&url)
+                    .header("Connect-Protocol-Version", "1")
+                    .header("Content-Type", "application/json")
+                    .body("{}")
+            } else {
+                client.get(&url)
+            };
+            if let Some(value) = token {
+                request = request.bearer_auth(value);
+            }
+            let response = request.send().await?;
+            let status = response.status();
+            let result = if let Some(expected) = challenge {
+                if status != StatusCode::UNAUTHORIZED
+                    || response.headers().get(WWW_AUTHENTICATE).is_none_or(|h| h != expected)
+                {
+                    return Err("expected a bearer challenge".into());
+                }
+                if rpc && response.json::<RpcError>().await?.code != "unauthenticated" {
+                    return Err("expected a Connect unauthenticated error".into());
+                }
+                String::from("unauthenticated")
+            } else {
+                let caller = if rpc {
+                    response.json::<String>().await?
+                } else {
+                    response.text().await?
+                };
+                if status != StatusCode::OK || caller != "subject=reader member=true" {
+                    return Err("expected the verified caller".into());
+                }
+                caller
+            };
+            writeln!(io::stdout(), "{path} [{case}] {status} {result}")?;
+        }
+    }
+    Ok(())
+}
+
+#[tokio::main]
+async fn main() -> Result<(), DemoError> {
+    let demo = issuer::issue()?;
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
+    let address = listener.local_addr()?;
+    let (shutdown, stopped) = oneshot::channel();
+    let server = axum::serve(listener, routes(demo.verifier)).with_graceful_shutdown(async move {
+        let _ = stopped.await;
+    });
+    let client = async {
+        let result = exercise(address, &demo.accepted, &demo.wrong_audience).await;
+        let _ = shutdown.send(());
+        result
+    };
+    let (served, checked) = tokio::join!(async { server.await }, client);
+    served?;
+    checked
+}

@@ -7,6 +7,8 @@ publish = false
 [workspace]
 
 [features]
+session-request = ["jwt-handoff", "serde", "trogon_claims/axum", "dep:axum-core", "dep:http", "dep:tokio"]
+serde = ["trogon_claims/serde"]
 jwt-handoff = ["json", "dep:jsonwebtoken", "dep:serde_json", "dep:getrandom"]
 dependency-default = ["trogon_claims/default"]
 macros = ["trogon_claims/macros"]
@@ -18,6 +20,9 @@ macro-impl = ["dep:trogon_claims_macros"]
 macro-impl-spicedb = ["macro-impl", "trogon_claims_macros/spicedb"]
 
 [dependencies]
+axum-core = { version = "0.5", optional = true }
+http = { version = "1.4", optional = true }
+tokio = { version = "1", features = ["rt", "macros"], optional = true }
 trogon_claims = { path = "../..", default-features = false }
 trogon_claims_syntax = { path = "../../../trogon_claims_syntax", default-features = false }
 trogon_claims_macros = { path = "../../../trogon_claims_macros", default-features = false, optional = true }
@@ -40,3 +45,7 @@ optional = true
 [[bin]]
 name = "jwt_handoff"
 required-features = ["jwt-handoff"]
+
+[[bin]]
+name = "session_request"
+required-features = ["session-request"]

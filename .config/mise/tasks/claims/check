@@ -4,7 +4,9 @@
 set -euo pipefail
 cd "${MISE_PROJECT_ROOT:?}"
 mise run claims:features
+mise run claims:middleware
 cargo clippy --locked -p trogon_claims_syntax -p trogon_claims_macros -p trogon_claims --all-targets --all-features -- -D warnings
 cargo test --locked -p trogon_claims_syntax -p trogon_claims_macros -p trogon_claims --all-features
+cargo bench --locked -p trogon_claims --features json --bench ingest
 RUSTDOCFLAGS="${RUSTDOCFLAGS:+$RUSTDOCFLAGS }-D warnings" cargo doc --locked -p trogon_claims --no-default-features --no-deps
 RUSTDOCFLAGS="${RUSTDOCFLAGS:+$RUSTDOCFLAGS }-D warnings" cargo doc --locked -p trogon_claims --all-features --no-deps

@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+#MISE description = "Check claims libraries on their minimum supported Rust release"
+set -euo pipefail
+cd "${MISE_PROJECT_ROOT:?}"
+toolchain=rust@1.94.1
+mise exec "$toolchain" -- rustc --version
+for features in --no-default-features --all-features; do
+  mise exec "$toolchain" -- cargo check --locked --lib \
+    -p trogon_claims -p trogon_claims_macros -p trogon_claims_syntax \
+    -p trogon_claims_middleware "$features"
+done

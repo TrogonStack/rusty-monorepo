@@ -1,0 +1,158 @@
+{
+  "version": 1,
+  "primary": 2,
+  "identities": [
+    {
+      "Authenticated": {
+        "authentication_type": "external",
+        "name_claim_type": "sub",
+        "role_claim_type": "roles",
+        "issuer": "directory",
+        "claims": [
+          {
+            "claim_type": "sub",
+            "value": {
+              "Text": "first"
+            },
+            "issuer": "directory",
+            "original_issuer": null,
+            "properties": []
+          },
+          {
+            "claim_type": "roles",
+            "value": {
+              "Text": "reader"
+            },
+            "issuer": "directory",
+            "original_issuer": "registry",
+            "properties": [
+              [
+                "source",
+                "staff"
+              ]
+            ]
+          }
+        ],
+        "unprojected": [],
+        "source_shapes": [],
+        "actors": [],
+        "may_act": null,
+        "binding": "Bearer",
+        "acr": null,
+        "amr": [],
+        "auth_time": null
+      }
+    },
+    "Anonymous",
+    {
+      "Authenticated": {
+        "authentication_type": "jwt",
+        "name_claim_type": "preferred_username",
+        "role_claim_type": "roles",
+        "issuer": "example",
+        "claims": [
+          {
+            "claim_type": "iss",
+            "value": {
+              "Text": "example"
+            },
+            "issuer": "example",
+            "original_issuer": null,
+            "properties": []
+          },
+          {
+            "claim_type": "sub",
+            "value": {
+              "Text": "primary"
+            },
+            "issuer": "example",
+            "original_issuer": null,
+            "properties": []
+          },
+          {
+            "claim_type": "preferred_username",
+            "value": {
+              "Text": "Ada"
+            },
+            "issuer": "example",
+            "original_issuer": null,
+            "properties": []
+          },
+          {
+            "claim_type": "roles",
+            "value": {
+              "Text": "writer"
+            },
+            "issuer": "example",
+            "original_issuer": null,
+            "properties": []
+          }
+        ],
+        "unprojected": [
+          "act",
+          "cnf"
+        ],
+        "source_shapes": [
+          [
+            "iss",
+            "Scalar"
+          ],
+          [
+            "sub",
+            "Scalar"
+          ],
+          [
+            "preferred_username",
+            "Scalar"
+          ],
+          [
+            "roles",
+            "Array"
+          ],
+          [
+            "groups",
+            "Array"
+          ],
+          [
+            "act",
+            "Scalar"
+          ],
+          [
+            "cnf",
+            "Scalar"
+          ]
+        ],
+        "actors": [
+          {
+            "issuer": {
+              "Stated": "proxy"
+            },
+            "subject": "current",
+            "client_id": null,
+            "claims": []
+          },
+          {
+            "issuer": "Unstated",
+            "subject": null,
+            "client_id": "prior",
+            "claims": []
+          }
+        ],
+        "may_act": null,
+        "binding": {
+          "Asserted": {
+            "jwk": null,
+            "jku": null,
+            "kid": null,
+            "x5t_s256": null,
+            "jkt": "example-thumbprint",
+            "other": []
+          }
+        },
+        "acr": null,
+        "amr": [],
+        "auth_time": null
+      }
+    }
+  ]
+}

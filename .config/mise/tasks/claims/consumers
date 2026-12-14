@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description = "Verify claims core, SpiceDB and macro API gates in an isolated consumer"
+#MISE description = "Verify claims core, session, SpiceDB and macro API gates in an isolated consumer"
 set -euo pipefail
 
 cd "${MISE_PROJECT_ROOT:?}/crates/trogon_claims/tests/feature_consumer"
@@ -177,3 +177,8 @@ check_dependency_tree ws-claims,spicedb absent
 check_dependency_tree ws-claims,macros present
 
 consumer run jwt-handoff jwt_handoff
+for features in "" dependency-default json jwt-handoff; do
+  expect_missing "$features" session_api E0432 session
+done
+consumer check serde session_api
+consumer run session-request session_request

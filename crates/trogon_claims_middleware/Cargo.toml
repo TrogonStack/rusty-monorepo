@@ -1,0 +1,25 @@
+[package]
+name = "trogon_claims_middleware"
+version = "0.0.0"
+edition = "2021"
+rust-version = "1.94"
+publish = false
+description = "Bearer authentication for Axum and ConnectRPC using trogon_claims"
+
+[features]
+default = []
+axum = ["dep:axum", "trogon_claims/axum"]
+connectrpc = ["dep:connectrpc"]
+
+[dependencies]
+trogon_claims = { path = "../trogon_claims", default-features = false }
+http = { workspace = true }
+axum = { workspace = true, optional = true }
+connectrpc = { workspace = true, optional = true }
+
+[dev-dependencies]
+tokio = { workspace = true }
+tower = { workspace = true }
+
+[lints]
+workspace = true

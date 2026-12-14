@@ -25,6 +25,7 @@ types.
 
 ### How-to
 
+- [Run bearer authentication with Axum and ConnectRPC on Tokio](../trogon_claims_middleware/README.md)
 - [Consume the crates](#consuming-the-crates)
 - [Turn on a feature](#features)
 - [Interpret standard claims](#typed-standard-claims)
