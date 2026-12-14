@@ -1,8 +1,9 @@
-use std::fmt;
-
+#[cfg(feature = "axum")]
 use axum_core::response::{IntoResponse, Response};
+#[cfg(feature = "axum")]
 use http::header::WWW_AUTHENTICATE;
 use http::{HeaderValue, StatusCode};
+use thiserror::Error;
 
 use crate::authenticated_principal::RefinementError;
 use crate::constants::{
@@ -16,14 +17,23 @@ use crate::verified_binding::{BindingError, BindingMethod};
 /// omitting an error when credentials are absent. DPoP challenges use the scheme
 /// defined in [RFC 9449 §7.1](https://www.rfc-editor.org/rfc/rfc9449.html#section-7.1).
 /// Credential and proof validation remain the middleware's responsibility.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 #[non_exhaustive]
 pub enum Unauthenticated {
+    #[error("no principal was attached to the request")]
     LayerMissing,
+    #[error("the request is not authenticated")]
     Anonymous(CredentialOutcome),
+    #[error("the request presented no proof of possession")]
     BindingRequired(BindingMethod),
-    BindingRejected { method: BindingMethod, error: BindingError },
-    Forbidden(RefinementError),
+    #[error("the proof of possession does not match the token")]
+    BindingRejected {
+        method: BindingMethod,
+        #[source]
+        error: BindingError,
+    },
+    #[error("the principal does not satisfy the required refinement")]
+    Forbidden(#[source] RefinementError),
 }
 
 impl Unauthenticated {
@@ -33,6 +43,11 @@ impl Unauthenticated {
             Self::Anonymous(_) | Self::BindingRequired(_) | Self::BindingRejected { .. } => StatusCode::UNAUTHORIZED,
             Self::Forbidden(_) => StatusCode::FORBIDDEN,
         }
+    }
+
+    /// HTTP `WWW-Authenticate` value for rejections that require a challenge.
+    pub fn challenge_header(&self) -> Option<HeaderValue> {
+        self.challenge().map(HeaderValue::from_static)
     }
 
     fn challenge(&self) -> Option<&'static str> {
@@ -51,23 +66,12 @@ impl Unauthenticated {
     }
 }
 
-impl fmt::Display for Unauthenticated {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::LayerMissing => f.write_str("no principal was attached to the request"),
-            Self::Anonymous(_) => f.write_str("the request is not authenticated"),
-            Self::BindingRequired(_) => f.write_str("the request presented no proof of possession"),
-            Self::BindingRejected { .. } => f.write_str("the proof of possession does not match the token"),
-            Self::Forbidden(_) => f.write_str("the principal does not satisfy the required refinement"),
-        }
-    }
-}
-
+#[cfg(feature = "axum")]
 impl IntoResponse for Unauthenticated {
     fn into_response(self) -> Response {
         let status = self.status();
-        match self.challenge() {
-            Some(challenge) => (status, [(WWW_AUTHENTICATE, HeaderValue::from_static(challenge))], ()).into_response(),
+        match self.challenge_header() {
+            Some(challenge) => (status, [(WWW_AUTHENTICATE, challenge)], ()).into_response(),
             None => status.into_response(),
         }
     }

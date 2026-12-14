@@ -82,22 +82,23 @@ async fn both_transports_refine_the_same_caller_and_challenge_stale_authenticati
 async fn denied<R: ExtractRefinement>((mut parts, ctx): (Parts, RequestContext), code: ErrorCode) {
     let response = AuthenticatedPrincipal::<DynamicClaims, R>::from_request_parts(&mut parts, &())
         .await
-        .err()
-        .expect("Axum denial")
+        .expect_err("Axum denial")
         .into_response();
-    let error = refined::<DynamicClaims, R>(&ctx).err().expect("RPC denial");
-    assert_eq!(error.code, code);
+    let error = refined::<DynamicClaims, R>(&ctx).expect_err("RPC denial");
+    assert_eq!(error.code, code, "unexpected RPC refinement status");
     assert_eq!(
         response.status(),
         if code == ErrorCode::PermissionDenied {
             StatusCode::FORBIDDEN
         } else {
             StatusCode::UNAUTHORIZED
-        }
+        },
+        "unexpected HTTP refinement status"
     );
     assert_eq!(
         response.headers().get(WWW_AUTHENTICATE),
-        error.response_headers().get(WWW_AUTHENTICATE)
+        error.response_headers().get(WWW_AUTHENTICATE),
+        "refinement challenges must agree"
     );
 }
 

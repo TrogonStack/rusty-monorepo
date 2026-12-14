@@ -9,7 +9,7 @@ description = "Bearer authentication for Axum and ConnectRPC using trogon_claims
 [features]
 default = []
 axum = ["dep:axum", "trogon_claims/axum"]
-connectrpc = ["dep:connectrpc"]
+connectrpc = ["dep:connectrpc", "trogon_claims/request"]
 
 [dependencies]
 trogon_claims = { path = "../trogon_claims", default-features = false }

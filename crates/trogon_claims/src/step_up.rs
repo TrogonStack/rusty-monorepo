@@ -1,8 +1,12 @@
 use std::time::Duration;
 
+#[cfg(feature = "axum")]
 use axum_core::response::{IntoResponse, Response};
+#[cfg(feature = "axum")]
 use http::header::WWW_AUTHENTICATE;
-use http::{HeaderValue, StatusCode};
+use http::HeaderValue;
+#[cfg(feature = "axum")]
+use http::StatusCode;
 use thiserror::Error;
 
 use crate::authentication_context::AuthenticationContext;
@@ -35,7 +39,8 @@ pub struct StepUpRequirement {
 /// A failed step-up requirement, rendered as a `401` challenge with
 /// `insufficient_user_authentication` and the requested `acr_values` or `max_age`
 /// from [RFC 9470 §3](https://www.rfc-editor.org/rfc/rfc9470.html#section-3).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+#[error("{STEP_UP_ERROR_DESCRIPTION}")]
 pub struct StepUpRequired {
     requirement: StepUpRequirement,
 }
@@ -104,7 +109,8 @@ impl StepUpRequired {
         &self.requirement
     }
 
-    fn challenge(&self) -> String {
+    /// Render the value for the HTTP `WWW-Authenticate` header.
+    pub fn challenge_header(&self) -> HeaderValue {
         let mut challenge = format!("{CHALLENGE_STEP_UP_ERROR}, error_description=\"{STEP_UP_ERROR_DESCRIPTION}\"");
         if !self.requirement.acr_values.is_empty() {
             let values: Vec<&str> = self.requirement.acr_values.iter().map(ClaimText::as_str).collect();
@@ -113,14 +119,18 @@ impl StepUpRequired {
         if let Some(max_age) = self.requirement.max_age {
             challenge.push_str(&format!(", max_age=\"{}\"", max_age.as_secs()));
         }
-        challenge
+        HeaderValue::from_str(&challenge).unwrap_or_else(|_| HeaderValue::from_static(CHALLENGE_STEP_UP_ERROR))
     }
 }
 
+#[cfg(feature = "axum")]
 impl IntoResponse for StepUpRequired {
     fn into_response(self) -> Response {
-        let value = HeaderValue::from_str(&self.challenge())
-            .unwrap_or_else(|_| HeaderValue::from_static(CHALLENGE_STEP_UP_ERROR));
-        (StatusCode::UNAUTHORIZED, [(WWW_AUTHENTICATE, value)], ()).into_response()
+        (
+            StatusCode::UNAUTHORIZED,
+            [(WWW_AUTHENTICATE, self.challenge_header())],
+            (),
+        )
+            .into_response()
     }
 }

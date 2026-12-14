@@ -1,4 +1,5 @@
 use http::request::Parts;
+use http::Extensions;
 
 use crate::authenticated_principal::{AuthenticatedPrincipal, RefinementError};
 use crate::claim_set::ClaimSet;
@@ -64,13 +65,20 @@ pub trait BindingStep<K: KindStep, D: DelegationStep<K>>: BindingState + Sized {
     fn apply<C: ClaimSet>(
         principal: AfterDelegation<C, K, D>,
         parts: &Parts,
+    ) -> Result<Complete<C, K, D, Self>, Unauthenticated> {
+        Self::apply_extensions(principal, &parts.extensions)
+    }
+
+    fn apply_extensions<C: ClaimSet>(
+        principal: AfterDelegation<C, K, D>,
+        extensions: &Extensions,
     ) -> Result<Complete<C, K, D, Self>, Unauthenticated>;
 }
 
 impl<K: KindStep, D: DelegationStep<K>> BindingStep<K, D> for AnyBinding {
-    fn apply<C: ClaimSet>(
+    fn apply_extensions<C: ClaimSet>(
         principal: AfterDelegation<C, K, D>,
-        _: &Parts,
+        _: &Extensions,
     ) -> Result<Complete<C, K, D, Self>, Unauthenticated> {
         Ok(principal)
     }
@@ -78,7 +86,7 @@ impl<K: KindStep, D: DelegationStep<K>> BindingStep<K, D> for AnyBinding {
 
 fn bind<C, K, D, M>(
     principal: AfterDelegation<C, K, D>,
-    parts: &Parts,
+    extensions: &Extensions,
 ) -> Result<Complete<C, K, D, SenderConstrained<M>>, Unauthenticated>
 where
     C: ClaimSet,
@@ -86,8 +94,7 @@ where
     D: DelegationStep<K>,
     M: Method + Send + Sync + 'static,
 {
-    let proof = parts
-        .extensions
+    let proof = extensions
         .get::<PresentedProof<M>>()
         .ok_or(Unauthenticated::BindingRequired(M::METHOD))?;
     principal
@@ -104,11 +111,11 @@ where
     D: DelegationStep<K>,
     M: Method + Send + Sync + 'static,
 {
-    fn apply<C: ClaimSet>(
+    fn apply_extensions<C: ClaimSet>(
         principal: AfterDelegation<C, K, D>,
-        parts: &Parts,
+        extensions: &Extensions,
     ) -> Result<Complete<C, K, D, Self>, Unauthenticated> {
-        bind::<C, K, D, M>(principal, parts)
+        bind::<C, K, D, M>(principal, extensions)
     }
 }
 
@@ -116,6 +123,14 @@ pub trait ExtractRefinement: Refinement + Sized {
     fn refine<C: ClaimSet>(
         principal: Start<C>,
         parts: &Parts,
+    ) -> Result<AuthenticatedPrincipal<C, Self>, Unauthenticated> {
+        Self::refine_extensions(principal, &parts.extensions)
+    }
+
+    /// Apply the required kind, delegation and binding to an authenticated caller.
+    fn refine_extensions<C: ClaimSet>(
+        principal: Start<C>,
+        extensions: &Extensions,
     ) -> Result<AuthenticatedPrincipal<C, Self>, Unauthenticated>;
 }
 
@@ -125,12 +140,12 @@ where
     D: DelegationStep<K>,
     B: BindingStep<K, D>,
 {
-    fn refine<C: ClaimSet>(
+    fn refine_extensions<C: ClaimSet>(
         principal: Start<C>,
-        parts: &Parts,
+        extensions: &Extensions,
     ) -> Result<AuthenticatedPrincipal<C, Self>, Unauthenticated> {
         let principal = K::apply(principal).map_err(Unauthenticated::Forbidden)?;
         let principal = D::apply(principal).map_err(Unauthenticated::Forbidden)?;
-        B::apply(principal, parts)
+        B::apply_extensions(principal, extensions)
     }
 }

@@ -219,15 +219,15 @@ pub const OBJECT_SEPARATOR: char = ':';
 #[cfg(feature = "spicedb")]
 pub const RELATION_SEPARATOR: char = '#';
 
-#[cfg(feature = "axum")]
+#[cfg(feature = "request")]
 pub const CHALLENGE_BEARER: &str = "Bearer";
-#[cfg(feature = "axum")]
+#[cfg(feature = "request")]
 pub const CHALLENGE_BEARER_INVALID_TOKEN: &str = "Bearer error=\"invalid_token\"";
-#[cfg(feature = "axum")]
+#[cfg(feature = "request")]
 pub const CHALLENGE_DPOP: &str = "DPoP";
-#[cfg(feature = "axum")]
+#[cfg(feature = "request")]
 pub const CHALLENGE_DPOP_INVALID_TOKEN: &str = "DPoP error=\"invalid_token\"";
-#[cfg(feature = "axum")]
+#[cfg(feature = "request")]
 pub const CHALLENGE_STEP_UP_ERROR: &str = "Bearer error=\"insufficient_user_authentication\"";
-#[cfg(feature = "axum")]
+#[cfg(feature = "request")]
 pub const STEP_UP_ERROR_DESCRIPTION: &str = "a stronger authentication is required";

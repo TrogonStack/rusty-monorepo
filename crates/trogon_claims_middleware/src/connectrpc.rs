@@ -7,7 +7,8 @@ use connectrpc::{
     ConnectError, ErrorCode, Interceptor, Next, NextStream, PayloadStream, RequestContext, RequestHead, Spec,
 };
 use http::header::{CACHE_CONTROL, WWW_AUTHENTICATE};
-use http::HeaderMap;
+use http::{HeaderMap, HeaderValue};
+use trogon_claims::request::{ExtractRefinement, StepUpRequired, Unauthenticated};
 use trogon_claims::{AuthenticatedPrincipal, ClaimSet, Principal};
 
 use crate::{AuthenticationError, BearerAuth, BearerVerifier, ConcealmentReason, RejectionPolicy};
@@ -50,6 +51,10 @@ fn rejection(error: AuthenticationError) -> ConnectError {
     let Some(challenge) = error.challenge() else {
         return ConnectError::unavailable("authentication unavailable");
     };
+    challenged(challenge)
+}
+
+fn challenged(challenge: HeaderValue) -> ConnectError {
     let mut headers = HeaderMap::new();
     headers.insert(WWW_AUTHENTICATE, challenge);
     ConnectError::unauthenticated("authentication required").with_headers(headers)
@@ -101,13 +106,25 @@ pub fn authenticated<C: ClaimSet + Send + Sync + 'static>(
         .map_err(|error| ConnectError::internal("invalid authentication context").with_source(error))
 }
 
-pub fn refined<C: ClaimSet + Send + Sync + 'static, R: trogon_claims::Refinement>(
-    _ctx: &RequestContext,
+/// Require the same typed kind, delegation and proof as the Axum extractor.
+/// The transport must verify the request's proof before inserting
+/// [`trogon_claims::request::PresentedProof`] into the request extensions.
+pub fn refined<C: ClaimSet + Send + Sync + 'static, R: ExtractRefinement>(
+    ctx: &RequestContext,
 ) -> Result<AuthenticatedPrincipal<C, R>, ConnectError> {
-    Err(ConnectError::internal("missing refinement"))
+    R::refine_extensions(authenticated::<C>(ctx)?, ctx.extensions()).map_err(|error| {
+        let response = match error {
+            Unauthenticated::Forbidden(_) => ConnectError::permission_denied("permission denied"),
+            _ => error
+                .challenge_header()
+                .map_or_else(|| ConnectError::internal("invalid authentication context"), challenged),
+        };
+        response.with_source(error)
+    })
 }
 
-#[cfg(feature = "axum")]
-pub fn step_up(_required: trogon_claims::axum::StepUpRequired) -> ConnectError {
-    ConnectError::internal("missing challenge")
+/// Convert a failed [`trogon_claims::request::StepUpRequirement::check`] to an
+/// unauthenticated RPC error with the same RFC 9470 challenge as HTTP.
+pub fn step_up(required: StepUpRequired) -> ConnectError {
+    challenged(required.challenge_header()).with_source(required)
 }

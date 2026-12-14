@@ -173,7 +173,8 @@
 //! | `json` | `ingest`, `RawClaims`, `RawJson`, `IngestProfile`-driven identity construction | `serde_json`, `fluent-uri` |
 //! | `serde` | Versioned session storage for dynamic identities and principals | `serde` |
 //! | `spicedb` | `ObjectId`, `ObjectType`, backend subject mapping and accessors, object/subject references, check requests, caveat conversion and tri-state outcomes | `prost`, `prost-types` |
-//! | `axum` | The `axum` module: extractors, `WWW-Authenticate` challenges, step-up responses | `axum-core`, `http` |
+//! | `request` | Shared HTTP request refinements, proof extensions and step-up challenges | `http` |
+//! | `axum` | Axum extractors and responses, including `request` | `axum-core`, `http` |
 //!
 //! The dependency budget for each feature is enforced in CI by
 //! `.config/mise/tasks/claims/budget`.
@@ -240,7 +241,7 @@ mod claim_value;
 mod client_id;
 mod confirmation;
 pub mod constants;
-#[cfg(feature = "axum")]
+#[cfg(feature = "request")]
 mod credential_outcome;
 mod current_actor;
 #[cfg(feature = "spicedb")]
@@ -277,7 +278,7 @@ mod object_type;
 mod outcome_error;
 #[cfg(feature = "spicedb")]
 mod param_name;
-#[cfg(feature = "axum")]
+#[cfg(feature = "request")]
 mod presented_proof;
 mod principal;
 mod principal_builder;
@@ -297,11 +298,13 @@ mod raw_scan;
 #[cfg(feature = "spicedb")]
 mod reference_parse_error;
 mod refinement;
-#[cfg(feature = "axum")]
+#[cfg(feature = "request")]
 mod refinement_extract;
 #[cfg(feature = "spicedb")]
 mod relation_name;
-#[cfg(feature = "axum")]
+#[cfg(feature = "request")]
+pub mod request;
+#[cfg(feature = "request")]
 mod request_extensions;
 mod role_claim_type;
 mod role_name;
@@ -310,7 +313,7 @@ mod sealed;
 #[cfg(feature = "serde")]
 pub mod session;
 mod standard_claims;
-#[cfg(feature = "axum")]
+#[cfg(feature = "request")]
 mod step_up;
 mod subject_id;
 #[cfg(feature = "spicedb")]
@@ -320,7 +323,7 @@ mod subject_reference;
 #[cfg(feature = "spicedb")]
 mod subject_set;
 mod timestamp;
-#[cfg(feature = "axum")]
+#[cfg(feature = "request")]
 mod unauthenticated;
 mod unsigned63;
 #[cfg(feature = "spicedb")]
