@@ -44,6 +44,10 @@ before constructing `user:alice`. For delegated operations, check the
 service's authority to act on behalf of the account as well as the account's
 permission on the document.
 
+Run `mise run claims:approval` with Docker and OpenSSL to follow a
+[delegated approval](../../examples/claims_server/README.md#follow-a-delegated-approval)
+from the signed request through both permission checks to the PostgreSQL outbox.
+
 ## Choose a snapshot
 
 - `FullyConsistent` requests the latest available snapshot.
