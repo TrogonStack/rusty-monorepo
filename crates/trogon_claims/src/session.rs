@@ -8,6 +8,20 @@
 //! Classification and proof verification are request-local. Restore replays
 //! only the asserted sender constraint. Encrypted confirmation keys cannot
 //! be persisted. Claims themselves may be sensitive, so protect the store.
+//!
+//! Bootstrap credentials stay outside the storage format.
+//!
+//! ```compile_fail,E0277
+//! fn persist<T: serde::Serialize>() {}
+//! persist::<trogon_claims::BootstrapCredential>();
+//! ```
+//!
+//! A decoded record needs an explicit trust decision before use.
+//!
+//! ```compile_fail,E0277
+//! fn restore<T: serde::de::DeserializeOwned>() {}
+//! restore::<trogon_claims::Principal>();
+//! ```
 
 mod actor;
 mod binding;

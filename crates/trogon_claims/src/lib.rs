@@ -49,6 +49,15 @@
 //! explicit `with_default_issuer` supplies an issuer only when `iss` is absent.
 //! Malformed or duplicate issuer/subject claims are rejected.
 //!
+//! For a verifier that returns the original JSON payload, pass it to
+//! `ingest::jwt_payload_from_json` to retain duplicate detection and exact
+//! number text before projection.
+//!
+//! With `serde`, decode a dynamic session into `session::StoredPrincipal` or
+//! `session::StoredIdentity`. Authenticate the store and check session freshness
+//! before promotion. Reclassify the identity and verify fresh proof. Persisted
+//! thumbprints are assertions only. Encrypted confirmation keys are rejected.
+//!
 //! # Compose identities deliberately
 //!
 //! ```
@@ -87,7 +96,7 @@
 //! | `AddClaim`, `AddIdentity` | [`IdentityBuilder`], [`PrincipalBuilder`], [`Principal::with_identity`] | Builders, then immutable values; composition preserves an explicitly selected primary |
 //! | `FindFirst(string)` | [`Principal::find_first`] | Takes [`ClaimType`] and returns [`SourcedClaim`] with its identity provenance |
 //! | `FindAll(string)` | [`Principal::find_all`] | Same; queries iterate authenticated identities in insertion order |
-//! | `IsInRole` | [`Principal::is_in_role`] | Same semantics, including the per-identity role claim type |
+//! | `IsInRole` | [`Principal::is_in_role`] | Dynamic identities use their selected role claim, typed sets supply [`HasRoles`] |
 //! | `ClaimTypes.*` | [`WellKnownClaim`] | Short names, plus exact `WS-*` URIs with `ws-claims` |
 //! | `GenericPrincipal` | none | One principal type, one storage |
 //! | `IClaimsTransformation` | a plain function | Values are immutable, so a transformation returns a new one |
@@ -162,7 +171,7 @@
 //! | none | Value objects, claims, identities, principals and refinements | `thiserror`, `zeroize`, `trogon_claims_syntax` |
 //! | `macros` | `principal_kind!`; backend literal constructors also require `spicedb` | `trogon_claims_macros` |
 //! | `json` | `ingest`, `RawClaims`, `RawJson`, `IngestProfile`-driven identity construction | `serde_json`, `fluent-uri` |
-//! | `serde` | Reserved for session serialization. It carries no code yet | `serde` |
+//! | `serde` | Versioned session storage for dynamic identities and principals | `serde` |
 //! | `spicedb` | `ObjectId`, `ObjectType`, backend subject mapping and accessors, object/subject references, check requests, caveat conversion and tri-state outcomes | `prost`, `prost-types` |
 //! | `axum` | The `axum` module: extractors, `WWW-Authenticate` challenges, step-up responses | `axum-core`, `http` |
 //!
