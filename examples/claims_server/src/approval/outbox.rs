@@ -1,5 +1,8 @@
 //! Write the approval and its attributed CloudEvent to one PostgreSQL transaction.
 
+use std::future::Future;
+use std::io;
+
 use serde_json::{json, Value};
 use sqlx::PgPool;
 use thiserror::Error;
@@ -87,4 +90,22 @@ pub async fn approve(pool: &PgPool, document: &ObjectId, actor: &Actor) -> Resul
         .await?;
     tx.commit().await?;
     Ok(())
+}
+
+#[derive(Debug, Error)]
+pub enum RelayError {
+    #[error("outbox storage unavailable")]
+    Storage(#[from] sqlx::Error),
+    #[error("event publication failed")]
+    Publish(#[from] io::Error),
+    #[error("event publication exceeded its deadline")]
+    Timeout(#[from] tokio::time::error::Elapsed),
+}
+
+pub async fn deliver_one<F, Fut>(_pool: &PgPool, _publish: F) -> Result<bool, RelayError>
+where
+    F: FnOnce(Value) -> Fut,
+    Fut: Future<Output = io::Result<()>>,
+{
+    Ok(false)
 }
