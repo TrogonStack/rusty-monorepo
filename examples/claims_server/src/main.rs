@@ -13,7 +13,7 @@ use axum::routing::get;
 use axum::Router;
 use buffa_types::google::protobuf::StringValue;
 use connectrpc::{Encodable, RequestContext, Response, ServiceRequest, ServiceResult};
-use reqwest::header::WWW_AUTHENTICATE;
+use reqwest::header::{CACHE_CONTROL, WWW_AUTHENTICATE};
 use reqwest::{Client, StatusCode};
 use serde::Deserialize;
 use tokio::net::TcpListener;
@@ -47,6 +47,18 @@ impl IdentityService for Identity {
         let caller = authenticated::<DynamicClaims>(&ctx)?;
         Response::ok(StringValue::from(describe(caller)))
     }
+
+    async fn private_who_am_i<'a>(
+        &'a self,
+        ctx: RequestContext,
+        request: ServiceRequest<'_, buffa_types::Empty>,
+    ) -> ServiceResult<impl Encodable<StringValue> + Send + use<'a>> {
+        self.who_am_i(ctx, request).await
+    }
+}
+
+async fn me(caller: AuthenticatedPrincipal) -> String {
+    describe(caller)
 }
 
 fn routes(verifier: issuer::Verifier) -> Router {
@@ -59,9 +71,12 @@ fn routes(verifier: issuer::Verifier) -> Router {
     Router::new()
         .route(
             "/me",
-            get(|caller: AuthenticatedPrincipal| async move { describe(caller) }),
+            get(me).layer(from_fn_with_state(auth.clone(), require_bearer::<issuer::Verifier>)),
         )
-        .route_layer(from_fn_with_state(auth, require_bearer::<issuer::Verifier>))
+        .route(
+            "/private",
+            get(me).layer(from_fn_with_state(auth, require_bearer::<issuer::Verifier>)),
+        )
         .fallback_service(rpc)
 }
 
@@ -72,7 +87,12 @@ struct RpcError {
 
 async fn exercise(address: SocketAddr, accepted: &str, wrong_audience: &str) -> Result<(), DemoError> {
     let client = Client::builder().no_proxy().timeout(Duration::from_secs(5)).build()?;
-    for (path, rpc) in [("/me", false), ("/example.v1.IdentityService/WhoAmI", true)] {
+    for (path, rpc, concealed) in [
+        ("/me", false, false),
+        ("/example.v1.IdentityService/WhoAmI", true, false),
+        ("/example.v1.IdentityService/PrivateWhoAmI", true, true),
+        ("/private", false, true),
+    ] {
         let url = format!("http://{address}{path}");
         for (case, token, challenge) in [
             ("missing", None, Some("Bearer")),
@@ -97,7 +117,25 @@ async fn exercise(address: SocketAddr, accepted: &str, wrong_audience: &str) -> 
             }
             let response = request.send().await?;
             let status = response.status();
-            let result = if let Some(expected) = challenge {
+            let result = if concealed && challenge.is_some() {
+                if status != StatusCode::NOT_FOUND
+                    || response.headers().contains_key(WWW_AUTHENTICATE)
+                    || response.headers().get(CACHE_CONTROL).is_none_or(|h| h != "no-store")
+                {
+                    return Err(format!(
+                        "{path} [{case}] expected a non-cacheable 404 without a challenge, got {status}"
+                    )
+                    .into());
+                }
+                if rpc {
+                    if response.json::<RpcError>().await?.code != "not_found" {
+                        return Err("expected a Connect not_found error".into());
+                    }
+                } else if !response.bytes().await?.is_empty() {
+                    return Err("expected an empty HTTP 404".into());
+                }
+                String::from("not_found")
+            } else if let Some(expected) = challenge {
                 if status != StatusCode::UNAUTHORIZED
                     || response.headers().get(WWW_AUTHENTICATE).is_none_or(|h| h != expected)
                 {
