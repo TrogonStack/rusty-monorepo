@@ -3,7 +3,7 @@
 import sys
 from xml.etree import ElementTree
 
-report = ElementTree.parse(sys.argv[1])
+report = ElementTree.parse(sys.argv[1] if len(sys.argv) > 1 else "target/claims-coverage/cobertura.xml")
 covered = {
     entry.attrib["filename"]
     for entry in report.iter("class")
@@ -13,6 +13,9 @@ required = {
     "crates/trogon_claims/src/session.rs",
     "crates/trogon_claims/src/claim_set.rs",
     "crates/trogon_claims/src/raw_json.rs",
+    "crates/trogon_claims_middleware/src/lib.rs",
+    "crates/trogon_claims_middleware/src/axum.rs",
+    "crates/trogon_claims_middleware/src/connectrpc.rs",
 }
 missing = required - covered
 if missing:
