@@ -92,10 +92,13 @@ fn identity(name: &'static str) -> Identity {
 }
 
 // Frozen output from the version 1 writer at 35a3f33. Keep this input independent of the current writer.
+fn principal_v1() -> &'static str {
+    include_str!("fixtures/principal-v1.json")
+}
+
 #[test]
 fn reads_version_one_principal_with_original_provenance_and_assertions() {
-    let record = include_str!("fixtures/principal-v1.json");
-    let principal = serde_json::from_str::<StoredPrincipal>(record)
+    let principal = serde_json::from_str::<StoredPrincipal>(principal_v1())
         .unwrap()
         .into_trusted_principal();
     let [Identity::Authenticated(first), Identity::Anonymous, Identity::Authenticated(last)] = principal.identities()
@@ -149,10 +152,41 @@ fn reads_version_one_principal_with_original_provenance_and_assertions() {
         panic!("a stored binding must require fresh proof");
     };
     assert_eq!(confirmation.jkt().unwrap().as_str(), "example-thumbprint");
+}
 
-    let mut unsupported: serde_json::Value = serde_json::from_str(record).unwrap();
-    unsupported["version"] = json!(255);
-    assert!(from_value::<StoredPrincipal>(unsupported).is_err());
+#[test]
+fn unsupported_versions_are_rejected_for_both_session_envelopes() {
+    let mut principal: serde_json::Value = serde_json::from_str(principal_v1()).unwrap();
+    let mut identity = json!({"version": principal["version"], "identity": principal["identities"][2]});
+    assert!(from_value::<StoredIdentity>(identity.clone()).is_ok());
+    identity["version"] = json!(255);
+    principal["version"] = json!(255);
+    assert!(from_value::<StoredIdentity>(identity).is_err());
+    assert!(from_value::<StoredPrincipal>(principal).is_err());
+}
+
+#[test]
+fn inconsistent_version_one_records_are_rejected_before_restoration() {
+    let record: serde_json::Value = serde_json::from_str(principal_v1()).unwrap();
+    assert!(from_value::<StoredPrincipal>(record.clone()).is_ok());
+    for (pointer, replacement) in [
+        ("/primary", json!(1)),
+        (
+            "/identities/0/Authenticated/claims/1/properties",
+            json!([["source", "staff"], ["source", "other"]]),
+        ),
+        ("/identities/2/Authenticated/actors/0/client_id", json!("also-a-client")),
+        ("/identities/2/Authenticated/actors/1/client_id", json!(null)),
+        ("/identities/2/Authenticated/binding/Asserted/jkt", json!(null)),
+        ("/identities/2/Authenticated/issuer", json!("different-issuer")),
+        ("/identities/2/Authenticated/source_shapes/4/0", json!("roles")),
+        ("/identities/2/Authenticated/source_shapes/3/0", json!("different-name")),
+        ("/identities/2/Authenticated/unprojected", json!(["act", "cnf", "sub"])),
+    ] {
+        let mut invalid = record.clone();
+        *invalid.pointer_mut(pointer).unwrap() = replacement;
+        assert!(from_value::<StoredPrincipal>(invalid).is_err(), "{pointer}");
+    }
 }
 
 #[test]
