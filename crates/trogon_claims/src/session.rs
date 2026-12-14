@@ -17,10 +17,9 @@ mod identity;
 use serde::{de, ser, Deserialize, Deserializer, Serialize, Serializer};
 
 use self::identity::IdentityRecord;
+use crate::constants::SESSION_VERSION;
 use crate::identity::Identity;
 use crate::principal::{PrimaryIdentityIndex, Principal};
-
-const VERSION: u8 = 1;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -69,7 +68,7 @@ impl Serialize for Principal {
             })
             .ok_or_else(|| ser::Error::custom("primary identity is missing"))?;
         PrincipalRecord {
-            version: VERSION,
+            version: SESSION_VERSION,
             primary,
             identities: self
                 .identities()
@@ -84,7 +83,7 @@ impl Serialize for Principal {
 impl<'de> Deserialize<'de> for StoredPrincipal {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let record = PrincipalRecord::deserialize(deserializer)?;
-        if record.version != VERSION {
+        if record.version != SESSION_VERSION {
             return Err(de::Error::custom("unsupported principal session version"));
         }
         let mut identities = record.identities.into_iter().map(IdentityRecord::restore::<D::Error>);
@@ -107,7 +106,7 @@ impl<'de> Deserialize<'de> for StoredPrincipal {
 impl Serialize for Identity {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         SingleIdentityRecord {
-            version: VERSION,
+            version: SESSION_VERSION,
             identity: IdentityRecord::capture::<S::Error>(self)?,
         }
         .serialize(serializer)
@@ -117,7 +116,7 @@ impl Serialize for Identity {
 impl<'de> Deserialize<'de> for StoredIdentity {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let record = SingleIdentityRecord::deserialize(deserializer)?;
-        if record.version != VERSION {
+        if record.version != SESSION_VERSION {
             return Err(de::Error::custom("unsupported identity session version"));
         }
         record.identity.restore().map(Self)

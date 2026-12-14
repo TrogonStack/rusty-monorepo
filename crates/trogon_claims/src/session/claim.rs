@@ -11,6 +11,7 @@ use crate::claim_text::ClaimText;
 use crate::claim_type::ClaimType;
 use crate::claim_value::ClaimValue;
 use crate::client_id::ClientId;
+use crate::constants::NANOS_PER_SECOND;
 use crate::issuer::Issuer;
 use crate::subject_id::SubjectId;
 use crate::timestamp::Timestamp;
@@ -139,7 +140,7 @@ impl Value {
                 let offset = UtcOffset::try_from_minutes(minutes).map_err(E::custom)?;
                 ClaimValue::Timestamp(Timestamp::try_new(secs, nanos, offset).map_err(E::custom)?)
             }
-            Self::Duration(_, nanos) if nanos >= 1_000_000_000 => return Err(E::custom("invalid duration")),
+            Self::Duration(_, nanos) if nanos >= NANOS_PER_SECOND => return Err(E::custom("invalid duration")),
             Self::Duration(secs, nanos) => ClaimValue::Duration(Duration::new(secs, nanos)),
             Self::Bytes(bytes) => ClaimValue::Bytes(bytes),
             Self::IpAddr(ip) => ClaimValue::IpAddr(ip),

@@ -11,6 +11,8 @@ use trogon_claims::{
     NumericDate, PrimaryIdentityIndex, Principal, PrincipalKind, PriorActor, RoleClaimType, RoleName, SubjectId,
     Timestamp, Unsigned63, UtcOffset, WellKnownClaim,
 };
+#[cfg(feature = "json")]
+use trogon_claims::{Binding, Dpop, DynamicClaims, IngestProfile, RawClaims};
 
 fn issuer() -> Issuer {
     Issuer::try_new("issuer").unwrap()
@@ -166,7 +168,6 @@ fn a_single_identity_uses_the_same_version_and_trust_boundary() {
 #[cfg(feature = "json")]
 #[test]
 fn session_keeps_json_shapes_and_binding_assertions_without_proof() {
-    use trogon_claims::{Binding, Dpop, DynamicClaims, IngestProfile, RawClaims};
     let profile = IngestProfile::new(
         AuthenticationType::try_new("jwt").unwrap(),
         NameClaimType::new(WellKnownClaim::Sub.into()),
@@ -230,7 +231,6 @@ fn stores_without_json_ingest_preserve_projected_shape_and_actor_limits() {
 #[cfg(feature = "json")]
 #[test]
 fn encrypted_confirmation_is_refused_and_a_public_assertion_is_revalidated() {
-    use trogon_claims::{DynamicClaims, IngestProfile, RawClaims};
     let profile = IngestProfile::new(
         AuthenticationType::try_new("jwt").unwrap(),
         NameClaimType::new(WellKnownClaim::Sub.into()),
