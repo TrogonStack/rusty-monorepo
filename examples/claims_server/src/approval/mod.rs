@@ -1,17 +1,108 @@
 //! Direct and delegated approval with SpiceDB and a PostgreSQL outbox.
 
+mod handlers;
 pub mod outbox;
 
-use axum::Router;
 use sqlx::PgPool;
-use trogon_claims::DynamicClaims;
-use trogon_claims_middleware::{BearerAuth, BearerVerifier};
-use trogon_claims_spicedb::SpiceDb;
+use thiserror::Error;
+use trogon_claims::{
+    object_id, object_type, relation_name, ActorIssuer, ActorKey, AuthenticatedPrincipal, CheckOutcome, CheckRequest,
+    Delegated, Direct, DynamicClaims, ObjectId, ObjectReference, PrincipalKey, Refined, SubjectReference, Unclassified,
+    ValueObjectError,
+};
+use trogon_claims_spicedb::{Consistency, Decision, SpiceDb, SpiceDbError};
 
-pub fn routes<V: BearerVerifier<Claims = DynamicClaims>>(
-    _auth: BearerAuth<V>,
-    _permissions: SpiceDb,
-    _pool: PgPool,
-) -> Router {
-    Router::new()
+pub use self::handlers::routes;
+use self::outbox::{Actor, ApprovalError};
+
+type DirectCaller = AuthenticatedPrincipal<DynamicClaims, Refined<Unclassified, Direct>>;
+type DelegatedCaller = AuthenticatedPrincipal<DynamicClaims, Refined<Unclassified, Delegated>>;
+
+#[derive(Debug, Error)]
+enum RequestError {
+    #[error("invalid document ID")]
+    Invalid(#[from] ValueObjectError),
+    #[error("approval denied")]
+    Denied,
+    #[error("permission check failed")]
+    Check(#[from] SpiceDbError),
+    #[error("document approval failed")]
+    Approval(#[from] ApprovalError),
+}
+
+// This fixture stands in for the application's issuer-scoped account directory.
+fn account(key: &PrincipalKey) -> Result<ObjectId, RequestError> {
+    match (key.issuer().as_str(), key.sub().as_str()) {
+        ("https://issuer.example", "account-a") => Ok(object_id!("alice")),
+        ("https://issuer.example", "account-b") => Ok(object_id!("bob")),
+        _ => Err(RequestError::Denied),
+    }
+}
+
+fn direct(caller: DirectCaller) -> Result<Actor, RequestError> {
+    Ok(Actor::User {
+        id: account(caller.key())?,
+    })
+}
+
+fn delegated(caller: DelegatedCaller) -> Result<Actor, RequestError> {
+    let actor = caller.current_actor();
+    let ActorIssuer::Stated(issuer) = actor.key().issuer() else {
+        return Err(RequestError::Denied);
+    };
+    if issuer.as_str() != "https://services.example" || actor.prior_actors().next().is_some() {
+        return Err(RequestError::Denied);
+    }
+    let service = match actor.key() {
+        ActorKey::Subject { sub, .. } if sub.as_str() == "app-1" => object_id!("assistant"),
+        ActorKey::Subject { sub, .. } if sub.as_str() == "app-2" => object_id!("other-service"),
+        ActorKey::Client { client_id, .. } if client_id.as_str() == "assistant-client" => object_id!("assistant"),
+        _ => return Err(RequestError::Denied),
+    };
+    Ok(Actor::OnBehalfOf {
+        service,
+        user: account(caller.key())?,
+    })
+}
+
+#[derive(Clone)]
+struct Approvals {
+    permissions: SpiceDb,
+    pool: PgPool,
+}
+
+impl Approvals {
+    async fn require(&self, request: CheckRequest, consistency: Consistency) -> Result<Decision, RequestError> {
+        let decision = self.permissions.check(&request, consistency).await?;
+        match decision.outcome() {
+            CheckOutcome::HasPermission => Ok(decision),
+            CheckOutcome::NoPermission | CheckOutcome::Conditional { .. } => Err(RequestError::Denied),
+        }
+    }
+
+    async fn approve(&self, actor: Actor, id: &str) -> Result<(), RequestError> {
+        let document = ObjectId::try_new(id.to_owned())?;
+        let reviewer = SubjectReference::new(object_type!("user"), actor.user().clone());
+        let review = CheckRequest::new(
+            ObjectReference::new(object_type!("document"), document.clone()),
+            relation_name!("approve"),
+            &reviewer,
+            None,
+        );
+        let grant = self.require(review, Consistency::FullyConsistent).await?;
+        if let Actor::OnBehalfOf { service, user } = &actor {
+            let agent = SubjectReference::new(object_type!("service"), service.clone());
+            let delegation = CheckRequest::new(
+                ObjectReference::new(object_type!("user"), user.clone()),
+                relation_name!("act_as"),
+                &agent,
+                None,
+            );
+            // Both grants must hold at the same SpiceDB revision.
+            let revision = Consistency::AtExactSnapshot(grant.checked_at().clone());
+            let _delegation = self.require(delegation, revision).await?;
+        }
+        outbox::approve(&self.pool, &document, &actor).await?;
+        Ok(())
+    }
 }
