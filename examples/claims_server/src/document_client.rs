@@ -6,6 +6,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use buffa_types::google::protobuf::StringValue;
+use claims_server_example::proto::example::v1::DocumentServiceClient;
 use connectrpc::client::{CallOptions, ClientConfig, HttpClient};
 use connectrpc::{ConnectError, ErrorCode};
 use http::header::{AUTHORIZATION, CACHE_CONTROL, WWW_AUTHENTICATE};
@@ -14,7 +15,6 @@ use reqwest::Client;
 use trogon_claims_middleware::ConcealmentReason;
 
 use crate::issuer::Credentials;
-use crate::proto::example::v1::DocumentServiceClient;
 use crate::DemoError;
 
 #[derive(Default)]

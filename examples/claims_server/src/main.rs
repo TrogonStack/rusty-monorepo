@@ -3,7 +3,6 @@
 mod document_client;
 mod documents;
 mod issuer;
-mod proto;
 
 use std::io::{self, Write};
 use std::net::SocketAddr;
@@ -14,6 +13,7 @@ use axum::middleware::from_fn_with_state;
 use axum::routing::get;
 use axum::Router;
 use buffa_types::google::protobuf::StringValue;
+use claims_server_example::proto::example::v1::{IdentityService, IDENTITY_SERVICE_PRIVATE_WHO_AM_I_SPEC};
 use connectrpc::{Encodable, RequestContext, Response, ServiceRequest, ServiceResult};
 use reqwest::header::{CACHE_CONTROL, WWW_AUTHENTICATE};
 use reqwest::{Client, StatusCode};
@@ -26,7 +26,6 @@ use trogon_claims_middleware::connectrpc::authenticated;
 use trogon_claims_middleware::{BearerAuth, RejectionPolicy};
 
 use crate::document_client::Observations;
-use crate::proto::example::v1::{IdentityService, IDENTITY_SERVICE_PRIVATE_WHO_AM_I_SPEC};
 
 type DemoError = Box<dyn std::error::Error + Send + Sync>;
 

@@ -3,6 +3,9 @@ use axum::middleware::from_fn_with_state;
 use axum::routing::get;
 use axum::Router;
 use buffa_types::google::protobuf::StringValue;
+use claims_server_example::proto::example::v1::{
+    DocumentService, DOCUMENT_SERVICE_PRIVATE_GET_DOCUMENT_SPEC, DOCUMENT_SERVICE_PRIVATE_WATCH_DOCUMENT_SPEC,
+};
 use connectrpc::{ConnectError, Encodable, RequestContext, Response, ServiceRequest, ServiceResult, ServiceStream};
 use http::StatusCode;
 use trogon_claims::{AuthenticatedPrincipal, ClaimType, ClaimValue, DynamicClaims};
@@ -11,9 +14,6 @@ use trogon_claims_middleware::connectrpc::authenticated;
 use trogon_claims_middleware::{BearerAuth, RejectionPolicy};
 
 use crate::issuer::Verifier;
-use crate::proto::example::v1::{
-    DocumentService, DOCUMENT_SERVICE_PRIVATE_GET_DOCUMENT_SPEC, DOCUMENT_SERVICE_PRIVATE_WATCH_DOCUMENT_SPEC,
-};
 
 pub struct Documents;
 

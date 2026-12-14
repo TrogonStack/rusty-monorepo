@@ -1,7 +1,5 @@
 //! Exercise the same persisted, certificate-bound session on both transports.
 
-#[path = "../src/proto.rs"]
-mod proto;
 mod support;
 
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -12,6 +10,7 @@ use axum::middleware::from_fn_with_state;
 use axum::routing::get;
 use axum::{Extension, Router};
 use buffa_types::google::protobuf::StringValue;
+use claims_server_example::proto::example::v1::IdentityService;
 use connectrpc::{Encodable, RequestContext, Response, ServiceRequest, ServiceResult};
 use hyper::server::conn::http1;
 use hyper_util::rt::TokioIo;
@@ -32,7 +31,6 @@ use trogon_claims_middleware::connectrpc::refined;
 use trogon_claims_middleware::{BearerAuth, VerificationError};
 use trogon_claims_session::{SessionToken, SessionVerifier, SqliteSessions};
 
-use crate::proto::example::v1::IdentityService;
 use crate::support::Peers;
 
 type Required = Refined<Classified, Direct, SenderConstrained<MutualTls>>;
