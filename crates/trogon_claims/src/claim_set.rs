@@ -16,6 +16,29 @@ pub trait HasSubject: ClaimSet {
     fn subject(&self) -> SubjectRef<'_>;
 }
 
+/// A typed claim set selects its role assertions when constructing the set.
+/// Only the roles exposed here participate in typed membership queries.
+///
+/// ```
+/// use trogon_claims::{HasRoles, Principal, RoleName};
+///
+/// fn contains<C: HasRoles>(principal: &Principal<C>, role: &RoleName) -> bool {
+///     principal.is_in_role(role)
+/// }
+/// ```
+///
+/// A claim set without role assertions has no membership query.
+///
+/// ```compile_fail,E0599
+/// use trogon_claims::{ClaimSet, Principal, RoleName};
+///
+/// struct NoRoles;
+/// impl ClaimSet for NoRoles {}
+///
+/// fn contains(principal: &Principal<NoRoles>, role: &RoleName) -> bool {
+///     principal.is_in_role(role)
+/// }
+/// ```
 pub trait HasRoles: ClaimSet {
     fn roles(&self) -> &[RoleName];
 }

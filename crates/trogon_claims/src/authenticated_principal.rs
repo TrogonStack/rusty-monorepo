@@ -243,3 +243,9 @@ impl<C: ClaimSet, R: Refinement> fmt::Debug for AuthenticatedPrincipal<C, R> {
             .finish()
     }
 }
+
+impl<C: crate::claim_set::HasRoles, R: Refinement> AuthenticatedPrincipal<C, R> {
+    pub fn is_in_role(&self, _role: &RoleName) -> bool {
+        false
+    }
+}

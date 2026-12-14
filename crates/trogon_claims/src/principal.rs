@@ -166,3 +166,9 @@ impl Principal<DynamicClaims> {
             .any(|identity| identity.is_in_role(role))
     }
 }
+
+impl<C: crate::claim_set::HasRoles> Principal<C> {
+    pub fn is_in_role(&self, _role: &RoleName) -> bool {
+        false
+    }
+}

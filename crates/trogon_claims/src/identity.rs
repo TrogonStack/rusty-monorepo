@@ -240,3 +240,9 @@ impl<C: ClaimSet + Clone> Identity<C> {
         Ok(self)
     }
 }
+
+impl<C: crate::claim_set::HasRoles> AuthenticatedIdentity<C> {
+    pub fn is_in_role(&self, _role: &RoleName) -> bool {
+        false
+    }
+}
