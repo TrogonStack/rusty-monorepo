@@ -6,13 +6,13 @@ use std::collections::BTreeMap;
 use serde_json::{from_value, json, to_value};
 use trogon_claims::session::{StoredIdentity, StoredPrincipal};
 use trogon_claims::{
-    ActorIssuer, ActorKey, AuthenticationContext, AuthenticationMethod, AuthenticationType, AuthorizedActor, Claim,
-    ClaimPropertyKey, ClaimText, ClaimValue, ClientId, CurrentActor, Identity, IdentityBuilder, Issuer, NameClaimType,
-    NumericDate, PrimaryIdentityIndex, Principal, PrincipalKind, PriorActor, RoleClaimType, RoleName, SubjectId,
-    Timestamp, Unsigned63, UtcOffset, WellKnownClaim,
+    ActorIssuer, ActorKey, AuthenticationContext, AuthenticationMethod, AuthenticationType, AuthorizedActor, Binding,
+    Claim, ClaimPropertyKey, ClaimText, ClaimValue, ClientId, CurrentActor, Identity, IdentityBuilder, Issuer,
+    NameClaimType, NumericDate, PrimaryIdentityIndex, Principal, PrincipalKind, PriorActor, RoleClaimType, RoleName,
+    SubjectId, Timestamp, Unsigned63, UtcOffset, WellKnownClaim,
 };
 #[cfg(feature = "json")]
-use trogon_claims::{Binding, Dpop, DynamicClaims, IngestProfile, RawClaims};
+use trogon_claims::{Dpop, DynamicClaims, IngestProfile, RawClaims};
 
 fn issuer() -> Issuer {
     Issuer::try_new("issuer").unwrap()
@@ -89,6 +89,70 @@ fn identity(name: &'static str) -> Identity {
     .unwrap()
     .try_with_kind(PrincipalKind::try_new("omit-classification").unwrap())
     .unwrap()
+}
+
+// Frozen output from the version 1 writer at 35a3f33. Keep this input independent of the current writer.
+#[test]
+fn reads_version_one_principal_with_original_provenance_and_assertions() {
+    let record = include_str!("fixtures/principal-v1.json");
+    let principal = serde_json::from_str::<StoredPrincipal>(record)
+        .unwrap()
+        .into_trusted_principal();
+    let [Identity::Authenticated(first), Identity::Anonymous, Identity::Authenticated(last)] = principal.identities()
+    else {
+        panic!("expected the original identity order");
+    };
+    assert_eq!(first.key().issuer().as_str(), "directory");
+    assert_eq!(first.key().sub().as_str(), "first");
+    let primary = principal.primary().as_authenticated().unwrap();
+    assert_eq!(primary.key(), last.key());
+    assert_eq!(primary.key().issuer().as_str(), "example");
+    assert_eq!(primary.key().sub().as_str(), "primary");
+    assert_eq!(principal.name(), Some("Ada"));
+    assert_eq!(primary.kind(), None);
+
+    let roles = WellKnownClaim::Roles.into();
+    let mut assertions = principal.find_all(&roles);
+    let reader = assertions.next().unwrap();
+    assert_eq!(reader.identity().key(), first.key());
+    assert_eq!(reader.claim().value(), &ClaimValue::Text(ClaimText::from("reader")));
+    assert_eq!(reader.claim().issuer().as_str(), "directory");
+    assert_eq!(reader.claim().original_issuer().as_str(), "registry");
+    assert_eq!(
+        reader.claim().properties()[&ClaimPropertyKey::try_new("source").unwrap()].as_str(),
+        "staff"
+    );
+    let writer = assertions.next().unwrap();
+    assert_eq!(writer.identity().key(), primary.key());
+    assert_eq!(writer.claim().issuer().as_str(), "example");
+    assert_eq!(writer.claim().value(), &ClaimValue::Text(ClaimText::from("writer")));
+    assert!(assertions.next().is_none());
+
+    let standard = primary.claims().standard();
+    assert_eq!(
+        standard.roles().unwrap().unwrap(),
+        [RoleName::try_new("writer").unwrap()]
+    );
+    assert_eq!(standard.groups().unwrap(), Some(vec![]));
+    let current = primary.actor().unwrap();
+    assert_eq!(current.key().subject().unwrap().as_str(), "current");
+    assert_eq!(
+        current.key().issuer(),
+        &ActorIssuer::Stated(Issuer::try_new("proxy").unwrap())
+    );
+    let mut prior = current.prior_actors();
+    let client = prior.next().unwrap();
+    assert_eq!(client.key().client_id().unwrap().as_str(), "prior");
+    assert_eq!(client.key().issuer(), &ActorIssuer::Unstated);
+    assert!(prior.next().is_none());
+    let Binding::Asserted(confirmation) = primary.binding() else {
+        panic!("a stored binding must require fresh proof");
+    };
+    assert_eq!(confirmation.jkt().unwrap().as_str(), "example-thumbprint");
+
+    let mut unsupported: serde_json::Value = serde_json::from_str(record).unwrap();
+    unsupported["version"] = json!(255);
+    assert!(from_value::<StoredPrincipal>(unsupported).is_err());
 }
 
 #[test]
