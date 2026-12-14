@@ -1,7 +1,7 @@
 use thiserror::Error;
 
 use crate::claim::Claim;
-use crate::claim_set::ClaimSet;
+use crate::claim_set::{ClaimSet, RoleQuery};
 use crate::claim_type::ClaimType;
 use crate::dynamic_claims::DynamicClaims;
 use crate::identity::{AuthenticatedIdentity, Identity};
@@ -125,6 +125,14 @@ impl<C: ClaimSet> Principal<C> {
     }
 }
 
+impl<C: RoleQuery> Principal<C> {
+    /// Queries the role assertions of every authenticated identity.
+    pub fn is_in_role(&self, role: &RoleName) -> bool {
+        self.authenticated_identities()
+            .any(|identity| identity.is_in_role(role))
+    }
+}
+
 impl Principal<DynamicClaims> {
     pub fn claims(&self) -> impl Iterator<Item = SourcedClaim<'_>> {
         self.authenticated_identities().flat_map(|identity| {
@@ -159,16 +167,5 @@ impl Principal<DynamicClaims> {
 
     pub fn name(&self) -> Option<&str> {
         self.primary.as_authenticated().and_then(AuthenticatedIdentity::name)
-    }
-
-    pub fn is_in_role(&self, role: &RoleName) -> bool {
-        self.authenticated_identities()
-            .any(|identity| identity.is_in_role(role))
-    }
-}
-
-impl<C: crate::claim_set::HasRoles> Principal<C> {
-    pub fn is_in_role(&self, _role: &RoleName) -> bool {
-        false
     }
 }

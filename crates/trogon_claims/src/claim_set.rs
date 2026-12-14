@@ -2,6 +2,7 @@
 use crate::object_id::ObjectId;
 #[cfg(feature = "spicedb")]
 use crate::object_type::ObjectType;
+use crate::role_claim_type::RoleClaimType;
 use crate::role_name::RoleName;
 #[cfg(feature = "spicedb")]
 use crate::subject_mapping::SubjectMapping;
@@ -41,6 +42,16 @@ pub trait HasSubject: ClaimSet {
 /// ```
 pub trait HasRoles: ClaimSet {
     fn roles(&self) -> &[RoleName];
+}
+
+pub trait RoleQuery: ClaimSet {
+    fn contains_role(&self, selector: &RoleClaimType, role: &RoleName) -> bool;
+}
+
+impl<C: HasRoles> RoleQuery for C {
+    fn contains_role(&self, _selector: &RoleClaimType, role: &RoleName) -> bool {
+        self.roles().contains(role)
+    }
 }
 
 #[cfg(feature = "spicedb")]

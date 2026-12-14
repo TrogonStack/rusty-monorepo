@@ -1,6 +1,9 @@
 use crate::claim::Claim;
-use crate::claim_set::ClaimSet;
+use crate::claim_set::{ClaimSet, RoleQuery};
 use crate::claim_type::ClaimType;
+use crate::claim_value::ClaimValue;
+use crate::role_claim_type::RoleClaimType;
+use crate::role_name::RoleName;
 
 #[cfg(feature = "json")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,3 +52,31 @@ impl DynamicClaims {
 }
 
 impl ClaimSet for DynamicClaims {}
+
+impl RoleQuery for DynamicClaims {
+    fn contains_role(&self, selector: &RoleClaimType, role: &RoleName) -> bool {
+        if self.unprojected().contains(selector.claim_type()) {
+            return false;
+        }
+        let mut values = self.find_all(selector.claim_type()).map(Claim::value);
+        let Some(first) = values.next() else {
+            return false;
+        };
+        let match_role = |found: bool, value: &ClaimValue| match value {
+            ClaimValue::Text(text) if !text.as_str().is_empty() => Some(found || text.as_str() == role.as_str()),
+            _ => None,
+        };
+        match first {
+            ClaimValue::List(items) => {
+                if values.next().is_some() {
+                    return false;
+                }
+                items.iter().try_fold(false, match_role).unwrap_or(false)
+            }
+            _ => std::iter::once(first)
+                .chain(values)
+                .try_fold(false, match_role)
+                .unwrap_or(false),
+        }
+    }
+}
