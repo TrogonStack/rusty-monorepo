@@ -50,7 +50,7 @@ const PAYLOAD: &str = r#"{
 
 const ITERATIONS: usize = 20_000;
 
-fn measure(label: &str, mut work: impl FnMut()) {
+fn measure(label: &str, mut work: impl FnMut()) -> usize {
     for _ in 0..1_000 {
         work();
     }
@@ -66,6 +66,51 @@ fn measure(label: &str, mut work: impl FnMut()) {
         elapsed.as_nanos() / ITERATIONS as u128,
         allocations / ITERATIONS,
     );
+    allocations
+}
+
+fn prebuilt() -> IdentityBuilder {
+    IdentityBuilder::new(
+        AuthenticationType::try_new("jwt").unwrap(),
+        NameClaimType::new(WellKnownClaim::Sub.into()),
+        RoleClaimType::new(WellKnownClaim::Roles.into()),
+    )
+}
+
+fn measure_prebuilt() {
+    const COUNT: usize = 12;
+    const BATCH: usize = 100;
+    let issuer = Issuer::try_new("https://issuer.example.com").unwrap();
+    let claims: Vec<_> = (0..COUNT)
+        .map(|index| {
+            let (kind, text) = match index {
+                0 => (WellKnownClaim::Iss, issuer.as_str()),
+                1 => (WellKnownClaim::Sub, "user-42"),
+                _ => (WellKnownClaim::Roles, "member"),
+            };
+            Claim::builder(kind.into(), ClaimValue::Text(ClaimText::from(text.to_owned())))
+                .issuer(issuer.clone())
+                .build()
+        })
+        .collect();
+    let mut allocations = 0;
+    let mut elapsed = std::time::Duration::ZERO;
+    for _ in 0..ITERATIONS / BATCH {
+        let inputs = vec![claims.clone(); BATCH];
+        let before = ALLOCATIONS.load(Ordering::Relaxed);
+        let start = Instant::now();
+        for input in inputs {
+            black_box(prebuilt().with_claims(black_box(input)).try_build().unwrap());
+        }
+        elapsed += start.elapsed();
+        allocations += ALLOCATIONS.load(Ordering::Relaxed) - before;
+    }
+    println!(
+        "12 prebuilt claims: {} ns/iter, {} allocs/iter",
+        elapsed.as_nanos() / ITERATIONS as u128,
+        allocations / ITERATIONS,
+    );
+    assert_eq!(allocations, ITERATIONS, "one identity allocation per prebuilt batch");
 }
 
 fn main() {
@@ -90,33 +135,22 @@ fn main() {
         black_box(Identity::<DynamicClaims>::ingest(&raw, &profile).unwrap());
     });
 
-    let issuer = Issuer::try_new("https://issuer.example.com").unwrap();
-    measure("IdentityBuilder::try_build", || {
-        let mut builder = IdentityBuilder::new(
-            AuthenticationType::try_new("jwt").unwrap(),
-            NameClaimType::new(WellKnownClaim::Name.into()),
-            RoleClaimType::new(WellKnownClaim::Roles.into()),
-        )
-        .push(
-            Claim::builder(
-                WellKnownClaim::Iss.into(),
-                ClaimValue::Text(ClaimText::from("https://issuer.example.com")),
-            )
-            .issuer(issuer.clone())
-            .build(),
-        );
-        for index in 0..12 {
-            let claim_type = if index == 0 {
-                WellKnownClaim::Sub.into()
-            } else {
-                WellKnownClaim::Scope.into()
-            };
-            builder = builder.push(
-                Claim::builder(claim_type, ClaimValue::Text(ClaimText::from("value")))
-                    .issuer(issuer.clone())
-                    .build(),
-            );
+    let mut counts = Vec::new();
+    for count in [2, 12, 48] {
+        let mut payload = String::from(r#"{"iss":"example","sub":"sample""#);
+        for index in 2..count {
+            payload.push_str(&format!(r#","custom_{index}":"text""#));
         }
-        black_box(builder.try_build().unwrap());
-    });
+        payload.push('}');
+        let raw = RawClaims::from_slice(payload.as_bytes()).unwrap();
+        assert_eq!(raw.len(), count);
+        counts.push(measure(&format!("ingest {count} scalar claims"), || {
+            black_box(Identity::<DynamicClaims>::ingest(black_box(&raw), &profile).unwrap());
+        }));
+    }
+    measure_prebuilt();
+    assert!(
+        counts.windows(2).all(|pair| pair[0] == pair[1]),
+        "flat scalar ingestion grew with claim count: {counts:?}"
+    );
 }

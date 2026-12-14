@@ -77,6 +77,11 @@ impl IdentityBuilder {
         self
     }
 
+    /// Appends an already assembled batch, retaining any earlier claims.
+    pub fn with_claims(self, claims: Vec<Claim>) -> Self {
+        claims.into_iter().fold(self, Self::push)
+    }
+
     /// Supplies an issuer only when no `iss` claim is present.
     /// Malformed or duplicate explicit issuer claims are always rejected.
     pub fn with_default_issuer(mut self, issuer: Issuer) -> Self {
