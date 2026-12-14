@@ -287,6 +287,7 @@ fn asserted_by(
 | `json` | `ingest`: JWT payload and introspection to identity | `serde_json`, `fluent-uri` |
 | `serde` | Versioned session storage for dynamic identities and principals | `serde` |
 | `spicedb` | `ObjectId`, `ObjectType`, subject mapping and `HasSubject`/`SubjectRef`, object/subject references, checks and caveat conversion | `prost`, `prost-types` |
+| `request` | Shared request refinements, proof and step-up checks | `http` |
 | `axum` | `trogon_claims::axum`: extractors, challenges, step-up responses | `axum-core`, `http` |
 
 The default feature set is empty. Enable `macros` explicitly for

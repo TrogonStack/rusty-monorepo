@@ -31,6 +31,28 @@ in-memory key for one run. Use your configured issuer and verification policy
 in a deployed service. Send bearer credentials over TLS outside this loopback
 example.
 
+### Read and watch a document
+
+The [document service](../../examples/claims_server/src/documents.rs) uses
+one authorization function for `GET /documents/budget`, `GetDocument` and
+`WatchDocument`. The example grants access to the reader and editor in
+tenant blue. A guest from blue and a reader from another tenant get a denial.
+The [client](../../examples/claims_server/src/document_client.rs) exercises the
+HTTP routes and the generated Connect client with binary Protobuf messages.
+
+| Lookup | HTTP and unary Connect | Private route and method |
+| --- | --- | --- |
+| Allowed | 200 | 200 |
+| Denied | 403, `permission_denied` | 404, `not_found` |
+| Absent | 404, `not_found` | 404, `not_found` |
+| Store unavailable | 503, `unavailable` | 503, `unavailable` |
+
+The private HTTP subtree includes its fallback. The private Connect methods
+select concealment by generated method spec. For a server stream, read the
+stream result even if HTTP returned 200. A denied watch ends with an error
+before the first revision. Watching `interrupted` delivers one revision and
+then `unavailable`. Treat previously delivered data as visible to the caller.
+
 ## Protect a service
 
 1. Implement [`BearerVerifier`](src/lib.rs) for your verifier and choose its
@@ -63,6 +85,75 @@ The application owns resource authorization, trusted session storage, and
 verification of any required proof of possession. A stored assertion alone
 cannot supply fresh proof. For Axum refinements see the
 [claims guide](../trogon_claims/README.md#challenges).
+
+### Verify issuer access tokens
+
+The optional [JWT provider](../trogon_claims_jwt/README.md) implements
+`BearerVerifier`. Supply the issuer, audience and HTTPS key source from
+trusted application configuration. Choose a single signing algorithm.
+
+```rust
+use trogon_claims_jwt::{JwksVerifier, SigningAlgorithm};
+use trogon_claims_middleware::BearerAuth;
+
+let verifier = JwksVerifier::builder(issuer, audience, jwks_url, SigningAlgorithm::Es256)
+    .build()?;
+let auth = BearerAuth::new(verifier);
+```
+
+Share this verifier across requests to share its key cache. The provider
+accepts bearer access tokens. Route certificate-bound credentials through
+a verifier that checks the peer proof.
+
+### Require a classified, direct caller with fresh proof
+
+Use the same requirements in an Axum extractor and a Connect handler.
+
+```rust
+use trogon_claims::{
+    AuthenticatedPrincipal, Classified, Direct, DynamicClaims, MutualTls,
+    Refined, SenderConstrained,
+};
+use trogon_claims_middleware::connectrpc::{refined, step_up};
+
+type Required = Refined<Classified, Direct, SenderConstrained<MutualTls>>;
+type Caller = AuthenticatedPrincipal<DynamicClaims, Required>;
+
+// Axum extracts Caller as a handler argument. In a Connect handler use
+let caller: Caller = refined(&ctx)?;
+requirement.check(caller.context(), now).map_err(step_up)?;
+```
+
+Construct `trogon_claims::request::StepUpRequirement` from the accepted
+authentication contexts and maximum age for the operation. Supply a trusted
+current time. The application decides which classifications, actors and
+resources to accept. The `connectrpc` feature enables the shared `request`
+API without pulling in the Axum extractor.
+
+### Restore a session over mutual TLS
+
+Run the [TLS integration test](../../examples/claims_server/tests/session.rs)
+with ephemeral certificates and a temporary SQLite database.
+
+```sh
+mise exec -- cargo test --locked -p claims_server_example --features session-test --test session
+```
+
+Issue a session only for an authenticated primary whose certificate binding
+comes from a trusted login. Protect the database directory, backups and
+journals. The [session provider](../trogon_claims_session/src/lib.rs) hashes
+session handles but stores the claims in plaintext. It caps the session at
+the earliest credential expiry and checks expiry and revocation on each
+request. For logout after a restart, parse the presented handle with
+`SessionToken::from_authorization` and call `store.revoke` after authenticating
+the client. Schedule `purge_expired` for cleanup.
+
+Require verified client certificates and disable TLS resumption. Build
+`store.for_connection` and its `BearerAuth` separately for each completed
+handshake. Attach `PresentedProof<MutualTls>` from its peer thumbprint to
+both routes and RPC extensions. Keep the store shared. Reclassify the
+primary from trusted application data on every restore. Never source proof
+from request headers or reuse one connection's verifier on another.
 
 ## Conceal a route or RPC method
 
