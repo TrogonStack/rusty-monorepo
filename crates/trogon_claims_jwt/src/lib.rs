@@ -81,6 +81,17 @@ pub struct JwksVerifierBuilder {
 impl JwksVerifier {
     /// Start with the exact issuer, service audience and HTTPS JWKS endpoint
     /// supplied by the application at startup.
+    ///
+    /// Positional strings can silently swap the issuer and key source.
+    ///
+    /// ```compile_fail
+    /// use trogon_claims_jwt::{JwksVerifier, SigningAlgorithm};
+    ///
+    /// let _ = JwksVerifier::builder(
+    ///     "https://issuer.example/keys", "documents", "https://issuer.example",
+    ///     SigningAlgorithm::Es256,
+    /// );
+    /// ```
     pub fn builder(issuer: &str, audience: &str, jwks_url: &str, algorithm: SigningAlgorithm) -> JwksVerifierBuilder {
         JwksVerifierBuilder {
             issuer: issuer.to_owned(),
