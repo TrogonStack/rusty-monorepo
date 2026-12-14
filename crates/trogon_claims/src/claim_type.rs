@@ -5,13 +5,14 @@ use std::str::FromStr;
 
 use trogon_claims_syntax::validate_non_empty;
 
+use crate::claim_text::ClaimText;
 use crate::errors::{ValueKind, ValueObjectError};
 use crate::well_known_claim::WellKnownClaim;
 
 #[derive(Clone, Debug)]
 enum Repr {
     WellKnown(WellKnownClaim),
-    Custom(Cow<'static, str>),
+    Custom(ClaimText),
 }
 
 #[derive(Clone, Debug)]
@@ -23,13 +24,13 @@ impl ClaimType {
         validate_non_empty(&name).map_err(|violation| ValueObjectError::new(ValueKind::ClaimType, violation))?;
         Ok(match WellKnownClaim::from_name(&name) {
             Some(well_known) => Self(Repr::WellKnown(well_known)),
-            None => Self(Repr::Custom(name)),
+            None => Self(Repr::Custom(name.into())),
         })
     }
 
     #[cfg(feature = "json")]
     pub(crate) const fn from_static_unchecked(name: &'static str) -> Self {
-        Self(Repr::Custom(Cow::Borrowed(name)))
+        Self(Repr::Custom(ClaimText::literal(name)))
     }
 
     #[cfg(feature = "json")]
@@ -43,14 +44,14 @@ impl ClaimType {
     pub fn as_str(&self) -> &str {
         match &self.0 {
             Repr::WellKnown(well_known) => well_known.as_str(),
-            Repr::Custom(name) => name,
+            Repr::Custom(name) => name.as_str(),
         }
     }
 
     pub fn well_known(&self) -> Option<WellKnownClaim> {
         match &self.0 {
             Repr::WellKnown(well_known) => Some(*well_known),
-            Repr::Custom(name) => WellKnownClaim::from_name(name),
+            Repr::Custom(name) => WellKnownClaim::from_name(name.as_str()),
         }
     }
 }

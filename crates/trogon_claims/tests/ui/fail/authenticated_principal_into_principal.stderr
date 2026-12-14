@@ -1,0 +1,5 @@
+error[E0599]: no method named `into_principal` found for struct `AuthenticatedPrincipal<C, R>` in the current scope
+ --> tests/ui/fail/authenticated_principal_into_principal.rs:8:25
+  |
+8 |         let _ = wrapper.into_principal();
+  |                         ^^^^^^^^^^^^^^ method not found in `AuthenticatedPrincipal<_>`

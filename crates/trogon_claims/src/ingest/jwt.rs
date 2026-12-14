@@ -21,6 +21,18 @@ pub fn jwt_payload(compact: &str) -> Result<(RawClaims, BootstrapCredential), In
     debug_assert_eq!(COMPACT_JWT_PARTS, 3);
     let bytes = decode_unpadded(payload).ok_or(RawClaimsError::InvalidBase64)?;
     let claims = RawClaims::from_slice(&bytes)?;
+    Ok((registered_claims(claims)?, BootstrapCredential::new(compact)))
+}
+
+/// Adapts a verifier's original JSON payload to the same representation as
+/// [`jwt_payload`]. For `jsonwebtoken`, decode into `Box<serde_json::value::RawValue>`
+/// and pass `&token.claims`. A map would already have lost duplicate keys and
+/// the spelling of numbers. Verification and acceptance policy belong to the caller.
+pub fn jwt_payload_from_json(payload: &serde_json::value::RawValue) -> Result<RawClaims, IngestError> {
+    registered_claims(RawClaims::from_validated(payload.get())?)
+}
+
+fn registered_claims(claims: RawClaims) -> Result<RawClaims, IngestError> {
     parse_registered_claims(&claims)?;
-    Ok((claims, BootstrapCredential::new(compact)))
+    Ok(claims)
 }

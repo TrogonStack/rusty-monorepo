@@ -5,7 +5,7 @@ use thiserror::Error;
 
 use crate::authentication_context::AuthenticationContext;
 use crate::authentication_type::AuthenticationType;
-use crate::claim_set::ClaimSet;
+use crate::claim_set::{ClaimSet, RoleQuery};
 #[cfg(feature = "spicedb")]
 use crate::claim_set::{HasSubject, SubjectRef};
 use crate::claim_type::ClaimType;
@@ -192,6 +192,13 @@ impl<C: HasSubject, R: Refinement> AuthenticatedPrincipal<C, R> {
     }
 }
 
+impl<C: RoleQuery, R: Refinement> AuthenticatedPrincipal<C, R> {
+    /// Queries all authenticated identities, including those outside the primary.
+    pub fn is_in_role(&self, role: &RoleName) -> bool {
+        self.principal.is_in_role(role)
+    }
+}
+
 impl<R: Refinement> AuthenticatedPrincipal<DynamicClaims, R> {
     pub fn claims(&self) -> impl Iterator<Item = SourcedClaim<'_>> {
         self.principal.claims()
@@ -211,10 +218,6 @@ impl<R: Refinement> AuthenticatedPrincipal<DynamicClaims, R> {
 
     pub fn name(&self) -> Option<&str> {
         self.primary.name()
-    }
-
-    pub fn is_in_role(&self, role: &RoleName) -> bool {
-        self.principal.is_in_role(role)
     }
 }
 

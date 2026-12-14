@@ -1,10 +1,8 @@
 use std::sync::Arc;
 
 use crate::claim::Claim;
-use crate::claim_text::ClaimText;
 use crate::claim_type::ClaimType;
 use crate::claim_value::ClaimValue;
-use crate::errors::NumericDateError;
 use crate::ingest_error::{ClaimValueError, IngestError};
 use crate::issuer::Issuer;
 use crate::numeric_date::NumericDate;
@@ -20,16 +18,14 @@ fn is_time_claim(name: &ClaimType) -> bool {
 
 fn number_value(name: &ClaimType, text: &str) -> Result<ClaimValue, ClaimValueError> {
     if is_time_claim(name) {
-        let date = NumericDate::try_from_lexical(text).map_err(|error| match error {
-            NumericDateError::OutOfRange => ClaimValueError::OutOfRange(error),
-            other => ClaimValueError::OutOfRange(other),
-        })?;
+        let date = NumericDate::try_from_lexical(text)?;
         return Ok(ClaimValue::Timestamp(date.to_timestamp()));
     }
     if text.bytes().all(|byte| byte.is_ascii_digit() || byte == b'-') {
-        if let Ok(integer) = text.parse::<i64>() {
-            return Ok(ClaimValue::Integer(integer));
-        }
+        return text
+            .parse::<i64>()
+            .map(ClaimValue::Integer)
+            .map_err(ClaimValueError::IntegerOutOfRange);
     }
     match text.parse::<f64>() {
         Ok(double) if double.is_finite() => Ok(ClaimValue::Double(double)),
@@ -41,7 +37,7 @@ fn number_value(name: &ClaimType, text: &str) -> Result<ClaimValue, ClaimValueEr
 
 fn scalar_value(name: &ClaimType, raw: &RawJson) -> Result<Option<ClaimValue>, ClaimValueError> {
     Ok(match raw.kind() {
-        RawKind::String => raw.as_string().map(|text| ClaimValue::Text(ClaimText::from(text))),
+        RawKind::String => raw.claim_text().map(ClaimValue::Text),
         RawKind::Bool => raw.as_bool().map(ClaimValue::Boolean),
         RawKind::Number => match raw.number_text() {
             Some(text) => Some(number_value(name, text)?),
@@ -68,10 +64,10 @@ pub(crate) fn project_member(
     };
     if raw.kind() == RawKind::Array {
         let elements = raw
-            .as_array()
+            .projected_elements()
             .ok_or_else(|| fail(ClaimValueError::WrongType { expected: "array" }))?;
         let mut skipped = false;
-        for element in &elements {
+        for element in elements {
             match scalar_value(name, element).map_err(fail)? {
                 Some(value) => push(value),
                 None => skipped = true,

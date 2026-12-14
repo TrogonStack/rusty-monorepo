@@ -40,6 +40,7 @@ axum-core = { workspace = true, optional = true }
 http = { workspace = true, optional = true }
 
 [dev-dependencies]
+serde_json = { workspace = true }
 trybuild = { workspace = true }
 axum = { workspace = true }
 tower = { workspace = true }

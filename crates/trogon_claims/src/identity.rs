@@ -7,7 +7,7 @@ use crate::authentication_type::AuthenticationType;
 use crate::authorized_actor::AuthorizedActor;
 use crate::binding::Binding;
 use crate::claim::Claim;
-use crate::claim_set::ClaimSet;
+use crate::claim_set::{ClaimSet, RoleQuery};
 #[cfg(feature = "spicedb")]
 use crate::claim_set::{HasSubject, SubjectRef};
 use crate::claim_type::ClaimType;
@@ -121,6 +121,14 @@ impl<C: ClaimSet> AuthenticatedIdentity<C> {
     }
 }
 
+impl<C: RoleQuery> AuthenticatedIdentity<C> {
+    /// Queries the application's typed roles or the dynamic identity's selected
+    /// role claim type. Malformed or partially projected collections never match.
+    pub fn is_in_role(&self, role: &RoleName) -> bool {
+        self.claims.contains_role(&self.role_claim_type, role)
+    }
+}
+
 impl AuthenticatedIdentity<DynamicClaims> {
     pub fn find_first(&self, claim_type: &ClaimType) -> Option<&Claim> {
         self.claims.find_first(claim_type)
@@ -138,38 +146,6 @@ impl AuthenticatedIdentity<DynamicClaims> {
         match self.claims.find_first(self.name_claim_type.claim_type())?.value() {
             ClaimValue::Text(text) => Some(text.as_str()),
             _ => None,
-        }
-    }
-
-    /// Queries only the selected role claim type. A collection is repeated
-    /// non-empty text or one flat list of non-empty text. Malformed or
-    /// partially projected collections never match.
-    pub fn is_in_role(&self, role: &RoleName) -> bool {
-        if self.claims.unprojected().contains(self.role_claim_type.claim_type()) {
-            return false;
-        }
-        let mut values = self
-            .claims
-            .find_all(self.role_claim_type.claim_type())
-            .map(Claim::value);
-        let Some(first) = values.next() else {
-            return false;
-        };
-        let match_role = |found: bool, value: &ClaimValue| match value {
-            ClaimValue::Text(text) if !text.as_str().is_empty() => Some(found || text.as_str() == role.as_str()),
-            _ => None,
-        };
-        match first {
-            ClaimValue::List(items) => {
-                if values.next().is_some() {
-                    return false;
-                }
-                items.iter().try_fold(false, match_role).unwrap_or(false)
-            }
-            _ => std::iter::once(first)
-                .chain(values)
-                .try_fold(false, match_role)
-                .unwrap_or(false),
         }
     }
 }
@@ -238,5 +214,21 @@ impl<C: ClaimSet + Clone> Identity<C> {
         };
         Arc::make_mut(identity).kind = Some(kind);
         Ok(self)
+    }
+}
+
+#[cfg(feature = "serde")]
+impl Identity<DynamicClaims> {
+    pub(crate) fn restore_projection(
+        mut self,
+        unprojected: Vec<ClaimType>,
+        source_shapes: Vec<(ClaimType, crate::dynamic_claims::ClaimShape)>,
+    ) -> Self {
+        if let Self::Authenticated(identity) = &mut self {
+            let claims = &mut Arc::make_mut(identity).claims;
+            claims.unprojected = unprojected;
+            claims.source_shapes = source_shapes;
+        }
+        self
     }
 }

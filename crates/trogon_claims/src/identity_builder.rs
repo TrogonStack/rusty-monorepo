@@ -77,6 +77,16 @@ impl IdentityBuilder {
         self
     }
 
+    /// Appends an already assembled batch, retaining any earlier claims.
+    pub fn with_claims(mut self, claims: Vec<Claim>) -> Self {
+        if self.claims.is_empty() {
+            self.claims = claims;
+        } else {
+            self.claims.extend(claims);
+        }
+        self
+    }
+
     /// Supplies an issuer only when no `iss` claim is present.
     /// Malformed or duplicate explicit issuer claims are always rejected.
     pub fn with_default_issuer(mut self, issuer: Issuer) -> Self {
@@ -115,7 +125,7 @@ impl IdentityBuilder {
         let ClaimValue::Text(sub_text) = sub_claim.value() else {
             return Err(IdentityBuildError::InvalidSubjectType);
         };
-        let sub = SubjectId::try_new(sub_text.as_str().to_owned())?;
+        let sub = SubjectId::try_from_text(sub_text.clone())?;
         let mut issuers = self.claims.iter().filter(|claim| claim.claim_type() == &iss_type);
         let explicit_issuer = issuers.next();
         if issuers.next().is_some() {
@@ -123,7 +133,7 @@ impl IdentityBuilder {
         }
         let issuer = match explicit_issuer {
             Some(claim) => match claim.value() {
-                ClaimValue::Text(text) => Issuer::try_new(text.as_str().to_owned())?,
+                ClaimValue::Text(text) => Issuer::try_from_text(text.clone())?,
                 _ => return Err(IdentityBuildError::InvalidIssuerType),
             },
             None => self.default_issuer.ok_or(IdentityBuildError::MissingIssuer)?,

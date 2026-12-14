@@ -45,6 +45,20 @@ fn subject_reference_round_trips_its_text_form() {
 }
 
 #[test]
+fn fixed_size_object_ids_match_the_checked_unpadded_encoding() {
+    let single: ObjectId = ObjectId::from_array_base64url_unpadded(&[0xff]);
+    assert_eq!(single.as_str(), "_w");
+    let short: ObjectId = ObjectId::from_array_base64url_unpadded(&[0xfb; 16]);
+    let long: ObjectId = ObjectId::from_array_base64url_unpadded(&[0xff; 32]);
+    let full: ObjectId = ObjectId::from_array_base64url_unpadded(&[0xff; 768]);
+    assert_eq!(short, ObjectId::from_bytes_base64url_unpadded(&[0xfb; 16]).unwrap());
+    assert_eq!(long, ObjectId::from_bytes_base64url_unpadded(&[0xff; 32]).unwrap());
+    assert_eq!(full.as_str(), "_".repeat(1024));
+    assert!(ObjectId::from_bytes_base64url_unpadded(&[]).is_err());
+    assert!(ObjectId::from_bytes_base64url_unpadded(&[0; 769]).is_err());
+}
+
+#[test]
 fn a_wildcard_subject_cannot_be_produced() {
     let error = "user:*".parse::<SubjectReference>().unwrap_err();
     assert!(matches!(error, ReferenceParseError::Invalid(ref inner) if inner.kind() == ValueKind::ObjectId));

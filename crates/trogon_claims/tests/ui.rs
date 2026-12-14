@@ -1,3 +1,23 @@
+use std::marker::PhantomData;
+
+use trogon_claims::{AuthenticatedPrincipal, Principal};
+
+#[test]
+fn authenticated_principal_cannot_convert_into_principal() {
+    trait NoConversion {
+        const IMPLEMENTED: bool = false;
+    }
+    impl<T> NoConversion for T {}
+
+    struct IntoPrincipal<T>(PhantomData<T>);
+    impl<T: Into<Principal>> IntoPrincipal<T> {
+        const IMPLEMENTED: bool = true;
+    }
+
+    const { assert!(IntoPrincipal::<Principal>::IMPLEMENTED) };
+    const { assert!(!IntoPrincipal::<AuthenticatedPrincipal>::IMPLEMENTED) };
+}
+
 #[test]
 fn core_claims_reject_invalid_type_transitions() -> Result<(), Box<dyn std::error::Error>> {
     let cases = trybuild::TestCases::new();

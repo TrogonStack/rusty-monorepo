@@ -105,7 +105,7 @@ fn role_checks_cross_identities_each_with_its_own_role_claim_type() {
         .try_build()
         .unwrap();
     assert!(principal.is_in_role(&role("admin")));
-    assert!(principal.is_in_role(&role("ops")));
+    assert!(Principal::is_in_role(&principal, &role("ops")));
     assert!(!principal.is_in_role(&role("root")));
 }
 
@@ -134,4 +134,27 @@ fn with_identity_keeps_the_primary_until_explicitly_reselected() {
     assert!(principal.is_authenticated());
     let kept = principal.with_identity(identity("user-2", "Grace", "auditor"));
     assert_eq!(kept.name(), Some("Ada"));
+}
+
+#[test]
+fn predicate_queries_keep_the_identity_that_supplied_each_matching_value() {
+    let principal = Principal::new(identity("user-1", "auditor", "admin"))
+        .with_identity(Identity::Anonymous)
+        .with_identity(identity("user-2", "Grace", "auditor"));
+    let roles = ClaimType::from(WellKnownClaim::Roles);
+    let target = ClaimValue::Text(ClaimText::from("auditor"));
+    let supplied_by: Vec<_> = principal
+        .claims()
+        .filter(|entry| entry.claim().value() == &target)
+        .map(|entry| entry.identity().key().sub().as_str())
+        .collect();
+    assert_eq!(supplied_by, ["user-1", "user-2"]);
+    let matching = principal
+        .find_all(&roles)
+        .find(|entry| entry.claim().value() == &target)
+        .unwrap();
+    assert_eq!(matching.identity().key().sub().as_str(), "user-2");
+    assert!(!principal
+        .find_all(&roles)
+        .any(|entry| { entry.identity().key().sub().as_str() == "user-1" && entry.claim().value() == &target }));
 }

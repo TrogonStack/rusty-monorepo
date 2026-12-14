@@ -91,6 +91,9 @@ An authentication key is the issuer plus subject. A principal name is a selected
 claim for display or application lookup; changing that selection does not change
 the key. With `spicedb`, authorization subject mapping is another explicit
 operation and can reject a subject that the identity model can represent.
+For fixed byte arrays, `ObjectId::from_array_base64url_unpadded` accepts
+lengths from 1 through 768 bytes at compile time. Use the fallible
+`ObjectId::from_bytes_base64url_unpadded` for runtime slices.
 Without that feature, identities and typed claim sets retain their original
 `SubjectId` through `PrincipalKey`; they do not require a backend object type
 or object ID.
@@ -102,6 +105,11 @@ who asserted a claim; it does not silently substitute for the identity's issuer.
 For locally constructed claims, omitting `ClaimBuilder::issuer` labels the claim
 with the local-authority metadata issuer. That attribution convention cannot
 satisfy the identity's required issuer field.
+
+For a prebuilt batch, `IdentityBuilder::with_claims` reuses the input vector
+when the builder is empty. Later batches append in order. The
+[allocation benchmark](benches/ingest.rs) separates this construction cost
+from parsing and from typed and dynamic ingestion of parsed input.
 
 The programmatic builder derives the identity key from claims and takes actor,
 binding, delegation eligibility and authentication context through its explicit
@@ -146,6 +154,37 @@ Raw credentials travel separately as `BootstrapCredential`, which has a named
 exposure method, redacted formatting and zeroization on drop. They are not a
 property of `Principal` or `Identity`. Request identity is passed explicitly or
 attached to request extensions; there is no ambient global identity fallback.
+
+### Pass a verified JWT payload to the identity model
+
+With `jsonwebtoken`, use `decode::<Box<serde_json::value::RawValue>>` and
+pass `&token.claims` to `ingest::jwt_payload_from_json`. This preserves
+duplicate members for rejection and keeps exact numeric text. Converting
+through a map can lose both. The [isolated consumer](tests/feature_consumer/src/bin/jwt_handoff.rs)
+exercises the handoff without adding a verifier to the library.
+
+Both JWT entry points apply the same registered-claim representation checks.
+For ordinary numeric claims, dynamic projection accepts signed 64-bit integers
+and returns `ClaimValueError::IntegerOutOfRange` on integer overflow. Decimal
+and exponent forms use finite doubles. Keep `RawClaims` when lexical precision
+matters. Numeric dates follow their own timestamp rules.
+
+### Restore a trusted session
+
+Enable `serde` to serialize an `Identity<DynamicClaims>` or
+`Principal<DynamicClaims>`. Protect the record as sensitive application data.
+Verify its integrity, expiry and revocation status at the storage boundary.
+Decode to `session::StoredIdentity` or `session::StoredPrincipal`, then call
+`into_trusted_identity()` or `into_trusted_principal()` after those checks.
+Decoding validates the version, fields, identity keys, primary selection and
+actor depth. It cannot establish trust in the store.
+
+The snapshot preserves claim provenance, selectors, delegation and authentication
+context. It excludes bootstrap credentials and application classification.
+A verified binding returns as an asserted thumbprint. Reclassify the identity
+and verify fresh proof for the request. An encrypted confirmation key
+(`cnf.jwe`) makes serialization fail. Applications own storage for custom
+typed claim sets.
 
 ## Typed standard claims
 
@@ -203,9 +242,39 @@ uses the fallible `try_with_primary` method.
 Principal `claims`, `find_first` and `find_all` queries return `SourcedClaim`,
 which exposes both `claim()` and its originating `identity()`. Queries traverse
 authenticated identities in insertion order. The selected primary supplies the
-principal name; role membership queries inspect each authenticated identity's
-explicitly selected role claim. These are queries of assertions, not resource
-authorization decisions.
+principal name.
+
+`is_in_role` checks all authenticated identities. With `DynamicClaims`, each
+identity uses its own selected role claim. A custom claim set implements
+`HasRoles` and supplies a slice of `RoleName` values. The application selects
+these roles when it builds the set. The query uses that slice directly, with
+exact case matching and no fallback to other claims. To limit a check to the
+primary identity, call `authenticated.primary().is_in_role(&role)` on an
+`AuthenticatedPrincipal`. Role membership reports an assertion. The caller
+decides whether to grant access to a resource.
+
+### Match a claim and keep its source
+
+Use Rust iterator predicates in place of the .NET predicate overloads.
+`claims().filter(...)` searches across types. Start with `find_all` to match
+both type and value, then use `find` to keep the first matching `SourcedClaim`
+or `any` for a yes-or-no answer. Check the value and its source on the same
+entry so assertions from different identities cannot satisfy one predicate.
+
+```rust
+use trogon_claims::{ClaimType, ClaimValue, Principal, PrincipalKey};
+
+fn asserted_by(
+    principal: &Principal,
+    source: &PrincipalKey,
+    claim_type: &ClaimType,
+    expected: &ClaimValue,
+) -> bool {
+    principal.find_all(claim_type).any(|entry| {
+        entry.identity().key() == source && entry.claim().value() == expected
+    })
+}
+```
 
 ## Features
 
@@ -215,7 +284,7 @@ authorization decisions.
 | `macros` | `principal_kind!`; backend literal constructors also require `spicedb` | `trogon_claims_macros` |
 | `ws-claims` | WS claim-name constants and well-known recognition; custom names remain available without it | none |
 | `json` | `ingest`: JWT payload and introspection to identity | `serde_json`, `fluent-uri` |
-| `serde` | Reserved for session serialization; no code yet | `serde` |
+| `serde` | Versioned session storage for dynamic identities and principals | `serde` |
 | `spicedb` | `ObjectId`, `ObjectType`, subject mapping and `HasSubject`/`SubjectRef`, object/subject references, checks and caveat conversion | `prost`, `prost-types` |
 | `axum` | `trogon_claims::axum`: extractors, challenges, step-up responses | `axum-core`, `http` |
 
