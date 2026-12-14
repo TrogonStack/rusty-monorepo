@@ -1,0 +1,62 @@
+# trogon_claims_jwt
+
+Use an issuer's public JSON Web Key Set (JWKS) to authenticate signed bearer
+access tokens on Tokio. Add this crate to the service that verifies JWTs.
+Enable the `axum` or `connectrpc` features on
+[`trogon_claims_middleware`](../trogon_claims_middleware/README.md) for the
+transports the service uses.
+
+## Configure one trusted issuer
+
+```rust
+use trogon_claims_jwt::{ConfigurationError, JwksVerifier, SigningAlgorithm};
+use trogon_claims_middleware::BearerAuth;
+
+fn authentication() -> Result<BearerAuth<JwksVerifier>, ConfigurationError> {
+    let verifier = JwksVerifier::builder(
+        "https://issuer.example",
+        "documents",
+        "https://issuer.example/keys",
+        SigningAlgorithm::Es256,
+    ).build()?;
+    Ok(BearerAuth::new(verifier))
+}
+```
+
+Choose these values from the issuer's configuration. The example expects
+ES256 with P-256. Use `SigningAlgorithm::Rs256` for an issuer using RS256.
+Build one verifier at startup and share `auth` across routes and services.
+The first eligible request fetches keys. Each request verifies its own token.
+
+The verifier accepts compact JWTs up to 16 KiB. It requires a nonempty
+`kid` and a token type of `at+jwt` or
+`application/at+jwt`. It checks the signature, exact issuer, audience
+membership, nonempty subject, expiration and optional not-before time with
+zero clock leeway. Keep the service clock synchronized. Tokens containing a
+`cnf` claim need a separate verifier that checks proof of possession.
+
+The returned principal uses `jwt` authentication, `sub` for the name and
+`roles` for role membership. The application still decides who may access
+each resource.
+
+## Plan rotation and outages
+
+- Serve the JWKS directly over HTTPS. The client uses platform roots by
+  default, ignores proxy settings and rejects redirects. For a private issuer,
+  `trusted_root_der` replaces the roots with a single trusted DER certificate.
+- The response must fit in 64 KiB. A usable set has one or more verification
+  keys for the selected algorithm, with unique key IDs. A malformed or
+  unavailable set returns `Unavailable`. An unknown ID in a current set
+  returns `Invalid`.
+- By default, cache keys for five minutes and allow one refresh every
+  30 seconds on a miss. Use `cache_policy` to change these intervals. Publish
+  new keys before signing with them and use a new ID for each rotation.
+  Allow for the refresh interval before sending tokens with the new ID.
+  Retired keys can remain usable until the cache expires.
+- A refresh replaces the whole set on success. During an outage, cached keys
+  remain usable only until their original expiry. The default two-second
+  timeout includes waiting for another request to finish refreshing.
+  Override it with `timeout`.
+
+Run `mise exec -- cargo test --locked -p trogon_claims_jwt` for the loopback
+HTTPS tests. They generate all signing keys and certificates in memory.
