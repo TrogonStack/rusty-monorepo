@@ -5,7 +5,7 @@ cd "${MISE_PROJECT_ROOT:?}"
 
 package=trogon_claims_middleware
 tree="$(cargo tree --locked -p "$package" -p claims_server_example --edges normal,build --prefix none)"
-if grep -Eq '^(axum|axum-core|connectrpc|connectrpc-build|protox|tokio|jsonwebtoken|reqwest|rusqlite|rustls) ' <<< "$tree"; then
+if grep -Eq '^(axum|axum-core|connectrpc|connectrpc-build|protox|tokio|jsonwebtoken|reqwest|rusqlite|rustls|tonic|sqlx|spicedb-grpc-tonic) ' <<< "$tree"; then
   echo "Default builds must exclude web frameworks, runtimes, JWT libraries and service generators" >&2
   exit 1
 fi
@@ -20,7 +20,7 @@ cargo test --locked -p "$package" --no-default-features
 for features in axum connectrpc axum,connectrpc; do
   cargo test --locked -p "$package" --no-default-features --features "$features"
 done
-providers=(-p trogon_claims_jwt -p trogon_claims_session)
+providers=(-p trogon_claims_jwt -p trogon_claims_session -p trogon_claims_spicedb)
 cargo test --locked "${providers[@]}"
 cargo test --locked -p claims_server_example --features session-test --test session
 cargo clippy --locked -p "$package" "${providers[@]}" -p claims_server_example --all-features --all-targets -- -D warnings
