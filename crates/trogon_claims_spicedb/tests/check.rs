@@ -163,7 +163,7 @@ async fn checks_use_the_full_subject_context_consistency_and_deadline() {
         ),
         (Consistency::MinimizeLatency, Requirement::MinimizeLatency(true)),
     ] {
-        client
+        let _decision = client
             .clone()
             .check(&request("approve", None), mode)
             .await
