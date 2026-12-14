@@ -27,9 +27,10 @@ fn number_value(name: &ClaimType, text: &str) -> Result<ClaimValue, ClaimValueEr
         return Ok(ClaimValue::Timestamp(date.to_timestamp()));
     }
     if text.bytes().all(|byte| byte.is_ascii_digit() || byte == b'-') {
-        if let Ok(integer) = text.parse::<i64>() {
-            return Ok(ClaimValue::Integer(integer));
-        }
+        return text
+            .parse::<i64>()
+            .map(ClaimValue::Integer)
+            .map_err(|_| ClaimValueError::IntegerOutOfRange);
     }
     match text.parse::<f64>() {
         Ok(double) if double.is_finite() => Ok(ClaimValue::Double(double)),
