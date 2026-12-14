@@ -13,7 +13,7 @@ pub struct NumericDate {
 
 struct Decimal {
     negative: bool,
-    digits: Vec<u8>,
+    digits: [u8; MAX_SECOND_DIGITS as usize + NANO_DIGITS],
     point: i64,
 }
 
@@ -28,10 +28,8 @@ impl Decimal {
         if negative {
             index += 1;
         }
-        let mut digits = Vec::new();
         let integer_start = index;
         while index < bytes.len() && bytes[index].is_ascii_digit() {
-            digits.push(bytes[index] - b'0');
             index += 1;
         }
         let integer_len = index - integer_start;
@@ -42,13 +40,13 @@ impl Decimal {
             index += 1;
             let fraction_start = index;
             while index < bytes.len() && bytes[index].is_ascii_digit() {
-                digits.push(bytes[index] - b'0');
                 index += 1;
             }
             if index == fraction_start {
                 return Err(NumericDateError::NotANumber);
             }
         }
+        let mantissa = &bytes[integer_start..index];
         let mut exponent: i64 = 0;
         if index < bytes.len() && (bytes[index] == b'e' || bytes[index] == b'E') {
             index += 1;
@@ -74,7 +72,21 @@ impl Decimal {
         if index != bytes.len() {
             return Err(NumericDateError::NotANumber);
         }
-        let point = (integer_len as i64).saturating_add(exponent);
+        // Only the significant digits through nanoseconds can affect the result.
+        // Validate the entire input above, even when the mantissa is longer.
+        let mut digits = [0; MAX_SECOND_DIGITS as usize + NANO_DIGITS];
+        let significant = mantissa.iter().copied().filter(|byte| *byte != b'.');
+        let Some(leading_zeros) = significant.clone().position(|byte| byte != b'0') else {
+            return Ok(Self {
+                negative: false,
+                digits,
+                point: 0,
+            });
+        };
+        for (slot, byte) in digits.iter_mut().zip(significant.skip(leading_zeros)) {
+            *slot = byte - b'0';
+        }
+        let point = (integer_len as i64 - leading_zeros as i64).saturating_add(exponent);
         Ok(Self {
             negative,
             digits,
@@ -90,13 +102,7 @@ impl Decimal {
             .unwrap_or(0)
     }
 
-    fn split(mut self) -> Result<(bool, i64, u32), NumericDateError> {
-        let leading_zeros = self.digits.iter().take_while(|digit| **digit == 0).count();
-        if leading_zeros == self.digits.len() {
-            return Ok((false, 0, 0));
-        }
-        self.digits.drain(..leading_zeros);
-        self.point = self.point.saturating_sub(leading_zeros as i64);
+    fn split(self) -> Result<(bool, i64, u32), NumericDateError> {
         if self.point > MAX_SECOND_DIGITS {
             return Err(NumericDateError::OutOfRange);
         }
