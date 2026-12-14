@@ -89,10 +89,12 @@ impl SessionVerifier {
         let mut iter = identities.into_iter();
         let first = iter.next().ok_or(VerificationError::Invalid)?;
         let restored = iter.fold(Principal::new(first), Principal::with_identity);
-        restored
-            .try_with_primary(PrimaryIdentityIndex::new(index))
-            .ok()
-            .ok_or(VerificationError::Invalid)
+        // The snapshot already selected this authenticated identity. A failed
+        // reconstruction is a store inconsistency, not a credential rejection.
+        match restored.try_with_primary(PrimaryIdentityIndex::new(index)) {
+            Ok(principal) => Ok(principal),
+            Err(_) => Err(VerificationError::Unavailable),
+        }
     }
 }
 

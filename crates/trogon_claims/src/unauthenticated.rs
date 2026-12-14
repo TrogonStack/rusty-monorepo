@@ -12,6 +12,9 @@ use crate::constants::{
 use crate::credential_outcome::CredentialOutcome;
 use crate::verified_binding::{BindingError, BindingMethod};
 
+// Preserve the existing Axum rejection name.
+pub use self::UnauthenticatedError as Unauthenticated;
+
 /// Request refusal and its HTTP response. Bearer challenges follow
 /// [RFC 6750 §3](https://www.rfc-editor.org/rfc/rfc6750.html#section-3), including
 /// omitting an error when credentials are absent. DPoP challenges use the scheme
@@ -19,7 +22,7 @@ use crate::verified_binding::{BindingError, BindingMethod};
 /// Credential and proof validation remain the middleware's responsibility.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 #[non_exhaustive]
-pub enum Unauthenticated {
+pub enum UnauthenticatedError {
     #[error("no principal was attached to the request")]
     LayerMissing,
     #[error("the request is not authenticated")]
@@ -36,7 +39,7 @@ pub enum Unauthenticated {
     Forbidden(#[source] RefinementError),
 }
 
-impl Unauthenticated {
+impl UnauthenticatedError {
     pub fn status(&self) -> StatusCode {
         match self {
             Self::LayerMissing => StatusCode::INTERNAL_SERVER_ERROR,
@@ -67,7 +70,7 @@ impl Unauthenticated {
 }
 
 #[cfg(feature = "axum")]
-impl IntoResponse for Unauthenticated {
+impl IntoResponse for UnauthenticatedError {
     fn into_response(self) -> Response {
         let status = self.status();
         match self.challenge_header() {

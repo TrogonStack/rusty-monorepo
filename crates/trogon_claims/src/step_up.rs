@@ -14,6 +14,9 @@ use crate::claim_text::ClaimText;
 use crate::constants::{CHALLENGE_STEP_UP_ERROR, NANOS_PER_SECOND, STEP_UP_ERROR_DESCRIPTION};
 use crate::numeric_date::NumericDate;
 
+// Preserve the existing Axum rejection name.
+pub use self::StepUpRequiredError as StepUpRequired;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 #[non_exhaustive]
 pub enum StepUpRequirementError {
@@ -41,7 +44,7 @@ pub struct StepUpRequirement {
 /// from [RFC 9470 §3](https://www.rfc-editor.org/rfc/rfc9470.html#section-3).
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 #[error("{STEP_UP_ERROR_DESCRIPTION}")]
-pub struct StepUpRequired {
+pub struct StepUpRequiredError {
     requirement: StepUpRequirement,
 }
 
@@ -74,9 +77,9 @@ impl StepUpRequirement {
         self.max_age
     }
 
-    pub fn check(&self, context: &AuthenticationContext, now: NumericDate) -> Result<(), StepUpRequired> {
+    pub fn check(&self, context: &AuthenticationContext, now: NumericDate) -> Result<(), StepUpRequiredError> {
         if !self.acr_satisfied(context) || !self.age_satisfied(context, now) {
-            return Err(StepUpRequired {
+            return Err(StepUpRequiredError {
                 requirement: self.clone(),
             });
         }
@@ -104,7 +107,7 @@ impl StepUpRequirement {
     }
 }
 
-impl StepUpRequired {
+impl StepUpRequiredError {
     pub fn requirement(&self) -> &StepUpRequirement {
         &self.requirement
     }
@@ -124,7 +127,7 @@ impl StepUpRequired {
 }
 
 #[cfg(feature = "axum")]
-impl IntoResponse for StepUpRequired {
+impl IntoResponse for StepUpRequiredError {
     fn into_response(self) -> Response {
         (
             StatusCode::UNAUTHORIZED,
