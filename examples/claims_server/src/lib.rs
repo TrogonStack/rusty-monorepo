@@ -2,3 +2,6 @@
 
 #[cfg(feature = "server")]
 pub mod proto;
+
+#[cfg(feature = "approval")]
+pub mod approval;

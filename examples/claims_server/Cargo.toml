@@ -22,6 +22,22 @@ server = [
 ]
 
 session-test = ["server"]
+approval = [
+    "server", "dep:sqlx", "dep:thiserror", "dep:trogon_claims_spicedb",
+    "trogon_claims/spicedb", "trogon_claims/macros",
+]
+
+[[test]]
+name = "approval"
+required-features = ["approval"]
+
+[[test]]
+name = "spice"
+required-features = ["approval"]
+
+[[test]]
+name = "outbox"
+required-features = ["approval"]
 
 [[test]]
 name = "session"
@@ -33,6 +49,9 @@ protox = { version = "0.10", optional = true }
 tempfile = { workspace = true, optional = true }
 
 [dependencies]
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres", "json"], optional = true }
+thiserror = { workspace = true, optional = true }
+trogon_claims_spicedb = { path = "../../crates/trogon_claims_spicedb", optional = true }
 http = { workspace = true, optional = true }
 buffa = { version = "0.9", features = ["json"], optional = true }
 axum = { workspace = true, features = ["http1", "tokio"], optional = true }
@@ -43,11 +62,14 @@ jsonwebtoken = { version = "11.1", default-features = false, features = ["aws_lc
 reqwest = { workspace = true, features = ["json"], optional = true }
 serde = { workspace = true, optional = true }
 serde_json = { workspace = true, features = ["raw_value"], optional = true }
-tokio = { workspace = true, features = ["net", "sync", "time"], optional = true }
+tokio = { workspace = true, features = ["net", "sync", "time", "io-util"], optional = true }
 trogon_claims = { path = "../../crates/trogon_claims", features = ["json"], optional = true }
 trogon_claims_middleware = { path = "../../crates/trogon_claims_middleware", features = ["axum", "connectrpc"], optional = true }
 
 [dev-dependencies]
+trogon_claims_jwt = { path = "../../crates/trogon_claims_jwt" }
+spicedb-grpc-tonic = "1.0"
+tonic = "0.14"
 hyper = { version = "1", features = ["server", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio", "service"] }
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }

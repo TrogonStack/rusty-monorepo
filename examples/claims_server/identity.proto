@@ -16,3 +16,9 @@ service DocumentService {
   rpc WatchDocument(google.protobuf.StringValue) returns (stream google.protobuf.StringValue);
   rpc PrivateWatchDocument(google.protobuf.StringValue) returns (stream google.protobuf.StringValue);
 }
+
+service ApprovalService {
+  rpc Approve(google.protobuf.StringValue) returns (google.protobuf.Empty);
+  rpc ApproveOnBehalfOf(google.protobuf.StringValue) returns (google.protobuf.Empty);
+  rpc PrivateApprove(google.protobuf.StringValue) returns (google.protobuf.Empty);
+}

@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+#MISE description = "Run authorization and transactional outbox examples on disposable loopback services"
+set -euo pipefail
+cd "${MISE_PROJECT_ROOT:?}"
+
+run_suite() (
+  set -euo pipefail
+  suite=$1
+  pg=""
+  spice=""
+  # shellcheck disable=SC2329 # Invoked by the subshell EXIT trap.
+  cleanup() {
+    if [[ -n $spice ]]; then docker rm -f "$spice" >/dev/null; fi
+    if [[ -n $pg ]]; then docker rm -fv "$pg" >/dev/null; fi
+  }
+  trap cleanup EXIT
+  trap 'exit 1' INT TERM
+
+  if [[ $suite != spice ]]; then
+    POSTGRES_PASSWORD=$(openssl rand -hex 32)
+    export POSTGRES_PASSWORD
+    pg=$(docker run --rm -d -p 127.0.0.1::5432 -e POSTGRES_PASSWORD postgres:17-alpine)
+    CLAIMS_POSTGRES_URL="postgres://postgres:${POSTGRES_PASSWORD}@$(docker port "$pg" 5432/tcp)/postgres?sslmode=disable"
+    export CLAIMS_POSTGRES_URL
+    unset POSTGRES_PASSWORD
+    for attempt in {1..60}; do
+      if docker exec "$pg" pg_isready -q -h 127.0.0.1 -U postgres; then break; fi
+      if [[ $attempt == 60 ]]; then echo "PostgreSQL did not start" >&2; exit 1; fi
+      sleep 0.5
+    done
+  fi
+  if [[ $suite != outbox ]]; then
+    SPICEDB_GRPC_PRESHARED_KEY=$(openssl rand -hex 32)
+    export SPICEDB_GRPC_PRESHARED_KEY
+    spice=$(docker run --rm -d -p 127.0.0.1::50051 -e SPICEDB_GRPC_PRESHARED_KEY \
+      authzed/spicedb:v1.53.0 serve --skip-release-check --telemetry-endpoint="")
+    CLAIMS_SPICEDB_ENDPOINT="http://$(docker port "$spice" 50051/tcp)"
+    export CLAIMS_SPICEDB_ENDPOINT CLAIMS_SPICEDB_TOKEN="$SPICEDB_GRPC_PRESHARED_KEY"
+    unset SPICEDB_GRPC_PRESHARED_KEY
+    for attempt in {1..60}; do
+      if grep -qi 'grpc server started' < <(docker logs "$spice" 2>&1); then break; fi
+      if [[ $attempt == 60 ]]; then echo "SpiceDB did not start" >&2; exit 1; fi
+      sleep 0.5
+    done
+  fi
+  cargo test --locked -p claims_server_example --features approval --test "$suite" -- --ignored
+)
+
+case "${1:-all}" in
+  all) for suite in outbox spice approval; do run_suite "$suite"; done ;;
+  outbox|spice|approval) run_suite "$1" ;;
+  *) echo "Expected outbox, spice, approval or all" >&2; exit 1 ;;
+esac
