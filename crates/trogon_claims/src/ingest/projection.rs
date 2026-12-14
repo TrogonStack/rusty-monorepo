@@ -3,7 +3,6 @@ use std::sync::Arc;
 use crate::claim::Claim;
 use crate::claim_type::ClaimType;
 use crate::claim_value::ClaimValue;
-use crate::errors::NumericDateError;
 use crate::ingest_error::{ClaimValueError, IngestError};
 use crate::issuer::Issuer;
 use crate::numeric_date::NumericDate;
@@ -19,17 +18,14 @@ fn is_time_claim(name: &ClaimType) -> bool {
 
 fn number_value(name: &ClaimType, text: &str) -> Result<ClaimValue, ClaimValueError> {
     if is_time_claim(name) {
-        let date = NumericDate::try_from_lexical(text).map_err(|error| match error {
-            NumericDateError::OutOfRange => ClaimValueError::OutOfRange(error),
-            other => ClaimValueError::OutOfRange(other),
-        })?;
+        let date = NumericDate::try_from_lexical(text)?;
         return Ok(ClaimValue::Timestamp(date.to_timestamp()));
     }
     if text.bytes().all(|byte| byte.is_ascii_digit() || byte == b'-') {
         return text
             .parse::<i64>()
             .map(ClaimValue::Integer)
-            .map_err(|_| ClaimValueError::IntegerOutOfRange);
+            .map_err(ClaimValueError::IntegerOutOfRange);
     }
     match text.parse::<f64>() {
         Ok(double) if double.is_finite() => Ok(ClaimValue::Double(double)),

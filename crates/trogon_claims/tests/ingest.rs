@@ -183,8 +183,10 @@ fn integer_projection_refuses_overflow_instead_of_rounding_to_double() {
         assert_eq!(raw.get_named("counter").unwrap().number_text(), Some(literal));
         let (name, kind) = claim_error(Identity::<DynamicClaims>::ingest(&raw, &profile()));
         assert_eq!(name.as_str(), "counter");
-        assert_eq!(kind, ClaimValueError::IntegerOutOfRange);
-        assert!(!format!("{kind:?} {kind}").contains(literal));
+        assert!(matches!(kind, ClaimValueError::IntegerOutOfRange(_)));
+        let source = std::error::Error::source(&kind).unwrap();
+        assert!(source.is::<std::num::ParseIntError>());
+        assert!(!format!("{kind:?} {kind} {source}").contains(literal));
     }
 }
 
@@ -198,7 +200,7 @@ fn integer_projection_rejects_overflow_in_arrays_and_actor_claims() {
     ] {
         let (name, kind) = claim_error(ingest(&format!(r#"{{"iss":"i","sub":"u",{member}}}"#)));
         assert_eq!(name.as_str(), "counter");
-        assert_eq!(kind, ClaimValueError::IntegerOutOfRange);
+        assert!(matches!(kind, ClaimValueError::IntegerOutOfRange(_)));
     }
 }
 

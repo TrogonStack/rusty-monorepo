@@ -40,7 +40,7 @@ pub enum ClaimValueError {
     #[error("numeric date is out of range")]
     OutOfRange(#[from] NumericDateError),
     #[error("integer claim is outside the signed 64-bit range")]
-    IntegerOutOfRange,
+    IntegerOutOfRange(#[source] std::num::ParseIntError),
     #[error("invalid actor: {0}")]
     InvalidActor(#[from] ActorError),
     #[error("actor claims cannot be fully represented")]

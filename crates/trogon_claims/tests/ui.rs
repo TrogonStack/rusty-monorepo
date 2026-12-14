@@ -1,8 +1,9 @@
+use std::marker::PhantomData;
+
+use trogon_claims::{AuthenticatedPrincipal, Principal};
+
 #[test]
 fn authenticated_principal_cannot_convert_into_principal() {
-    use std::marker::PhantomData;
-    use trogon_claims::{AuthenticatedPrincipal, Principal};
-
     trait NoConversion {
         const IMPLEMENTED: bool = false;
     }
