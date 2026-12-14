@@ -21,9 +21,9 @@ use tokio::sync::oneshot;
 use trogon_claims::{AuthenticatedPrincipal, DynamicClaims, RoleName};
 use trogon_claims_middleware::axum::require_bearer;
 use trogon_claims_middleware::connectrpc::authenticated;
-use trogon_claims_middleware::BearerAuth;
+use trogon_claims_middleware::{BearerAuth, RejectionPolicy};
 
-use crate::proto::example::v1::IdentityService;
+use crate::proto::example::v1::{IdentityService, IDENTITY_SERVICE_PRIVATE_WHO_AM_I_SPEC};
 
 type DemoError = Box<dyn std::error::Error + Send + Sync>;
 
@@ -63,19 +63,23 @@ async fn me(caller: AuthenticatedPrincipal) -> String {
 
 fn routes(verifier: issuer::Verifier) -> Router {
     let auth = BearerAuth::new(verifier);
+    let private = auth.clone().with_rejection_policy(RejectionPolicy::Conceal);
+    let rpc_auth = auth
+        .clone()
+        .with_method_rejection_policy(IDENTITY_SERVICE_PRIVATE_WHO_AM_I_SPEC, RejectionPolicy::Conceal);
     let rpc = connectrpc::Router::new()
         .add_service(Arc::new(Identity))
         .into_axum_service()
-        .with_interceptor(auth.clone());
+        .with_interceptor(rpc_auth);
 
     Router::new()
         .route(
             "/me",
-            get(me).layer(from_fn_with_state(auth.clone(), require_bearer::<issuer::Verifier>)),
+            get(me).layer(from_fn_with_state(auth, require_bearer::<issuer::Verifier>)),
         )
         .route(
             "/private",
-            get(me).layer(from_fn_with_state(auth, require_bearer::<issuer::Verifier>)),
+            get(me).layer(from_fn_with_state(private, require_bearer::<issuer::Verifier>)),
         )
         .fallback_service(rpc)
 }
