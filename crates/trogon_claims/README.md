@@ -203,9 +203,39 @@ uses the fallible `try_with_primary` method.
 Principal `claims`, `find_first` and `find_all` queries return `SourcedClaim`,
 which exposes both `claim()` and its originating `identity()`. Queries traverse
 authenticated identities in insertion order. The selected primary supplies the
-principal name; role membership queries inspect each authenticated identity's
-explicitly selected role claim. These are queries of assertions, not resource
-authorization decisions.
+principal name.
+
+`is_in_role` checks all authenticated identities. With `DynamicClaims`, each
+identity uses its own selected role claim. A custom claim set implements
+`HasRoles` and supplies a slice of `RoleName` values. The application selects
+these roles when it builds the set. The query uses that slice directly, with
+exact case matching and no fallback to other claims. To limit a check to the
+primary identity, call `authenticated.primary().is_in_role(&role)` on an
+`AuthenticatedPrincipal`. Role membership reports an assertion. The caller
+decides whether to grant access to a resource.
+
+### Match a claim and keep its source
+
+Use Rust iterator predicates in place of the .NET predicate overloads.
+`claims().filter(...)` searches across types. Start with `find_all` to match
+both type and value, then use `find` to keep the first matching `SourcedClaim`
+or `any` for a yes-or-no answer. Check the value and its source on the same
+entry so assertions from different identities cannot satisfy one predicate.
+
+```rust
+use trogon_claims::{ClaimType, ClaimValue, Principal, PrincipalKey};
+
+fn asserted_by(
+    principal: &Principal,
+    source: &PrincipalKey,
+    claim_type: &ClaimType,
+    expected: &ClaimValue,
+) -> bool {
+    principal.find_all(claim_type).any(|entry| {
+        entry.identity().key() == source && entry.claim().value() == expected
+    })
+}
+```
 
 ## Features
 
