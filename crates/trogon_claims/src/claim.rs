@@ -41,6 +41,11 @@ impl Claim {
         self.original_issuer.as_deref().unwrap_or(&self.issuer)
     }
 
+    #[cfg(feature = "serde")]
+    pub(crate) fn explicit_original_issuer(&self) -> Option<&Issuer> {
+        self.original_issuer.as_deref()
+    }
+
     pub fn properties(&self) -> &BTreeMap<ClaimPropertyKey, ClaimText> {
         &self.properties
     }

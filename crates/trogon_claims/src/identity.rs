@@ -216,3 +216,19 @@ impl<C: ClaimSet + Clone> Identity<C> {
         Ok(self)
     }
 }
+
+#[cfg(feature = "serde")]
+impl Identity<DynamicClaims> {
+    pub(crate) fn restore_projection(
+        mut self,
+        unprojected: Vec<ClaimType>,
+        source_shapes: Vec<(ClaimType, crate::dynamic_claims::ClaimShape)>,
+    ) -> Self {
+        if let Self::Authenticated(identity) = &mut self {
+            let claims = &mut Arc::make_mut(identity).claims;
+            claims.unprojected = unprojected;
+            claims.source_shapes = source_shapes;
+        }
+        self
+    }
+}

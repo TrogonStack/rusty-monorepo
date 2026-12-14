@@ -5,8 +5,9 @@ use crate::claim_value::ClaimValue;
 use crate::role_claim_type::RoleClaimType;
 use crate::role_name::RoleName;
 
-#[cfg(feature = "json")]
+#[cfg(any(feature = "json", feature = "serde"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub(crate) enum ClaimShape {
     Scalar,
     Array,
@@ -16,7 +17,7 @@ pub(crate) enum ClaimShape {
 pub struct DynamicClaims {
     pub(crate) claims: Vec<Claim>,
     pub(crate) unprojected: Vec<ClaimType>,
-    #[cfg(feature = "json")]
+    #[cfg(any(feature = "json", feature = "serde"))]
     pub(crate) source_shapes: Vec<(ClaimType, ClaimShape)>,
 }
 
@@ -25,7 +26,7 @@ impl DynamicClaims {
         Self {
             claims,
             unprojected: Vec::new(),
-            #[cfg(feature = "json")]
+            #[cfg(any(feature = "json", feature = "serde"))]
             source_shapes: Vec::new(),
         }
     }

@@ -4,7 +4,7 @@ use crate::claim_lookup_error::ClaimLookupError;
 use crate::claim_text::ClaimText;
 use crate::claim_value::ClaimValue;
 use crate::client_id::ClientId;
-#[cfg(feature = "json")]
+#[cfg(any(feature = "json", feature = "serde"))]
 use crate::dynamic_claims::ClaimShape;
 use crate::dynamic_claims::DynamicClaims;
 use crate::group_name::GroupName;
@@ -100,14 +100,14 @@ impl<'a> StandardClaims<'a> {
     }
 
     fn is_source_array(&self, claim: WellKnownClaim) -> bool {
-        #[cfg(feature = "json")]
+        #[cfg(any(feature = "json", feature = "serde"))]
         {
             self.claims
                 .source_shapes
                 .iter()
                 .any(|(name, shape)| name.well_known() == Some(claim) && *shape == ClaimShape::Array)
         }
-        #[cfg(not(feature = "json"))]
+        #[cfg(not(any(feature = "json", feature = "serde")))]
         {
             let _ = claim;
             false
@@ -115,14 +115,14 @@ impl<'a> StandardClaims<'a> {
     }
 
     fn is_source_scalar(&self, claim: WellKnownClaim) -> bool {
-        #[cfg(feature = "json")]
+        #[cfg(any(feature = "json", feature = "serde"))]
         {
             self.claims
                 .source_shapes
                 .iter()
                 .any(|(name, shape)| name.well_known() == Some(claim) && *shape == ClaimShape::Scalar)
         }
-        #[cfg(not(feature = "json"))]
+        #[cfg(not(any(feature = "json", feature = "serde")))]
         {
             let _ = claim;
             false
