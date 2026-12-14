@@ -3418,6 +3418,7 @@ version = "0.0.0"
 dependencies = [
  "axum",
  "connectrpc",
+ "futures-util",
  "http",
  "tokio",
  "tower",

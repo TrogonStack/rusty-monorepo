@@ -122,3 +122,34 @@ impl<V: BearerVerifier> BearerAuth<V> {
         Ok(Arc::new(principal))
     }
 }
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum RejectionPolicy {
+    #[default]
+    Challenge,
+    Conceal,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ConcealmentReason {
+    Missing,
+    Invalid,
+    Unauthenticated,
+    Forbidden,
+    NotFound,
+}
+
+impl<V: BearerVerifier> BearerAuth<V> {
+    pub fn with_rejection_policy(self, _policy: RejectionPolicy) -> Self {
+        self
+    }
+
+    pub fn with_concealment_observer(self, _observe: impl Fn(ConcealmentReason) + Send + Sync + 'static) -> Self {
+        self
+    }
+
+    #[cfg(feature = "connectrpc")]
+    pub fn with_method_rejection_policy(self, _method: ::connectrpc::Spec, _policy: RejectionPolicy) -> Self {
+        self
+    }
+}
