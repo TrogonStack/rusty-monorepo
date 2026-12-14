@@ -100,3 +100,14 @@ pub fn authenticated<C: ClaimSet + Send + Sync + 'static>(
     AuthenticatedPrincipal::try_new(principal)
         .map_err(|error| ConnectError::internal("invalid authentication context").with_source(error))
 }
+
+pub fn refined<C: ClaimSet + Send + Sync + 'static, R: trogon_claims::Refinement>(
+    _ctx: &RequestContext,
+) -> Result<AuthenticatedPrincipal<C, R>, ConnectError> {
+    Err(ConnectError::internal("missing refinement"))
+}
+
+#[cfg(feature = "axum")]
+pub fn step_up(_required: trogon_claims::axum::StepUpRequired) -> ConnectError {
+    ConnectError::internal("missing challenge")
+}

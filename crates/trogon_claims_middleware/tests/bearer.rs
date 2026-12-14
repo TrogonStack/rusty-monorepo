@@ -21,7 +21,7 @@ use tower::ServiceExt;
 #[cfg(feature = "axum")]
 use trogon_claims_middleware::axum::require_bearer;
 #[cfg(feature = "connectrpc")]
-use trogon_claims_middleware::connectrpc::authenticated;
+use trogon_claims_middleware::connectrpc::{authenticated, refined};
 
 use http::header::AUTHORIZATION;
 #[cfg(any(feature = "axum", feature = "connectrpc"))]
@@ -31,6 +31,8 @@ use trogon_claims::{
     AuthenticatedPrincipal, AuthenticationType, Claim, ClaimText, DynamicClaims, IdentityBuilder, Issuer,
     NameClaimType, Principal, RoleClaimType, WellKnownClaim,
 };
+#[cfg(any(feature = "axum", feature = "connectrpc"))]
+use trogon_claims::{Classified, Refined};
 #[cfg(feature = "axum")]
 use trogon_claims_middleware::ConcealmentReason;
 #[cfg(any(feature = "axum", feature = "connectrpc"))]
@@ -221,6 +223,10 @@ async fn concealed_routes_share_one_response_but_retain_local_reasons() {
             "/refused",
             get(|| async { (StatusCode::UNAUTHORIZED, [(WWW_AUTHENTICATE, "Bearer")]) }),
         )
+        .route(
+            "/classified",
+            get(|_: AuthenticatedPrincipal<DynamicClaims, Refined<Classified>>| async { "classified" }),
+        )
         .route("/broken", get(|| async { StatusCode::INTERNAL_SERVER_ERROR }))
         .route_layer(from_fn_with_state(hidden, require_bearer::<TestVerifier>))
         .merge(
@@ -235,6 +241,7 @@ async fn concealed_routes_share_one_response_but_retain_local_reasons() {
         ("/denied", Some("Bearer member"), StatusCode::NOT_FOUND),
         ("/absent", Some("Bearer member"), StatusCode::NOT_FOUND),
         ("/refused", Some("Bearer member"), StatusCode::NOT_FOUND),
+        ("/classified", Some("Bearer member"), StatusCode::NOT_FOUND),
         ("/broken", Some("Bearer member"), StatusCode::INTERNAL_SERVER_ERROR),
         ("/private", Some("Bearer offline"), StatusCode::SERVICE_UNAVAILABLE),
         ("/private", Some("Bearer member"), StatusCode::OK),
@@ -267,6 +274,7 @@ async fn concealed_routes_share_one_response_but_retain_local_reasons() {
             ConcealmentReason::Forbidden,
             ConcealmentReason::NotFound,
             ConcealmentReason::Unauthenticated,
+            ConcealmentReason::Forbidden,
         ]
     );
 }
@@ -311,6 +319,18 @@ async fn connect_conceals_only_the_selected_method_before_and_after_verification
         "reader"
     );
     let chain: Vec<Arc<dyn Interceptor>> = vec![Arc::new(auth)];
+    let req = UnaryRequest::new(ctx.clone(), Default::default(), CodecFormat::Proto);
+    let denial = run_chain(&chain, req, |req| async move {
+        refined::<DynamicClaims, Refined<Classified>>(&req.ctx)?;
+        Err(ConnectError::internal("unexpected classification"))
+    })
+    .await
+    .expect_err("unclassified caller");
+    assert_eq!(denial.code, ErrorCode::NotFound);
+    assert_eq!(
+        &(denial.message.clone(), denial.response_headers().clone()),
+        baseline.as_ref().expect("head baseline")
+    );
     for code in [
         ErrorCode::PermissionDenied,
         ErrorCode::NotFound,
