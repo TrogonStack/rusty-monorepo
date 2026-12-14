@@ -196,3 +196,80 @@ fn session_keeps_json_shapes_and_binding_assertions_without_proof() {
         assert!(actual.claims().standard().groups().unwrap().unwrap().is_empty());
     }
 }
+
+#[test]
+fn stores_without_json_ingest_preserve_projected_shape_and_actor_limits() {
+    let mut data = to_value(identity("subject")).unwrap();
+    let assertions = &mut data["identity"]["Authenticated"];
+    assertions["claims"].as_array_mut().unwrap().pop();
+    assertions["source_shapes"] = json!([
+        ["sub", "Scalar"],
+        ["preferred_username", "Scalar"],
+        ["roles", "Array"],
+        ["groups", "Array"]
+    ]);
+    assertions["unprojected"] = json!(["roles"]);
+    let actor = assertions["actors"][0].clone();
+    assertions["actors"] = json!(vec![actor; trogon_claims::constants::MAX_ACTOR_DEPTH]);
+    let restored = from_value::<StoredIdentity>(data.clone())
+        .unwrap()
+        .into_trusted_identity();
+    let actual = restored.as_authenticated().unwrap();
+    assert!(!actual.is_in_role(&RoleName::try_new("member").unwrap()));
+    assert!(actual.claims().standard().roles().is_err());
+    assert!(actual.claims().standard().groups().unwrap().unwrap().is_empty());
+    assert_eq!(
+        actual.actor().unwrap().prior_actors().count() + 1,
+        trogon_claims::constants::MAX_ACTOR_DEPTH
+    );
+    assert_eq!(to_value(restored).unwrap(), data);
+    data["identity"]["Authenticated"]["source_shapes"][0][1] = json!("Array");
+    assert!(from_value::<StoredIdentity>(data).is_err());
+}
+
+#[cfg(feature = "json")]
+#[test]
+fn encrypted_confirmation_is_refused_and_a_public_assertion_is_revalidated() {
+    use trogon_claims::{DynamicClaims, IngestProfile, RawClaims};
+    let profile = IngestProfile::new(
+        AuthenticationType::try_new("jwt").unwrap(),
+        NameClaimType::new(WellKnownClaim::Sub.into()),
+        RoleClaimType::new(WellKnownClaim::Roles.into()),
+    );
+    let ingest = |input| {
+        Identity::<DynamicClaims>::ingest(&RawClaims::from_slice(input).unwrap(), &profile)
+            .unwrap()
+            .into_identity()
+    };
+    let opaque = ingest(br#"{"iss":"issuer","sub":"user","cnf":{"jwe":"example"}}"#);
+    assert!(to_value(&opaque).is_err());
+    assert!(to_value(Principal::new(opaque)).is_err());
+
+    let original = ingest(
+        br#"{"iss":"issuer","sub":"user","cnf":{"jwk":{"kty":"EC","crv":"P-256","x":"x","y":"y"},"other":"metadata"}}"#,
+    );
+    let data = to_value(&original).unwrap();
+    let restored = from_value::<StoredIdentity>(data.clone())
+        .unwrap()
+        .into_trusted_identity();
+    assert_eq!(
+        restored.as_authenticated().unwrap().binding(),
+        original.as_authenticated().unwrap().binding()
+    );
+    for (pointer, replacement) in [
+        ("/identity/Authenticated/binding/Asserted/jwk/kty", json!("oct")),
+        ("/identity/Authenticated/binding/Asserted/jku", json!("other")),
+        (
+            "/identity/Authenticated/binding/Asserted/other",
+            json!([["jkt", "unexpected"]]),
+        ),
+        (
+            "/identity/Authenticated/binding/Asserted/jwk/members",
+            json!([["x", "one"], ["x", "two"]]),
+        ),
+    ] {
+        let mut invalid = data.clone();
+        *invalid.pointer_mut(pointer).unwrap() = replacement;
+        assert!(from_value::<StoredIdentity>(invalid).is_err(), "{pointer}");
+    }
+}
