@@ -7,4 +7,5 @@ import "google/protobuf/wrappers.proto";
 
 service IdentityService {
   rpc WhoAmI(google.protobuf.Empty) returns (google.protobuf.StringValue);
+  rpc PrivateWhoAmI(google.protobuf.Empty) returns (google.protobuf.StringValue);
 }

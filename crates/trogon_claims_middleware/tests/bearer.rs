@@ -9,9 +9,13 @@ use axum::routing::get;
 #[cfg(feature = "axum")]
 use axum::Router;
 #[cfg(feature = "connectrpc")]
-use connectrpc::{ErrorCode, Interceptor, RequestContext, RequestHead};
+use connectrpc::interceptor::{run_chain, run_chain_streaming, StreamRequest, UnaryRequest};
+#[cfg(feature = "connectrpc")]
+use connectrpc::{CodecFormat, ConnectError, ErrorCode, Interceptor, RequestContext, RequestHead, Spec, StreamType};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+#[cfg(feature = "axum")]
+use std::sync::Mutex;
 #[cfg(feature = "axum")]
 use tower::ServiceExt;
 #[cfg(feature = "axum")]
@@ -21,12 +25,16 @@ use trogon_claims_middleware::connectrpc::authenticated;
 
 use http::header::AUTHORIZATION;
 #[cfg(any(feature = "axum", feature = "connectrpc"))]
-use http::header::WWW_AUTHENTICATE;
+use http::header::{CACHE_CONTROL, WWW_AUTHENTICATE};
 use http::{HeaderMap, HeaderValue};
 use trogon_claims::{
     AuthenticatedPrincipal, AuthenticationType, Claim, ClaimText, DynamicClaims, IdentityBuilder, Issuer,
     NameClaimType, Principal, RoleClaimType, WellKnownClaim,
 };
+#[cfg(feature = "axum")]
+use trogon_claims_middleware::ConcealmentReason;
+#[cfg(any(feature = "axum", feature = "connectrpc"))]
+use trogon_claims_middleware::RejectionPolicy;
 use trogon_claims_middleware::{AuthenticationError, BearerAuth, BearerToken, BearerVerifier, VerificationError};
 
 #[derive(Default)]
@@ -190,4 +198,161 @@ async fn connect_attaches_only_after_verification_and_uses_protocol_errors() {
             .as_str(),
         "reader"
     );
+}
+
+#[cfg(feature = "axum")]
+#[tokio::test]
+async fn concealed_routes_share_one_response_but_retain_local_reasons() {
+    let reasons = Arc::new(Mutex::new(Vec::new()));
+    let events = Arc::clone(&reasons);
+    let auth = BearerAuth::new(TestVerifier::default());
+    let hidden = auth
+        .clone()
+        .with_rejection_policy(RejectionPolicy::Conceal)
+        .with_concealment_observer(move |reason| events.lock().expect("observer").push(reason));
+    let app = Router::new()
+        .route("/private", get(|| async { "allowed" }))
+        .route(
+            "/denied",
+            get(|| async { (StatusCode::FORBIDDEN, [("x-detail", "denied")], "denied") }),
+        )
+        .route("/absent", get(|| async { (StatusCode::NOT_FOUND, "absent") }))
+        .route(
+            "/refused",
+            get(|| async { (StatusCode::UNAUTHORIZED, [(WWW_AUTHENTICATE, "Bearer")]) }),
+        )
+        .route("/broken", get(|| async { StatusCode::INTERNAL_SERVER_ERROR }))
+        .route_layer(from_fn_with_state(hidden, require_bearer::<TestVerifier>))
+        .merge(
+            Router::new()
+                .route("/normal", get(|| async { "normal" }))
+                .route_layer(from_fn_with_state(auth, require_bearer::<TestVerifier>)),
+        );
+    let mut baseline = None;
+    for (path, value, status) in [
+        ("/private", None, StatusCode::NOT_FOUND),
+        ("/private", Some("Bearer unknown"), StatusCode::NOT_FOUND),
+        ("/denied", Some("Bearer member"), StatusCode::NOT_FOUND),
+        ("/absent", Some("Bearer member"), StatusCode::NOT_FOUND),
+        ("/refused", Some("Bearer member"), StatusCode::NOT_FOUND),
+        ("/broken", Some("Bearer member"), StatusCode::INTERNAL_SERVER_ERROR),
+        ("/private", Some("Bearer offline"), StatusCode::SERVICE_UNAVAILABLE),
+        ("/private", Some("Bearer member"), StatusCode::OK),
+        ("/normal", None, StatusCode::UNAUTHORIZED),
+    ] {
+        let mut request = Request::builder().uri(path).body(Body::empty()).expect("request");
+        if let Some(value) = value {
+            *request.headers_mut() = headers(value);
+        }
+        let response = app.clone().oneshot(request).await.expect("service");
+        assert_eq!(response.status(), status, "{path}");
+        if status == StatusCode::NOT_FOUND {
+            assert_eq!(response.headers()[CACHE_CONTROL], "no-store");
+            assert!(!response.headers().contains_key(WWW_AUTHENTICATE), "no challenge");
+            assert_eq!(
+                response.headers(),
+                baseline.get_or_insert_with(|| response.headers().clone())
+            );
+            assert!(
+                to_bytes(response.into_body(), 64).await.expect("body").is_empty(),
+                "no details"
+            );
+        }
+    }
+    assert_eq!(
+        *reasons.lock().expect("observer"),
+        [
+            ConcealmentReason::Missing,
+            ConcealmentReason::Invalid,
+            ConcealmentReason::Forbidden,
+            ConcealmentReason::NotFound,
+            ConcealmentReason::Unauthenticated,
+        ]
+    );
+}
+
+#[cfg(feature = "connectrpc")]
+#[tokio::test]
+async fn connect_conceals_only_the_selected_method_before_and_after_verification() {
+    let method = Spec::server("/example.User/Private", StreamType::Unary);
+    let auth = BearerAuth::new(TestVerifier::default()).with_method_rejection_policy(method, RejectionPolicy::Conceal);
+    let mut ctx = RequestContext::default().with_path(method.procedure);
+    let mut baseline = None;
+    for (path, request, code) in [
+        (method.procedure, HeaderMap::new(), ErrorCode::NotFound),
+        (method.procedure, headers("Bearer unknown"), ErrorCode::NotFound),
+        (method.procedure, headers("Bearer offline"), ErrorCode::Unavailable),
+        (
+            "/example.User/PrivateOther",
+            HeaderMap::new(),
+            ErrorCode::Unauthenticated,
+        ),
+    ] {
+        let mut head = RequestHead::new(path, &request, ctx.extensions_mut());
+        let error = auth.intercept_head(&mut head).await.expect_err("reject");
+        assert_eq!(error.code, code, "{path}");
+        if code == ErrorCode::NotFound {
+            assert_eq!(error.response_headers()[CACHE_CONTROL], "no-store");
+            assert!(!error.response_headers().contains_key(WWW_AUTHENTICATE), "no challenge");
+            let public = (error.message.clone(), error.response_headers().clone());
+            assert_eq!(&public, baseline.get_or_insert_with(|| public.clone()));
+        }
+    }
+    let input = headers("Bearer member");
+    auth.intercept_head(&mut RequestHead::new(method.procedure, &input, ctx.extensions_mut()))
+        .await
+        .expect("verified");
+    assert_eq!(
+        authenticated::<DynamicClaims>(&ctx)
+            .expect("attached")
+            .key()
+            .sub()
+            .as_str(),
+        "reader"
+    );
+    let chain: Vec<Arc<dyn Interceptor>> = vec![Arc::new(auth)];
+    for code in [
+        ErrorCode::PermissionDenied,
+        ErrorCode::NotFound,
+        ErrorCode::Unauthenticated,
+        ErrorCode::Internal,
+    ] {
+        let req = UnaryRequest::new(ctx.clone(), Default::default(), CodecFormat::Proto);
+        let error = run_chain(&chain, req, move |_| async move {
+            Err(ConnectError::new(code, "private detail").with_headers(headers("private")))
+        })
+        .await
+        .expect_err("handler rejected");
+        if code == ErrorCode::Internal {
+            assert_eq!(error.code, code);
+        } else {
+            assert_eq!(error.code, ErrorCode::NotFound);
+            assert_eq!(
+                &(error.message.clone(), error.response_headers().clone()),
+                baseline.as_ref().expect("head baseline")
+            );
+        }
+    }
+}
+
+#[cfg(feature = "connectrpc")]
+#[tokio::test]
+async fn connect_stream_establishment_respects_service_defaults_and_method_overrides() {
+    let visible = Spec::server("/example.User/Watch", StreamType::ServerStream);
+    let auth = BearerAuth::new(TestVerifier::default())
+        .with_rejection_policy(RejectionPolicy::Conceal)
+        .with_method_rejection_policy(visible, RejectionPolicy::Challenge);
+    let chain: Vec<Arc<dyn Interceptor>> = vec![Arc::new(auth)];
+    for (path, code) in [
+        ("/example.User/Secret", ErrorCode::NotFound),
+        (visible.procedure, ErrorCode::PermissionDenied),
+    ] {
+        let req = StreamRequest::new(RequestContext::default().with_path(path));
+        let result = run_chain_streaming(&chain, req, Box::pin(futures_util::stream::empty()), |_, _| async {
+            Err(ConnectError::permission_denied("private detail"))
+        })
+        .await;
+        let error = result.err().expect("stream establishment rejected");
+        assert_eq!(error.code, code, "{path}");
+    }
 }

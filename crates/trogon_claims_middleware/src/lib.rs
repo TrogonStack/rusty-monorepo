@@ -99,23 +99,101 @@ impl AuthenticationError {
     }
 }
 
+/// Controls how the transport presents access failures on protected endpoints.
+/// Authentication and application authorization still run under both policies.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum RejectionPolicy {
+    /// Preserve bearer challenges and application responses.
+    #[default]
+    Challenge,
+    /// Give authentication failures, permission denials and missing resources
+    /// the same non-cacheable not-found response.
+    Conceal,
+}
+
+/// Local observation only. No credentials or handler details are included.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ConcealmentReason {
+    /// No bearer credential was supplied.
+    Missing,
+    /// The supplied credential was malformed or rejected.
+    Invalid,
+    /// A downstream check required authentication.
+    Unauthenticated,
+    Forbidden,
+    NotFound,
+}
+
 /// Clones share the verifier. Each request gets its own verification result.
-pub struct BearerAuth<V>(Arc<V>);
+pub struct BearerAuth<V> {
+    verifier: Arc<V>,
+    policy: RejectionPolicy,
+    observer: Option<Arc<dyn Fn(ConcealmentReason) + Send + Sync>>,
+    #[cfg(feature = "connectrpc")]
+    methods: Arc<std::collections::HashMap<&'static str, RejectionPolicy>>,
+}
 
 impl<V> Clone for BearerAuth<V> {
     fn clone(&self) -> Self {
-        Self(Arc::clone(&self.0))
+        Self {
+            verifier: Arc::clone(&self.verifier),
+            policy: self.policy,
+            observer: self.observer.clone(),
+            #[cfg(feature = "connectrpc")]
+            methods: Arc::clone(&self.methods),
+        }
     }
 }
 
 impl<V: BearerVerifier> BearerAuth<V> {
     pub fn new(verifier: V) -> Self {
-        Self(Arc::new(verifier))
+        Self {
+            verifier: Arc::new(verifier),
+            policy: RejectionPolicy::default(),
+            observer: None,
+            #[cfg(feature = "connectrpc")]
+            methods: Arc::default(),
+        }
+    }
+
+    /// Set the default for this layer or interceptor. Other clones are unaffected.
+    #[must_use]
+    pub fn with_rejection_policy(mut self, policy: RejectionPolicy) -> Self {
+        self.policy = policy;
+        self
+    }
+
+    /// Observe each concealed response locally. The callback runs inline and
+    /// should return promptly. Use it for counters or structured events.
+    #[must_use]
+    pub fn with_concealment_observer(mut self, observe: impl Fn(ConcealmentReason) + Send + Sync + 'static) -> Self {
+        self.observer = Some(Arc::new(observe));
+        self
+    }
+
+    #[cfg(any(feature = "axum", feature = "connectrpc"))]
+    fn observe(&self, reason: ConcealmentReason) {
+        if let Some(observer) = &self.observer {
+            observer(reason);
+        }
+    }
+
+    #[cfg(any(feature = "axum", feature = "connectrpc"))]
+    fn conceal_authentication(&self, policy: RejectionPolicy, error: AuthenticationError) -> bool {
+        if policy == RejectionPolicy::Challenge {
+            return false;
+        }
+        self.observe(match error {
+            AuthenticationError::Missing => ConcealmentReason::Missing,
+            AuthenticationError::Invalid => ConcealmentReason::Invalid,
+            AuthenticationError::Unavailable => return false,
+        });
+        true
     }
 
     /// Authenticate the request once and require an authenticated primary.
     pub async fn authenticate(&self, headers: &HeaderMap) -> Result<Arc<Principal<V::Claims>>, AuthenticationError> {
-        let principal = self.0.verify(BearerToken::extract(headers)?).await?;
+        let principal = self.verifier.verify(BearerToken::extract(headers)?).await?;
         if !principal.is_authenticated() {
             return Err(AuthenticationError::Invalid);
         }

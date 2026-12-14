@@ -2,12 +2,49 @@
 
 use std::sync::Arc;
 
-use connectrpc::{ConnectError, Interceptor, RequestContext, RequestHead};
-use http::header::WWW_AUTHENTICATE;
+use connectrpc::interceptor::{StreamRequest, StreamResponse, UnaryRequest, UnaryResponse};
+use connectrpc::{
+    ConnectError, ErrorCode, Interceptor, Next, NextStream, PayloadStream, RequestContext, RequestHead, Spec,
+};
+use http::header::{CACHE_CONTROL, WWW_AUTHENTICATE};
 use http::HeaderMap;
 use trogon_claims::{AuthenticatedPrincipal, ClaimSet, Principal};
 
-use crate::{AuthenticationError, BearerAuth, BearerVerifier};
+use crate::{AuthenticationError, BearerAuth, BearerVerifier, ConcealmentReason, RejectionPolicy};
+
+fn concealed() -> ConnectError {
+    let mut headers = HeaderMap::new();
+    headers.insert(CACHE_CONTROL, http::HeaderValue::from_static("no-store"));
+    ConnectError::not_found("not found").with_headers(headers)
+}
+
+impl<V: BearerVerifier> BearerAuth<V> {
+    /// Override the service default for the exact procedure named by a generated
+    /// method spec. The last registration for a given procedure wins.
+    #[must_use]
+    pub fn with_method_rejection_policy(mut self, method: Spec, policy: RejectionPolicy) -> Self {
+        Arc::make_mut(&mut self.methods).insert(method.procedure, policy);
+        self
+    }
+
+    fn method_policy(&self, path: &str) -> RejectionPolicy {
+        self.methods.get(path).copied().unwrap_or(self.policy)
+    }
+
+    fn handler_error(&self, policy: RejectionPolicy, error: ConnectError) -> ConnectError {
+        if policy == RejectionPolicy::Challenge {
+            return error;
+        }
+        let reason = match error.code {
+            ErrorCode::Unauthenticated => ConcealmentReason::Unauthenticated,
+            ErrorCode::PermissionDenied => ConcealmentReason::Forbidden,
+            ErrorCode::NotFound => ConcealmentReason::NotFound,
+            _ => return error,
+        };
+        self.observe(reason);
+        concealed().with_source(error)
+    }
+}
 
 fn rejection(error: AuthenticationError) -> ConnectError {
     let Some(challenge) = error.challenge() else {
@@ -21,9 +58,32 @@ fn rejection(error: AuthenticationError) -> ConnectError {
 #[connectrpc::async_trait]
 impl<V: BearerVerifier> Interceptor for BearerAuth<V> {
     async fn intercept_head(&self, head: &mut RequestHead<'_>) -> Result<(), ConnectError> {
-        let principal = self.authenticate(head.headers()).await.map_err(rejection)?;
+        let principal = self.authenticate(head.headers()).await.map_err(|error| {
+            if self.conceal_authentication(self.method_policy(head.path()), error) {
+                concealed()
+            } else {
+                rejection(error)
+            }
+        })?;
         head.extensions_mut().insert(principal);
         Ok(())
+    }
+
+    async fn intercept_unary(&self, req: UnaryRequest, next: Next<'_>) -> Result<UnaryResponse, ConnectError> {
+        let policy = req.ctx.path().map_or(self.policy, |path| self.method_policy(path));
+        next.run(req).await.map_err(|error| self.handler_error(policy, error))
+    }
+
+    async fn intercept_streaming(
+        &self,
+        req: StreamRequest,
+        inbound: PayloadStream,
+        next: NextStream<'_>,
+    ) -> Result<StreamResponse, ConnectError> {
+        let policy = req.ctx.path().map_or(self.policy, |path| self.method_policy(path));
+        next.run(req, inbound)
+            .await
+            .map_err(|error| self.handler_error(policy, error))
     }
 }
 
