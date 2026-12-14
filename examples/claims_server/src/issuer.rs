@@ -18,6 +18,7 @@ struct Claims<'a> {
     iss: &'a str,
     sub: &'a str,
     aud: &'a str,
+    tenant: &'a str,
     exp: u64,
     roles: [&'a str; 1],
 }
@@ -30,7 +31,14 @@ pub struct Verifier {
 
 pub struct Demo {
     pub verifier: Verifier,
+    pub credentials: Credentials,
+}
+
+pub struct Credentials {
     pub accepted: String,
+    pub collaborator: String,
+    pub outsider: String,
+    pub other_tenant: String,
     pub wrong_audience: String,
 }
 
@@ -56,10 +64,11 @@ pub fn issue() -> Result<Demo, DemoError> {
     };
     let signing_key = EncodingKey::from_secret(&key);
     let exp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs() + 60;
-    let sign = |aud| {
+    let sign = |sub, tenant, aud| {
         let claims = Claims {
             iss: issuer,
-            sub: "reader",
+            sub,
+            tenant,
             aud,
             exp,
             roles: ["member"],
@@ -68,8 +77,13 @@ pub fn issue() -> Result<Demo, DemoError> {
     };
     Ok(Demo {
         verifier,
-        accepted: sign(audience)?,
-        wrong_audience: sign("other-service")?,
+        credentials: Credentials {
+            accepted: sign("reader", "blue", audience)?,
+            collaborator: sign("editor", "blue", audience)?,
+            outsider: sign("guest", "blue", audience)?,
+            other_tenant: sign("reader", "green", audience)?,
+            wrong_audience: sign("reader", "blue", "other-service")?,
+        },
     })
 }
 

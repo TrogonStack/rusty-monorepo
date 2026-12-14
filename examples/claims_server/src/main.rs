@@ -1,5 +1,7 @@
 //! Run HTTP and Connect clients against one short-lived Tokio listener.
 
+mod document_client;
+mod documents;
 mod issuer;
 mod proto;
 
@@ -23,6 +25,7 @@ use trogon_claims_middleware::axum::require_bearer;
 use trogon_claims_middleware::connectrpc::authenticated;
 use trogon_claims_middleware::{BearerAuth, RejectionPolicy};
 
+use crate::document_client::Observations;
 use crate::proto::example::v1::{IdentityService, IDENTITY_SERVICE_PRIVATE_WHO_AM_I_SPEC};
 
 type DemoError = Box<dyn std::error::Error + Send + Sync>;
@@ -61,18 +64,19 @@ async fn me(caller: AuthenticatedPrincipal) -> String {
     describe(caller)
 }
 
-fn routes(verifier: issuer::Verifier) -> Router {
-    let auth = BearerAuth::new(verifier);
+fn routes(verifier: issuer::Verifier, observations: Arc<Observations>) -> Router {
+    let auth = BearerAuth::new(verifier).with_concealment_observer(move |reason| observations.record(reason));
     let private = auth.clone().with_rejection_policy(RejectionPolicy::Conceal);
     let rpc_auth = auth
         .clone()
         .with_method_rejection_policy(IDENTITY_SERVICE_PRIVATE_WHO_AM_I_SPEC, RejectionPolicy::Conceal);
     let rpc = connectrpc::Router::new()
         .add_service(Arc::new(Identity))
+        .add_service(Arc::new(documents::Documents))
         .into_axum_service()
-        .with_interceptor(rpc_auth);
+        .with_interceptor(documents::rpc_policy(rpc_auth));
 
-    Router::new()
+    documents::routes(auth.clone(), private.clone())
         .route(
             "/me",
             get(me).layer(from_fn_with_state(auth, require_bearer::<issuer::Verifier>)),
@@ -172,11 +176,17 @@ async fn main() -> Result<(), DemoError> {
     let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
     let address = listener.local_addr()?;
     let (shutdown, stopped) = oneshot::channel();
-    let server = axum::serve(listener, routes(demo.verifier)).with_graceful_shutdown(async move {
-        let _ = stopped.await;
-    });
+    let observations = Arc::new(Observations::default());
+    let server =
+        axum::serve(listener, routes(demo.verifier, Arc::clone(&observations))).with_graceful_shutdown(async move {
+            let _ = stopped.await;
+        });
     let client = async {
-        let result = exercise(address, &demo.accepted, &demo.wrong_audience).await;
+        let result = async {
+            document_client::exercise(address, &demo.credentials, &observations).await?;
+            exercise(address, &demo.credentials.accepted, &demo.credentials.wrong_audience).await
+        }
+        .await;
         let _ = shutdown.send(());
         result
     };
