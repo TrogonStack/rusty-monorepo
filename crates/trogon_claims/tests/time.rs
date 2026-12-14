@@ -35,6 +35,19 @@ fn exponent_forms_shift_the_decimal_point() {
 }
 
 #[test]
+fn exponents_preserve_significant_digits_across_long_mantissas() {
+    let zeros = "0".repeat(100);
+    let shifted = numeric(&format!("0.{zeros}25340230079912345678999e112"));
+    assert_eq!((shifted.secs(), shifted.nanos()), (MAX, 123_456_789));
+    assert_eq!(numeric(&format!("123{zeros}e-100")).secs(), 123);
+    assert_eq!(numeric(&format!("0.{zeros}e999999999999999999999")).secs(), 0);
+    assert_eq!(
+        NumericDate::try_from_lexical(&format!("1.{zeros}x")),
+        Err(NumericDateError::NotANumber)
+    );
+}
+
+#[test]
 fn negative_fractions_floor_to_a_nonnegative_nano_part() {
     let before = numeric("-1.5");
     assert_eq!((before.secs(), before.nanos()), (-2, 500_000_000));

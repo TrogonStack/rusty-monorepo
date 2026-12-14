@@ -162,7 +162,7 @@ fn main() {
         black_box(RawClaims::from_slice(black_box(PAYLOAD.as_bytes())).unwrap());
     });
 
-    measure("Identity::ingest (raw ready)", || {
+    let mixed = measure("Identity::ingest (raw ready)", || {
         black_box(Identity::<DynamicClaims>::ingest(black_box(&raw), &profile).unwrap());
     });
 
@@ -191,6 +191,7 @@ fn main() {
                 black_box(Identity::<DynamicClaims>::ingest(black_box(&raw), &profile).unwrap());
             }));
         }
+        assert_eq!(mixed, counts[0], "mixed JWT projection must match the scalar baseline");
         assert!(
             counts.windows(2).all(|pair| pair[0] == pair[1]),
             "{shape} ingestion grew with claim count: {counts:?}"
