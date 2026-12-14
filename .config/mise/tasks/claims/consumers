@@ -175,3 +175,5 @@ check_dependency_tree ws-claims absent
 check_dependency_tree ws-claims,json absent
 check_dependency_tree ws-claims,spicedb absent
 check_dependency_tree ws-claims,macros present
+
+consumer run jwt-handoff jwt_handoff

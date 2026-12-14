@@ -24,3 +24,7 @@ pub fn jwt_payload(compact: &str) -> Result<(RawClaims, BootstrapCredential), In
     parse_registered_claims(&claims)?;
     Ok((claims, BootstrapCredential::new(compact)))
 }
+
+pub fn jwt_payload_from_json(payload: &serde_json::value::RawValue) -> Result<RawClaims, IngestError> {
+    Ok(RawClaims::from_validated(payload.get())?)
+}

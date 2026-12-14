@@ -7,6 +7,7 @@ publish = false
 [workspace]
 
 [features]
+jwt-handoff = ["json", "dep:jsonwebtoken", "dep:serde_json", "dep:getrandom"]
 dependency-default = ["trogon_claims/default"]
 macros = ["trogon_claims/macros"]
 spicedb = ["trogon_claims/spicedb"]
@@ -20,3 +21,22 @@ macro-impl-spicedb = ["macro-impl", "trogon_claims_macros/spicedb"]
 trogon_claims = { path = "../..", default-features = false }
 trogon_claims_syntax = { path = "../../../trogon_claims_syntax", default-features = false }
 trogon_claims_macros = { path = "../../../trogon_claims_macros", default-features = false, optional = true }
+
+[dependencies.jsonwebtoken]
+version = "11.1"
+default-features = false
+features = ["aws_lc_rs"]
+optional = true
+
+[dependencies.serde_json]
+version = "1.0"
+features = ["raw_value"]
+optional = true
+
+[dependencies.getrandom]
+version = "0.4"
+optional = true
+
+[[bin]]
+name = "jwt_handoff"
+required-features = ["jwt-handoff"]

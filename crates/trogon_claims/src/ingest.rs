@@ -10,4 +10,4 @@ mod projection;
 
 pub use ingest_claims::IngestClaims;
 pub use introspection::introspection;
-pub use jwt::jwt_payload;
+pub use jwt::{jwt_payload, jwt_payload_from_json};
