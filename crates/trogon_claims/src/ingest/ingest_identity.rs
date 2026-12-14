@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use crate::binding::Binding;
 use crate::claim_set::ClaimSet;
+use crate::claim_text::ClaimText;
 use crate::delegation::Delegation;
 use crate::identity::{AuthenticatedIdentity, Identity, IdentityParts};
 use crate::ingest::actor::{parse_act, parse_may_act};
@@ -17,10 +18,10 @@ use crate::raw_claims::RawClaims;
 use crate::subject_id::SubjectId;
 use crate::well_known_claim::WellKnownClaim;
 
-fn string_member(raw: &RawClaims, claim: WellKnownClaim) -> Result<Option<String>, IngestError> {
+fn string_member(raw: &RawClaims, claim: WellKnownClaim) -> Result<Option<ClaimText>, IngestError> {
     match raw.get_named(claim.as_str()) {
         Some(value) => value
-            .as_string()
+            .claim_text()
             .map(Some)
             .ok_or_else(|| IngestError::claim(claim, ClaimValueError::WrongType { expected: "string" })),
         None => Ok(None),
@@ -30,9 +31,9 @@ fn string_member(raw: &RawClaims, claim: WellKnownClaim) -> Result<Option<String
 fn principal_key(raw: &RawClaims, profile: &IngestProfile) -> Result<PrincipalKey, IngestError> {
     let sub = string_member(raw, WellKnownClaim::Sub)?
         .ok_or_else(|| IngestError::claim(WellKnownClaim::Sub, ClaimValueError::MissingSubject))?;
-    let sub = SubjectId::try_new(sub).map_err(|error| IngestError::claim(WellKnownClaim::Sub, error))?;
+    let sub = SubjectId::try_from_text(sub).map_err(|error| IngestError::claim(WellKnownClaim::Sub, error))?;
     let issuer = match string_member(raw, WellKnownClaim::Iss)? {
-        Some(text) => Issuer::try_new(text).map_err(|error| IngestError::claim(WellKnownClaim::Iss, error))?,
+        Some(text) => Issuer::try_from_text(text).map_err(|error| IngestError::claim(WellKnownClaim::Iss, error))?,
         None => profile
             .default_issuer()
             .cloned()

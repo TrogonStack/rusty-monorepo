@@ -1,7 +1,6 @@
 use std::sync::Arc;
 
 use crate::claim::Claim;
-use crate::claim_text::ClaimText;
 use crate::claim_type::ClaimType;
 use crate::claim_value::ClaimValue;
 use crate::errors::NumericDateError;
@@ -42,7 +41,7 @@ fn number_value(name: &ClaimType, text: &str) -> Result<ClaimValue, ClaimValueEr
 
 fn scalar_value(name: &ClaimType, raw: &RawJson) -> Result<Option<ClaimValue>, ClaimValueError> {
     Ok(match raw.kind() {
-        RawKind::String => raw.as_string().map(|text| ClaimValue::Text(ClaimText::from(text))),
+        RawKind::String => raw.claim_text().map(ClaimValue::Text),
         RawKind::Bool => raw.as_bool().map(ClaimValue::Boolean),
         RawKind::Number => match raw.number_text() {
             Some(text) => Some(number_value(name, text)?),

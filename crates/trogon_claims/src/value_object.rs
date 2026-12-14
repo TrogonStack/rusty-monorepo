@@ -23,9 +23,42 @@ macro_rules! string_value_object {
             }
         }
 
+        string_value_object!(@traits $name);
+    };
+    (shared $name:ident, $kind:expr, $validate:path) => {
+        #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+        pub struct $name($crate::claim_text::ClaimText);
+
+        impl $name {
+            pub fn try_new(
+                value: impl Into<::std::borrow::Cow<'static, str>>,
+            ) -> Result<Self, $crate::errors::ValueObjectError> {
+                Self::try_from_text(value.into().into())
+            }
+
+            pub(crate) fn try_from_text(
+                text: $crate::claim_text::ClaimText,
+            ) -> Result<Self, $crate::errors::ValueObjectError> {
+                $validate(text.as_str())
+                    .map_err(|violation| $crate::errors::ValueObjectError::new($kind, violation))?;
+                Ok(Self(text))
+            }
+
+            pub fn as_str(&self) -> &str {
+                self.0.as_str()
+            }
+
+            pub fn into_string(self) -> String {
+                self.0.into_string()
+            }
+        }
+
+        string_value_object!(@traits $name);
+    };
+    (@traits $name:ident) => {
         impl ::std::fmt::Display for $name {
             fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-                f.write_str(&self.0)
+                f.write_str(self.as_str())
             }
         }
 

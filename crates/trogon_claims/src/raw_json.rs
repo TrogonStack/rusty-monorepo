@@ -1,3 +1,6 @@
+use std::sync::Arc;
+
+use crate::claim_text::ClaimText;
 use crate::raw_scan::array_elements;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -11,7 +14,7 @@ pub enum RawKind {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RawJson(Box<str>);
+pub struct RawJson(Arc<str>);
 
 impl RawJson {
     pub(crate) fn from_validated(text: &str) -> Self {
@@ -39,6 +42,10 @@ impl RawJson {
             "false" => Some(false),
             _ => None,
         }
+    }
+
+    pub(crate) fn claim_text(&self) -> Option<ClaimText> {
+        ClaimText::from_json_string(&self.0).or_else(|| self.as_string().map(ClaimText::from))
     }
 
     pub fn as_string(&self) -> Option<String> {
