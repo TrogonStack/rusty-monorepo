@@ -5,9 +5,10 @@ use std::hint::black_box;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
+use trogon_claims::ingest::IngestClaims;
 use trogon_claims::{
-    AuthenticationType, Claim, ClaimText, ClaimValue, DynamicClaims, Identity, IdentityBuilder, IngestProfile, Issuer,
-    NameClaimType, RawClaims, RoleClaimType, WellKnownClaim,
+    AuthenticationType, Claim, ClaimSet, ClaimText, ClaimValue, DynamicClaims, Identity, IdentityBuilder, IngestError,
+    IngestProfile, Issuer, NameClaimType, PrincipalKey, RawClaims, RoleClaimType, WellKnownClaim,
 };
 
 struct CountingAllocator;
@@ -113,6 +114,41 @@ fn measure_prebuilt() {
     assert_eq!(allocations, ITERATIONS, "one identity allocation per prebuilt batch");
 }
 
+struct TypedClaims {
+    key: PrincipalKey,
+    counters: [i64; 10],
+}
+
+impl ClaimSet for TypedClaims {}
+
+impl IngestClaims for TypedClaims {
+    fn try_from_raw(raw: &RawClaims, key: &PrincipalKey) -> Result<Self, IngestError> {
+        let mut counters = [0; 10];
+        for (index, (_, value)) in raw.iter().skip(2).enumerate() {
+            counters[index] = value.number_text().unwrap().parse().unwrap();
+        }
+        Ok(Self {
+            key: key.clone(),
+            counters,
+        })
+    }
+}
+
+fn measure_typed(profile: &IngestProfile) {
+    let raw = RawClaims::from_slice(
+        br#"{"iss":"example","sub":"sample","a":0,"b":1,"c":2,"d":3,"e":4,"f":5,"g":6,"h":7,"i":8,"j":9}"#,
+    )
+    .unwrap();
+    assert_eq!(raw.len(), 12);
+    let parsed = Identity::<TypedClaims>::ingest(&raw, profile).unwrap();
+    assert_eq!(parsed.identity().claims().key.sub().as_str(), "sample");
+    assert_eq!(parsed.identity().claims().counters, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    let allocations = measure("12 typed claims (raw ready)", || {
+        black_box(Identity::<TypedClaims>::ingest(black_box(&raw), profile).unwrap());
+    });
+    assert_eq!(allocations, ITERATIONS, "one allocation per typed identity");
+}
+
 fn main() {
     let profile = IngestProfile::new(
         AuthenticationType::try_new("jwt").unwrap(),
@@ -135,22 +171,29 @@ fn main() {
         black_box(Identity::<DynamicClaims>::ingest(&raw, &profile).unwrap());
     });
 
-    let mut counts = Vec::new();
-    for count in [2, 12, 48] {
-        let mut payload = String::from(r#"{"iss":"example","sub":"sample""#);
-        for index in 2..count {
-            payload.push_str(&format!(r#","custom_{index}":"text""#));
-        }
-        payload.push('}');
-        let raw = RawClaims::from_slice(payload.as_bytes()).unwrap();
-        assert_eq!(raw.len(), count);
-        counts.push(measure(&format!("ingest {count} scalar claims"), || {
-            black_box(Identity::<DynamicClaims>::ingest(black_box(&raw), &profile).unwrap());
-        }));
-    }
     measure_prebuilt();
-    assert!(
-        counts.windows(2).all(|pair| pair[0] == pair[1]),
-        "flat scalar ingestion grew with claim count: {counts:?}"
-    );
+    measure_typed(&profile);
+    for (shape, value) in [
+        ("scalar", r#""text""#),
+        ("escaped", r#""a\u0020b""#),
+        ("array", r#"["left","right"]"#),
+    ] {
+        let mut counts = Vec::new();
+        for count in [2, 12, 48] {
+            let mut payload = String::from(r#"{"iss":"example","sub":"sample""#);
+            for index in 2..count {
+                payload.push_str(&format!(r#","custom_{index}":{value}"#));
+            }
+            payload.push('}');
+            let raw = RawClaims::from_slice(payload.as_bytes()).unwrap();
+            assert_eq!(raw.len(), count);
+            counts.push(measure(&format!("ingest {count} {shape} claims"), || {
+                black_box(Identity::<DynamicClaims>::ingest(black_box(&raw), &profile).unwrap());
+            }));
+        }
+        assert!(
+            counts.windows(2).all(|pair| pair[0] == pair[1]),
+            "{shape} ingestion grew with claim count: {counts:?}"
+        );
+    }
 }
