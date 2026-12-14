@@ -167,7 +167,54 @@ async fn exercise(clients: &Clients, issuer: &jwks::Issuer, pool: &PgPool) -> Re
         }),
     );
     clients.rpc(Operation::Delegated, "chain-rpc", &deeper, None).await?;
-    check_events(pool).await
+    check_events(pool).await?;
+    check_history_limit(clients, issuer, pool).await
+}
+
+async fn check_history_limit(clients: &Clients, issuer: &jwks::Issuer, pool: &PgPool) -> Result<(), TestError> {
+    let mut prior = json!({"iss":"https://retired.example","sub":"app-1","scope":"archived"});
+    for _ in 0..5 {
+        prior = json!({"iss":"https://services.example","sub":"app-1","act":prior});
+    }
+    prior = json!({"iss":"https://retired.example","client_id":"app-1","act":prior});
+    prior = json!({"sub":"app-1","act":prior});
+    prior = json!({"iss":"https://retired.example","sub":"app-1","act":prior});
+
+    let too_deep = workflow(issuer, json!({"sub":"extra","act":prior}));
+    clients
+        .denied(Operation::Delegated, "protected", &too_deep, ErrorCode::Unauthenticated)
+        .await?;
+    let limit = workflow(issuer, prior);
+    clients.rpc(Operation::Delegated, "protected", &limit, None).await?;
+
+    let delivered = outbox::deliver_one(pool, |event| async move {
+        let actor = &event["data"]["actor"];
+        assert_eq!(actor["sub"], "alice", "represented user");
+        assert_eq!(actor["act"]["sub"], "workflow", "current actor");
+        let mut node = &actor["act"];
+        let mut history = Vec::new();
+        while let Some(next) = node.get("act") {
+            history.push(next["sub"].as_str().expect("every hop has an audit ID"));
+            node = next;
+        }
+        assert_eq!(history.len(), 9, "keep every prior actor");
+        assert_eq!(&history[3..8], &["assistant"; 5], "preserve repeated service IDs");
+        assert_eq!(history[0], history[8], "the same key has the same audit ID");
+        assert_ne!(history[0], history[1], "issuer distinguishes identities");
+        assert_ne!(history[0], history[2], "subject and client IDs are distinct");
+        assert!(history[..3].iter().all(|id| id.starts_with("unmapped:")));
+        let serialized = actor.to_string();
+        for private in ["app-1", "retired.example", "archived"] {
+            assert!(
+                !serialized.contains(private),
+                "do not forward unmapped identity fields or claims"
+            );
+        }
+        Ok(())
+    })
+    .await?;
+    assert!(delivered, "publish the full chain at the depth limit");
+    Ok(())
 }
 
 async fn check_events(pool: &PgPool) -> Result<(), TestError> {
