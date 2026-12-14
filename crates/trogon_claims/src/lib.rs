@@ -298,6 +298,8 @@ mod role_claim_type;
 mod role_name;
 mod scope;
 mod sealed;
+#[cfg(feature = "serde")]
+pub mod session;
 mod standard_claims;
 #[cfg(feature = "axum")]
 mod step_up;

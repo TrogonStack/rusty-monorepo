@@ -1,0 +1,198 @@
+#![cfg(feature = "serde")]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use std::collections::BTreeMap;
+
+use serde_json::{from_value, json, to_value};
+use trogon_claims::session::{StoredIdentity, StoredPrincipal};
+use trogon_claims::{
+    ActorIssuer, ActorKey, AuthenticationContext, AuthenticationMethod, AuthenticationType, AuthorizedActor, Claim,
+    ClaimPropertyKey, ClaimText, ClaimValue, ClientId, CurrentActor, Identity, IdentityBuilder, Issuer, NameClaimType,
+    NumericDate, PrimaryIdentityIndex, Principal, PrincipalKind, PriorActor, RoleClaimType, RoleName, SubjectId,
+    Timestamp, Unsigned63, UtcOffset, WellKnownClaim,
+};
+
+fn issuer() -> Issuer {
+    Issuer::try_new("issuer").unwrap()
+}
+
+fn text(name: WellKnownClaim, value: &'static str) -> Claim {
+    Claim::builder(name.into(), ClaimValue::Text(ClaimText::from(value)))
+        .issuer(issuer())
+        .build()
+}
+
+fn identity(name: &'static str) -> Identity {
+    let key = ClaimPropertyKey::try_new("info").unwrap();
+    let values = vec![
+        ClaimValue::Integer(i64::MIN),
+        ClaimValue::Unsigned(Unsigned63::try_new(Unsigned63::MAX).unwrap()),
+        ClaimValue::Timestamp(Timestamp::try_new(1234, 26, UtcOffset::try_from_minutes(-240).unwrap()).unwrap()),
+        ClaimValue::Duration(std::time::Duration::new(13, 9)),
+        ClaimValue::Map(BTreeMap::from([(key.clone(), ClaimValue::Double(-0.75))])),
+        ClaimValue::Boolean(true),
+        ClaimValue::Bytes(vec![11, 20]),
+        ClaimValue::IpAddr(std::net::Ipv6Addr::LOCALHOST.into()),
+    ];
+    let extra = Claim::builder(WellKnownClaim::Groups.into(), ClaimValue::List(values))
+        .issuer(Issuer::try_new("derived").unwrap())
+        .original_issuer(issuer())
+        .property(key, ClaimText::from("metadata"))
+        .build();
+    let actor = CurrentActor::try_new(
+        ActorKey::Subject {
+            issuer: ActorIssuer::AssumedFromToken(issuer()),
+            sub: SubjectId::try_new("delegate").unwrap(),
+        },
+        vec![text(WellKnownClaim::Name, "current")],
+        Some(
+            PriorActor::try_new(
+                ActorKey::Client {
+                    issuer: ActorIssuer::Unstated,
+                    client_id: ClientId::try_new("application").unwrap(),
+                },
+                vec![text(WellKnownClaim::Name, "prior")],
+                None,
+            )
+            .unwrap(),
+        ),
+    )
+    .unwrap();
+    IdentityBuilder::new(
+        AuthenticationType::try_new("manual").unwrap(),
+        NameClaimType::new(WellKnownClaim::PreferredUsername.into()),
+        RoleClaimType::new(WellKnownClaim::Roles.into()),
+    )
+    .with_default_issuer(issuer())
+    .push(text(WellKnownClaim::Sub, name))
+    .push(text(WellKnownClaim::PreferredUsername, name))
+    .push(text(WellKnownClaim::Roles, "member"))
+    .push(extra)
+    .actor(actor)
+    .may_act(
+        AuthorizedActor::try_new(
+            ActorIssuer::Stated(issuer()),
+            Some(SubjectId::try_new("eligible").unwrap()),
+            None,
+            vec![],
+        )
+        .unwrap(),
+    )
+    .context(AuthenticationContext::new(
+        Some(ClaimText::from("strong")),
+        vec![AuthenticationMethod::Mfa, AuthenticationMethod::from_value("custom")],
+        Some(NumericDate::try_new(24, 789).unwrap()),
+    ))
+    .try_build()
+    .unwrap()
+    .try_with_kind(PrincipalKind::try_new("omit-classification").unwrap())
+    .unwrap()
+}
+
+#[test]
+fn session_preserves_source_identity_and_primary_but_requires_reclassification() {
+    let principal = Principal::new(identity("first"))
+        .with_identity(Identity::Anonymous)
+        .with_identity(identity("next"))
+        .try_with_primary(PrimaryIdentityIndex::new(2))
+        .unwrap();
+    let data = to_value(&principal).unwrap();
+    assert_eq!(data["version"], 1);
+    assert!(!data.to_string().contains("omit-classification"));
+    let restored = from_value::<StoredPrincipal>(data).unwrap().into_trusted_principal();
+    assert_eq!(restored.name(), Some("next"));
+    assert_eq!(restored.identities().len(), 3);
+    assert!(!restored.identities()[1].is_authenticated());
+    assert!(restored.is_in_role(&RoleName::try_new("member").unwrap()));
+    let actual = restored.primary().as_authenticated().unwrap();
+    let expected = principal.primary().as_authenticated().unwrap();
+    assert_eq!(actual.key(), expected.key());
+    assert_eq!(actual.context(), expected.context());
+    assert_eq!(actual.claims(), expected.claims());
+    assert_eq!(actual.actor(), expected.actor());
+    assert_eq!(actual.may_act(), expected.may_act());
+    assert_eq!(actual.kind(), None);
+    assert_eq!(restored.claims().next().unwrap().identity().name(), Some("first"));
+    assert!(actual.find_first(&WellKnownClaim::Iss.into()).is_none());
+    let anonymous: Principal = Principal::anonymous();
+    let restored = from_value::<StoredPrincipal>(to_value(anonymous).unwrap())
+        .unwrap()
+        .into_trusted_principal();
+    assert!(!restored.is_authenticated());
+}
+
+#[test]
+fn invalid_session_records_fail_closed() {
+    let data = to_value(Principal::new(identity("first"))).unwrap();
+    for (pointer, replacement) in [
+        ("/version", json!(2)),
+        ("/primary", json!(1)),
+        ("/identities", json!([])),
+        ("/identities/0/Authenticated/authentication_type", json!("")),
+        ("/identities/0/Authenticated/name_claim_type", json!("")),
+        ("/identities/0/Authenticated/claims/0/issuer", json!("")),
+        ("/identities/0/Authenticated/claims/0/value", json!({"Boolean":false})),
+    ] {
+        let mut invalid = data.clone();
+        *invalid.pointer_mut(pointer).unwrap() = replacement;
+        assert!(from_value::<StoredPrincipal>(invalid).is_err(), "{pointer}");
+    }
+    for pointer in [
+        "",
+        "/identities/0/Authenticated",
+        "/identities/0/Authenticated/claims/0",
+    ] {
+        let mut invalid = data.clone();
+        invalid.pointer_mut(pointer).unwrap()["unexpected"] = json!(true);
+        assert!(from_value::<StoredPrincipal>(invalid).is_err(), "{pointer}");
+    }
+    let mut invalid = data;
+    let actors = &mut invalid["identities"][0]["Authenticated"]["actors"];
+    *actors = json!(vec![actors[0].clone(); trogon_claims::constants::MAX_ACTOR_DEPTH + 1]);
+    assert!(from_value::<StoredPrincipal>(invalid).is_err());
+}
+
+#[test]
+fn a_single_identity_uses_the_same_version_and_trust_boundary() {
+    let mut data = to_value(identity("primary")).unwrap();
+    let saved = from_value::<StoredIdentity>(data.clone())
+        .unwrap()
+        .into_trusted_identity();
+    assert_eq!(saved.as_authenticated().unwrap().name(), Some("primary"));
+    data.as_object_mut().unwrap().remove("version");
+    assert!(from_value::<StoredIdentity>(data).is_err());
+}
+
+#[cfg(feature = "json")]
+#[test]
+fn session_keeps_json_shapes_and_binding_assertions_without_proof() {
+    use trogon_claims::{Binding, Dpop, DynamicClaims, IngestProfile, RawClaims};
+    let profile = IngestProfile::new(
+        AuthenticationType::try_new("jwt").unwrap(),
+        NameClaimType::new(WellKnownClaim::Sub.into()),
+        RoleClaimType::new(WellKnownClaim::Roles.into()),
+    );
+    let raw = RawClaims::from_slice(
+        br#"{"iss":"issuer","sub":"user","roles":["admin",null],"groups":[],"cnf":{"jkt":"test"}}"#,
+    )
+    .unwrap();
+    let original = Identity::<DynamicClaims>::ingest(&raw, &profile)
+        .unwrap()
+        .into_identity();
+    let evidence = original
+        .as_authenticated()
+        .unwrap()
+        .verify_binding::<Dpop>("test")
+        .unwrap();
+    for value in [original.clone(), original.try_with_verified_binding(evidence).unwrap()] {
+        let restored = from_value::<StoredIdentity>(to_value(&value).unwrap())
+            .unwrap()
+            .into_trusted_identity();
+        let actual = restored.as_authenticated().unwrap();
+        assert!(matches!(actual.binding(), Binding::Asserted(_)));
+        assert_eq!(actual.claims(), value.as_authenticated().unwrap().claims());
+        assert!(!actual.is_in_role(&RoleName::try_new("admin").unwrap()));
+        assert!(actual.claims().standard().roles().is_err());
+        assert!(actual.claims().standard().groups().unwrap().unwrap().is_empty());
+    }
+}
