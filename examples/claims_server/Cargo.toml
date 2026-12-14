@@ -14,11 +14,21 @@ required-features = ["server"]
 [features]
 default = []
 server = [
+    "dep:http",
     "dep:buffa", "dep:connectrpc-build", "dep:protox", "dep:tempfile",
     "dep:axum", "dep:buffa-types", "dep:connectrpc", "dep:getrandom", "dep:jsonwebtoken",
     "dep:reqwest", "dep:serde", "dep:serde_json", "dep:tokio", "dep:trogon_claims",
     "dep:trogon_claims_middleware",
 ]
+
+session-test = [
+    "server", "dep:hyper", "dep:hyper-util", "dep:rcgen", "dep:tokio-rustls",
+    "dep:trogon_claims_session", "dep:tempfile",
+]
+
+[[test]]
+name = "session"
+required-features = ["session-test"]
 
 [build-dependencies]
 connectrpc-build = { version = "0.10", optional = true }
@@ -26,6 +36,13 @@ protox = { version = "0.10", optional = true }
 tempfile = { workspace = true, optional = true }
 
 [dependencies]
+hyper = { version = "1", features = ["server", "http1"], optional = true }
+hyper-util = { version = "0.1", features = ["tokio", "service"], optional = true }
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"], optional = true }
+tempfile = { workspace = true, optional = true }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs"], optional = true }
+trogon_claims_session = { path = "../../crates/trogon_claims_session", optional = true }
+http = { workspace = true, optional = true }
 buffa = { version = "0.9", features = ["json"], optional = true }
 axum = { workspace = true, features = ["http1", "tokio"], optional = true }
 buffa-types = { version = "0.9.2", features = ["json"], optional = true }
