@@ -1,0 +1,43 @@
+[package]
+name = "claims_server_example"
+version = "0.0.0"
+edition = "2021"
+rust-version = "1.94"
+publish = false
+description = "Run authenticated HTTP and ConnectRPC calls on a local Tokio listener"
+
+[[bin]]
+name = "claims-server"
+path = "src/main.rs"
+required-features = ["server"]
+
+[features]
+default = []
+server = [
+    "dep:buffa", "dep:connectrpc-build", "dep:protox", "dep:tempfile",
+    "dep:axum", "dep:buffa-types", "dep:connectrpc", "dep:getrandom", "dep:jsonwebtoken",
+    "dep:reqwest", "dep:serde", "dep:serde_json", "dep:tokio", "dep:trogon_claims",
+    "dep:trogon_claims_middleware",
+]
+
+[build-dependencies]
+connectrpc-build = { version = "0.10", optional = true }
+protox = { version = "0.10", optional = true }
+tempfile = { workspace = true, optional = true }
+
+[dependencies]
+buffa = { version = "0.9", features = ["json"], optional = true }
+axum = { workspace = true, features = ["http1", "tokio"], optional = true }
+buffa-types = { version = "0.9.2", features = ["json"], optional = true }
+connectrpc = { workspace = true, features = ["axum", "client", "json"], optional = true }
+getrandom = { version = "0.4", features = ["std"], optional = true }
+jsonwebtoken = { version = "11.1", default-features = false, features = ["aws_lc_rs"], optional = true }
+reqwest = { workspace = true, features = ["json"], optional = true }
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, features = ["raw_value"], optional = true }
+tokio = { workspace = true, features = ["net", "sync", "time"], optional = true }
+trogon_claims = { path = "../../crates/trogon_claims", features = ["json"], optional = true }
+trogon_claims_middleware = { path = "../../crates/trogon_claims_middleware", features = ["axum", "connectrpc"], optional = true }
+
+[lints]
+workspace = true
