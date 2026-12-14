@@ -23,7 +23,7 @@ server = [
 
 session-test = ["server"]
 approval = [
-    "server", "dep:sqlx", "dep:thiserror", "dep:trogon_claims_spicedb",
+    "server", "dep:sha2", "dep:sqlx", "dep:thiserror", "dep:trogon_claims_spicedb",
     "trogon_claims/spicedb", "trogon_claims/macros",
 ]
 
@@ -49,6 +49,7 @@ protox = { version = "0.10", optional = true }
 tempfile = { workspace = true, optional = true }
 
 [dependencies]
+sha2 = { version = "0.10", optional = true }
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres", "json"], optional = true }
 thiserror = { workspace = true, optional = true }
 trogon_claims_spicedb = { path = "../../crates/trogon_claims_spicedb", optional = true }

@@ -3,12 +3,13 @@
 mod handlers;
 pub mod outbox;
 
+use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use thiserror::Error;
 use trogon_claims::{
     object_id, object_type, relation_name, ActorIssuer, ActorKey, AuthenticatedPrincipal, CheckOutcome, CheckRequest,
-    Delegated, Direct, DynamicClaims, ObjectId, ObjectReference, PrincipalKey, Refined, SubjectReference, Unclassified,
-    ValueObjectError,
+    CurrentActor, Delegated, Direct, DynamicClaims, ObjectId, ObjectReference, PrincipalKey, Refined, SubjectReference,
+    Unclassified, ValueObjectError,
 };
 use trogon_claims_spicedb::{Consistency, Decision, SpiceDb, SpiceDbError};
 
@@ -61,13 +62,47 @@ fn service_id(key: &ActorKey) -> Option<ObjectId> {
     }
 }
 
+/// Newest first, bounded by the verified actor chain. These IDs are audit-only.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ActorHistory(Vec<String>);
+
+impl From<&CurrentActor> for ActorHistory {
+    fn from(current: &CurrentActor) -> Self {
+        Self(
+            current
+                .prior_actors()
+                .map(|prior| historical_subject(prior.key()))
+                .collect(),
+        )
+    }
+}
+
+fn historical_subject(key: &ActorKey) -> String {
+    if let Some(id) = service_id(key) {
+        return id.into_string();
+    }
+
+    // A retired service must neither block approval nor leak raw identity fields.
+    let issuer = key.issuer().resolved().map_or("", |iss| iss.as_str());
+    let (kind, id) = match key {
+        ActorKey::Subject { sub, .. } => ("sub", sub.as_str()),
+        ActorKey::Client { client_id, .. } => ("client_id", client_id.as_str()),
+    };
+    let digest = Sha256::new()
+        .chain_update(kind)
+        .chain_update((issuer.len() as u64).to_be_bytes())
+        .chain_update(issuer)
+        .chain_update(id)
+        .finalize();
+    format!("unmapped:{digest:x}")
+}
+
 fn delegated(caller: DelegatedCaller) -> Result<Actor, RequestError> {
     let current = caller.current_actor();
     Ok(Actor::OnBehalfOf {
         service: service_id(current.key()).ok_or(RequestError::Denied)?,
         user: account(caller.key())?,
-        // History is audit data. Only the current service needs a delegation grant.
-        history: current.prior_actors().map(|prior| service_id(prior.key())).collect(),
+        history: ActorHistory::from(current),
     })
 }
 

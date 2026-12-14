@@ -202,7 +202,10 @@ async fn check_history_limit(clients: &Clients, issuer: &jwks::Issuer, pool: &Pg
         assert_eq!(history[0], history[8], "the same key has the same audit ID");
         assert_ne!(history[0], history[1], "issuer distinguishes identities");
         assert_ne!(history[0], history[2], "subject and client IDs are distinct");
-        assert!(history[..3].iter().all(|id| id.starts_with("unmapped:")));
+        assert!(
+            history[..3].iter().all(|id| id.starts_with("unmapped:")),
+            "isolate unresolved history from local subjects"
+        );
         let serialized = actor.to_string();
         for private in ["app-1", "retired.example", "archived"] {
             assert!(

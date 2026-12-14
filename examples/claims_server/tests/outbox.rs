@@ -116,7 +116,7 @@ async fn delegation_preserves_both_identities_and_author_restrictions() {
     let fixture = Fixture::new().await;
     let delegated = |user| Actor::OnBehalfOf {
         service: id("reviewer"),
-        history: Vec::new(),
+        history: Default::default(),
         user: id(user),
     };
     for actor in [Actor::User { id: id("alice") }, delegated("alice")] {

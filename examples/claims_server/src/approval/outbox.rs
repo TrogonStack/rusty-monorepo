@@ -12,6 +12,8 @@ use thiserror::Error;
 use tokio::time::timeout;
 use trogon_claims::ObjectId;
 
+use super::ActorHistory;
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Actor {
     User {
@@ -20,7 +22,7 @@ pub enum Actor {
     OnBehalfOf {
         service: ObjectId,
         user: ObjectId,
-        history: Vec<Option<ObjectId>>,
+        history: ActorHistory,
     },
 }
 
@@ -33,32 +35,27 @@ impl Actor {
     }
 
     fn attribution(&self) -> Attribution<'_> {
-        let act = match self {
-            Self::User { .. } => None,
-            Self::OnBehalfOf { service, history, .. } => {
-                let mut prior = None;
-                for id in history.iter().rev() {
-                    prior = Some(Box::new(Attribution {
-                        sub: id.as_ref().map(ObjectId::as_str),
-                        act: prior,
-                    }));
-                }
-                Some(Box::new(Attribution {
-                    sub: Some(service.as_str()),
-                    act: prior,
-                }))
-            }
+        let mut actor = Attribution {
+            sub: self.user().as_str(),
+            act: None,
         };
-        Attribution {
-            sub: Some(self.user().as_str()),
-            act,
+        if let Self::OnBehalfOf { service, history, .. } = self {
+            let mut current = Attribution {
+                sub: service.as_str(),
+                act: None,
+            };
+            for sub in history.0.iter().rev() {
+                current.act = Some(Box::new(Attribution { sub, act: current.act }));
+            }
+            actor.act = Some(Box::new(current));
         }
+        actor
     }
 }
 
 #[derive(Serialize)]
 struct Attribution<'a> {
-    sub: Option<&'a str>,
+    sub: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     act: Option<Box<Attribution<'a>>>,
 }
