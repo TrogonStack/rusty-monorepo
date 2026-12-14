@@ -4,7 +4,9 @@ use std::future::Future;
 use std::io;
 use std::time::Duration;
 
-use serde_json::{json, Value};
+use serde::Serialize;
+use serde_json::Value;
+use sqlx::types::Json;
 use sqlx::PgPool;
 use thiserror::Error;
 use tokio::time::timeout;
@@ -24,17 +26,55 @@ impl Actor {
         }
     }
 
-    fn attribution(&self) -> Value {
-        let user = json!({"kind": "user", "id": self.user().as_str()});
+    fn attribution(&self) -> Attribution<'_> {
+        let user = User {
+            id: self.user().as_str(),
+        };
         match self {
-            Self::User { .. } => user,
-            Self::OnBehalfOf { service, .. } => json!({
-                "kind": "service",
-                "id": service.as_str(),
-                "on_behalf_of": user,
+            Self::User { .. } => Attribution::User(user),
+            Self::OnBehalfOf { service, .. } => Attribution::Service(Service {
+                id: service.as_str(),
+                on_behalf_of: user,
             }),
         }
     }
+}
+
+#[derive(Serialize)]
+#[serde(tag = "kind", rename = "user")]
+struct User<'a> {
+    id: &'a str,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Attribution<'a> {
+    User(User<'a>),
+    Service(Service<'a>),
+}
+
+#[derive(Serialize)]
+#[serde(tag = "kind", rename = "service")]
+struct Service<'a> {
+    id: &'a str,
+    on_behalf_of: User<'a>,
+}
+
+#[derive(Serialize)]
+struct DocumentApproved<'a> {
+    document_id: &'a str,
+    actor: Attribution<'a>,
+}
+
+#[derive(Serialize)]
+struct CloudEvent<'a> {
+    specversion: &'static str,
+    id: &'a str,
+    source: &'static str,
+    r#type: &'static str,
+    subject: String,
+    datacontenttype: &'static str,
+    data: DocumentApproved<'a>,
 }
 
 #[derive(Debug, Error)]
@@ -76,18 +116,21 @@ pub async fn approve(pool: &PgPool, document: &ObjectId, actor: &Actor) -> Resul
             .bind(document.as_str())
             .fetch_one(&mut *tx)
             .await?;
-    let event = json!({
-        "specversion": "1.0",
-        "id": id,
-        "source": "urn:example:documents",
-        "type": "example.document.approved.v1",
-        "subject": format!("document:{document}"),
-        "datacontenttype": "application/json",
-        "data": {"document_id": document.as_str(), "actor": actor.attribution()},
-    });
+    let event = CloudEvent {
+        specversion: "1.0",
+        id: &id,
+        source: "urn:example:documents",
+        r#type: "example.document.approved.v1",
+        subject: format!("document:{document}"),
+        datacontenttype: "application/json",
+        data: DocumentApproved {
+            document_id: document.as_str(),
+            actor: actor.attribution(),
+        },
+    };
     sqlx::query("INSERT INTO outbox (id, event) VALUES ($1::text::uuid, $2)")
-        .bind(id)
-        .bind(event)
+        .bind(&id)
+        .bind(Json(event))
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;

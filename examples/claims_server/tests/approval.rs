@@ -5,6 +5,7 @@ pub mod jwks;
 #[path = "support/spice.rs"]
 mod spice;
 
+use std::io::{self, Write};
 use std::net::SocketAddr;
 use std::time::Duration;
 
@@ -161,6 +162,17 @@ async fn exercise(clients: &Clients, issuer: &jwks::Issuer, pool: &PgPool) -> Re
         ],
         "persist only the resolved actor and represented user"
     );
+
+    // The example sink acknowledges a synthetic CloudEvent once it reaches stdout.
+    let mut delivered = 0;
+    while outbox::deliver_one(pool, |event| async move { writeln!(io::stdout().lock(), "{event}") }).await? {
+        delivered += 1;
+    }
+    assert_eq!(
+        delivered,
+        rows.len(),
+        "deliver each committed event once in this successful run"
+    );
     Ok(())
 }
 
@@ -171,6 +183,21 @@ async fn check_rejections(clients: &Clients, issuer: &jwks::Issuer) -> Result<()
     let delegated = credential(issuer, "account-a", Some(actor.clone()));
     clients
         .denied(Operation::Direct, "http", &HeaderMap::new(), ErrorCode::Unauthenticated)
+        .await?;
+    let service = credential(issuer, "app-1", None);
+    clients
+        .denied(Operation::Direct, "http", &service, ErrorCode::PermissionDenied)
+        .await?;
+    let mut eligible = jwks::claims();
+    eligible["sub"] = json!("account-a");
+    eligible["may_act"] = actor.clone();
+    clients
+        .denied(
+            Operation::Delegated,
+            "via-http",
+            &issuer.sign(&eligible),
+            ErrorCode::PermissionDenied,
+        )
         .await?;
     clients
         .denied(Operation::Direct, "http", &bob, ErrorCode::PermissionDenied)
