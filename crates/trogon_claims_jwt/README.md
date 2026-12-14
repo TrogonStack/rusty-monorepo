@@ -9,21 +9,24 @@ transports the service uses.
 ## Configure one trusted issuer
 
 ```rust
-use trogon_claims_jwt::{ConfigurationError, JwksVerifier, SigningAlgorithm};
+use trogon_claims_jwt::{ConfigurationError, JwksConfig, JwksVerifier, SigningAlgorithm};
 use trogon_claims_middleware::BearerAuth;
 
 fn authentication() -> Result<BearerAuth<JwksVerifier>, ConfigurationError> {
-    let verifier = JwksVerifier::builder(
-        "https://issuer.example",
-        "documents",
-        "https://issuer.example/keys",
-        SigningAlgorithm::Es256,
-    ).build()?;
+    let verifier = JwksVerifier::builder(JwksConfig {
+        issuer: "https://issuer.example",
+        audience: "documents",
+        jwks_url: "https://issuer.example/keys",
+        signing_algorithm: SigningAlgorithm::Es256,
+    })
+    .build()?;
     Ok(BearerAuth::new(verifier))
 }
 ```
 
-Choose these values from the issuer's configuration. The example expects
+Set `issuer` to the exact `iss` value and `audience` to the identifier of
+the service receiving the token. The verifier fetches keys from `jwks_url`.
+Choose these settings from trusted configuration. The example expects
 ES256 with P-256. Use `SigningAlgorithm::Rs256` for an issuer using RS256.
 Build one verifier at startup and share `auth` across routes and services.
 The first eligible request fetches keys. Each request verifies its own token.
@@ -49,8 +52,10 @@ each resource.
   unavailable set returns `Unavailable`. An unknown ID in a current set
   returns `Invalid`.
 - By default, cache keys for five minutes and allow one refresh every
-  30 seconds on a miss. Use `cache_policy` to change these intervals. Publish
-  new keys before signing with them and use a new ID for each rotation.
+  30 seconds on a miss. Set `cache_ttl` and `refresh_interval` independently
+  on the builder. Both must be positive and the refresh interval must fit
+  within the cache lifetime. Publish new keys before signing with them and
+  use a new ID for each rotation.
   Allow for the refresh interval before sending tokens with the new ID.
   Retired keys can remain usable until the cache expires.
 - A refresh replaces the whole set on success. During an outage, cached keys

@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Duration;
 
 use jsonwebtoken::jwk::{AlgorithmParameters, EllipticCurve, Jwk, JwkSet, KeyAlgorithm, KeyOperations, PublicKeyUse};
 use jsonwebtoken::{Algorithm, DecodingKey};
@@ -10,6 +9,7 @@ use tokio::time::{timeout, Instant};
 use trogon_claims_middleware::VerificationError;
 
 use crate::constants::MAX_JWKS_BYTES;
+use crate::KeyTiming;
 
 type Keys = HashMap<String, Arc<DecodingKey>>;
 type Lookup = Result<Arc<DecodingKey>, VerificationError>;
@@ -18,29 +18,18 @@ pub(crate) struct KeySource {
     client: Client,
     url: Url,
     algorithm: Algorithm,
-    timeout: Duration,
-    ttl: Duration,
-    refresh_interval: Duration,
+    timing: KeyTiming,
     cache: RwLock<Option<(Instant, Keys)>>,
     refresh: Mutex<Option<Instant>>,
 }
 
 impl KeySource {
-    pub(crate) fn new(
-        client: Client,
-        url: Url,
-        algorithm: Algorithm,
-        timeout: Duration,
-        ttl: Duration,
-        refresh_interval: Duration,
-    ) -> Self {
+    pub(crate) fn new(client: Client, url: Url, algorithm: Algorithm, timing: KeyTiming) -> Self {
         Self {
             client,
             url,
             algorithm,
-            timeout,
-            ttl,
-            refresh_interval,
+            timing,
             cache: RwLock::default(),
             refresh: Mutex::default(),
         }
@@ -51,7 +40,7 @@ impl KeySource {
     }
 
     pub(crate) async fn get(&self, id: &str) -> Lookup {
-        timeout(self.timeout, self.lookup(id))
+        timeout(self.timing.timeout, self.lookup(id))
             .await
             .unwrap_or(Err(VerificationError::Unavailable))
     }
@@ -60,13 +49,13 @@ impl KeySource {
         let cache = self.cache.read().await;
         let (loaded, keys) = cache.as_ref()?;
         let age = loaded.elapsed();
-        if age >= self.ttl {
+        if age >= self.timing.cache_ttl {
             return None;
         }
         if let Some(key) = keys.get(id) {
             return Some(Ok(Arc::clone(key)));
         }
-        (age < self.refresh_interval).then_some(Err(VerificationError::Invalid))
+        (age < self.timing.refresh_interval).then_some(Err(VerificationError::Invalid))
     }
 
     async fn lookup(&self, id: &str) -> Lookup {
@@ -78,7 +67,7 @@ impl KeySource {
         if let Some(result) = self.cached(id).await {
             return result;
         }
-        if last_failure.is_some_and(|failed| failed.elapsed() < self.refresh_interval) {
+        if last_failure.is_some_and(|failed| failed.elapsed() < self.timing.refresh_interval) {
             return Err(VerificationError::Unavailable);
         }
         // Reserve a retry interval even if this caller times out or is cancelled.
