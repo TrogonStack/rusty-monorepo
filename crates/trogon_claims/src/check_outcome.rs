@@ -5,6 +5,30 @@ use crate::constants::{
 use crate::outcome_error::OutcomeError;
 use crate::param_name::ParamName;
 
+/// Map this decision to an application response explicitly. Missing caveat
+/// parameters can expose internal policy details.
+#[cfg_attr(
+    feature = "serde",
+    doc = r#"
+```compile_fail,E0277
+use trogon_claims::CheckOutcome;
+
+fn serializable<T: serde::Serialize>() {}
+serializable::<CheckOutcome>();
+```
+"#
+)]
+#[cfg_attr(
+    feature = "axum",
+    doc = r#"
+```compile_fail,E0277
+use trogon_claims::CheckOutcome;
+
+fn response<T: axum_core::response::IntoResponse>() {}
+response::<CheckOutcome>();
+```
+"#
+)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CheckOutcome {
     HasPermission,
