@@ -26,8 +26,15 @@ pub use verifier::{certificate_thumbprint, SessionVerifier};
 pub struct SessionToken(Zeroizing<String>);
 
 impl SessionToken {
-    pub fn from_authorization(_presented: &str) -> Option<Self> {
-        None
+    /// Parse a handle for revocation after a restart. Parsing alone neither
+    /// authenticates the request nor verifies the client's certificate.
+    pub fn from_authorization(presented: &str) -> Option<Self> {
+        let mut bytes = Zeroizing::new([0_u8; 32]);
+        if presented.len() == 43 && URL_SAFE_NO_PAD.decode_slice(presented, bytes.as_mut()).ok() == Some(32) {
+            Some(Self(Zeroizing::new(presented.to_owned())))
+        } else {
+            None
+        }
     }
 
     /// Use only when delivering the credential to the client over TLS.
