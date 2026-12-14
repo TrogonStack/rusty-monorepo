@@ -16,7 +16,8 @@ The [runner](../../.config/mise/tasks/claims/approval) enables the
 `approval` feature and starts disposable PostgreSQL and SpiceDB containers
 on loopback. The [end-to-end test](tests/approval.rs) starts an HTTPS key
 server and a Tokio listener, sends signed requests through both transports,
-and prints four committed events. It shuts down after the checks.
+and prints the committed direct, single-hop and chained approvals. It shuts
+down after the checks.
 
 To run one part, pass its name after `--`.
 
@@ -103,20 +104,53 @@ the service making the request.
 The [example directory](src/approval/mod.rs) maps the issuer and subject to
 `user:alice`. It resolves the service by its issuer and either `sub: app-1`
 or `client_id: assistant-client`. Replace those mappings with your account
-directory. The example accepts one hop. It rejects unknown identities,
-unstated actor issuers, nested actors and delegation based on `may_act` alone.
+directory. A delegated request needs a recognized user and current service
+with a stated issuer. A `may_act` claim alone describes eligibility and
+cannot establish who is acting.
 
 For document `via-rpc`, the [SpiceDB schema](tests/support/approval.zed)
 and [relationships](tests/support/spice.rs) require two grants.
 
 1. Check `document:via-rpc#approve@user:alice` with `FullyConsistent`.
-2. Check `user:alice#act_as@service:assistant` with
+1. Check `user:alice#act_as@service:assistant` with
    `AtExactSnapshot(grant.checked_at().clone())` from the first check.
 
 Only `HasPermission` passes. A direct request needs just the first check.
 Both delegated grants must hold at one SpiceDB revision. This snapshot
 does not extend into PostgreSQL. A relationship can change between the
 permission check and the database commit.
+
+## Follow a chain of services
+
+Alice asks the assistant to start a workflow. The workflow calls
+`POST /documents/chain-http/approve-on-behalf-of`. In the signed token,
+the outermost `act` identifies the workflow. The assistant is one level deeper.
+
+```json
+{
+  "iss": "https://issuer.example",
+  "sub": "account-a",
+  "act": {
+    "iss": "https://services.example",
+    "sub": "app-3",
+    "act": {"iss": "https://services.example", "sub": "app-1"}
+  }
+}
+```
+
+The handler checks Alice's `approve` permission and the workflow's
+`act_as` permission for Alice at the same revision. The issuer supplies the
+chain. This service verifies the token and consumes the chain.
+
+Following [RFC 8693 §4.1](https://www.rfc-editor.org/rfc/rfc8693.html#section-4.1),
+`current_actor().prior_actors()` lists previous actors newest first for
+auditing. Their permissions have no effect on the decision. The ConnectRPC
+example succeeds with an ungranted service in the history. Moving that
+service to the current position yields `permission_denied` even when a
+previous actor has a grant.
+
+The verifier accepts up to ten actors, including the current service.
+An eleventh fails authentication before the handler runs.
 
 ## Inspect and deliver the event
 
@@ -126,28 +160,38 @@ It updates the status and inserts a structured CloudEvent into the outbox.
 An insert failure rolls back the approval. Concurrent requests produce one
 successful transition and one event.
 
-For a direct approval, `data.actor` is `{"kind":"user","id":"alice"}`.
-For a delegated approval, the event records the service and the user it
-represented. Each run generates new event IDs.
+The v2 event keeps `sub` and nested `act` in the same order as the token.
+It uses local IDs for recognized identities, including services resolved
+from `client_id`. A direct approval has only `{"sub":"alice"}` in
+`data.actor`. The chained HTTP request produces the following event with
+a fresh ID on each run.
 
 ```json
 {
   "specversion": "1.0",
   "id": "f3f9c350-a9bf-4929-a6f1-541265b7a09a",
   "source": "urn:example:documents",
-  "type": "example.document.approved.v1",
-  "subject": "document:via-rpc",
+  "type": "example.document.approved.v2",
+  "subject": "document:chain-http",
   "datacontenttype": "application/json",
   "data": {
-    "document_id": "via-rpc",
+    "document_id": "chain-http",
     "actor": {
-      "kind": "service",
-      "id": "assistant",
-      "on_behalf_of": {"kind": "user", "id": "alice"}
+      "sub": "alice",
+      "act": {
+        "sub": "workflow",
+        "act": {"sub": "assistant"}
+      }
     }
   }
 }
 ```
+
+If a historical actor has no directory mapping, the example preserves its
+position with an `unmapped:` prefix and a SHA-256 digest of the key type,
+issuer and identifier. These stable IDs can be correlated across events.
+Treat them as sensitive, especially when source identifiers are easy to
+guess. The event omits bearer tokens, roles, scopes and raw issuer claims.
 
 `outbox::deliver_one` locks a pending row with `FOR UPDATE SKIP LOCKED`.
 The demo acknowledges a successful write to stdout. In a worker, wait for
