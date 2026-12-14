@@ -35,7 +35,8 @@ fn client(root: &Certificate, identity: Option<(Certificate, KeyPair)>) -> Clien
         .timeout(Duration::from_secs(5))
         .tls_certs_only([reqwest::Certificate::from_der(root.der()).expect("test CA")]);
     if let Some((cert, key)) = identity {
-        let pem = cert.pem() + &key.serialize_pem();
+        let mut pem = cert.pem();
+        pem.push_str(&key.serialize_pem());
         builder = builder.identity(reqwest::Identity::from_pem(pem.as_bytes()).expect("client identity"));
     }
     builder.build().expect("client")

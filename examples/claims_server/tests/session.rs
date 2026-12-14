@@ -37,13 +37,25 @@ type Required = Refined<Classified, Direct, SenderConstrained<MutualTls>>;
 type Caller = AuthenticatedPrincipal<DynamicClaims, Required>;
 
 fn describe(caller: Caller) -> String {
-    assert_eq!(caller.key().issuer().as_str(), "directory");
-    assert_eq!(caller.kind().as_str(), "person");
+    assert_eq!(
+        caller.key().issuer().as_str(),
+        "directory",
+        "primary issuer survives restore"
+    );
+    assert_eq!(
+        caller.kind().as_str(),
+        "person",
+        "current classification replaces the original"
+    );
     assert!(
         caller.primary().is_in_role(&RoleName::try_new("member").expect("role")),
         "role survives restore"
     );
-    assert_eq!(caller.authenticated_identities().count(), 2);
+    assert_eq!(
+        caller.authenticated_identities().count(),
+        2,
+        "both identities survive restore"
+    );
     caller.key().sub().as_str().to_owned()
 }
 
@@ -150,11 +162,12 @@ async fn exercise(store: &SqliteSessions, peers: &Peers, client: &Client, token:
                 } else {
                     response.text().await.expect("HTTP")
                 };
-                assert_eq!(subject, "reader");
+                assert_eq!(subject, "reader", "preserve the selected primary on {path}");
             } else {
                 assert_eq!(
                     response.headers().contains_key(http::header::WWW_AUTHENTICATE),
-                    expected == StatusCode::UNAUTHORIZED
+                    expected == StatusCode::UNAUTHORIZED,
+                    "only credential failures challenge on {path}"
                 );
                 if rpc {
                     let body = response.json::<serde_json::Value>().await.expect("Connect failure");
@@ -164,7 +177,8 @@ async fn exercise(store: &SqliteSessions, peers: &Peers, client: &Client, token:
                             "unauthenticated"
                         } else {
                             "unavailable"
-                        }
+                        },
+                        "Connect code must agree with HTTP status"
                     );
                 }
             }

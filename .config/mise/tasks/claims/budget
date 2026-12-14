@@ -21,6 +21,7 @@ allowed() {
     serde) echo "$dependencies serde" ;;
     json) echo "$dependencies fluent-uri serde_json" ;;
     spicedb) echo "$dependencies prost prost-types" ;;
+    request) echo "$dependencies http" ;;
     axum) echo "$dependencies axum-core http" ;;
     *) echo "unknown claims budget feature '$feature'" >&2; return 1 ;;
   esac
@@ -33,7 +34,7 @@ direct_dependencies() {
 }
 
 status=0
-for feature in "" macros serde serde,macros json json,macros spicedb spicedb,macros axum axum,macros ws-claims ws-claims,json ws-claims,macros ws-claims,spicedb ws-claims,spicedb,macros; do
+for feature in "" macros serde serde,macros json json,macros spicedb spicedb,macros request request,macros axum axum,macros ws-claims ws-claims,json ws-claims,macros ws-claims,spicedb ws-claims,spicedb,macros; do
   actual="$(direct_dependencies "$feature")"
   expected="$(allowed "$feature" | tr ' ' '\n' | sort -u | tr '\n' ' ')"
   if [ "$actual" != "$expected" ]; then

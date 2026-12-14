@@ -11,7 +11,7 @@ cargo test --locked -p trogon_claims --no-default-features --features ws-claims,
 for features in serde serde,json; do
   cargo test --locked -p trogon_claims --no-default-features --features "$features" --test session
 done
-for feature in serde json spicedb axum; do
+for feature in serde json spicedb request axum; do
   cargo check --locked -p trogon_claims --no-default-features --features "$feature" --all-targets
 done
 

@@ -7,5 +7,5 @@ mise exec "$toolchain" -- rustc --version
 for features in --no-default-features --all-features; do
   mise exec "$toolchain" -- cargo check --locked --lib \
     -p trogon_claims -p trogon_claims_macros -p trogon_claims_syntax \
-    -p trogon_claims_middleware "$features"
+    -p trogon_claims_middleware -p trogon_claims_jwt -p trogon_claims_session "$features"
 done

@@ -69,7 +69,7 @@ async fn revocation_survives_reopening_and_only_a_digest_is_stored() {
             row.get(0)
         })
         .expect("hashed identifiers");
-    assert_eq!(count, 2);
+    assert_eq!(count, 2, "both digest rows persisted");
     let expected = Sha256::digest(token.expose_for_authorization().as_bytes());
     let matches: i64 = db
         .query_row(
@@ -78,7 +78,7 @@ async fn revocation_survives_reopening_and_only_a_digest_is_stored() {
             |row| row.get(0),
         )
         .expect("lookup by digest");
-    assert_eq!(matches, 1);
+    assert_eq!(matches, 1, "each digest selects one session");
     drop(db);
     let store = SqliteSessions::open_with_clock(&path, || at(101))
         .await
@@ -118,9 +118,21 @@ async fn expiry_cannot_exceed_the_credential_lifetime() {
     let _combined = store.issue(&combined, at(600)).await.expect("earliest expiry");
     let _token = store.issue(&principal(), at(600)).await.expect("session capped at exp");
     now.store(300, Ordering::SeqCst);
-    assert_eq!(store.purge_expired().await.expect("purge"), 1);
+    assert_eq!(
+        store.purge_expired().await.expect("purge"),
+        1,
+        "secondary credential expiry"
+    );
     now.store(499, Ordering::SeqCst);
-    assert_eq!(store.purge_expired().await.expect("purge"), 0);
+    assert_eq!(
+        store.purge_expired().await.expect("purge"),
+        0,
+        "primary credential remains valid"
+    );
     now.store(500, Ordering::SeqCst);
-    assert_eq!(store.purge_expired().await.expect("purge"), 1);
+    assert_eq!(
+        store.purge_expired().await.expect("purge"),
+        1,
+        "primary credential expiry"
+    );
 }
