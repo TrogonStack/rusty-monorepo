@@ -2,10 +2,12 @@
 
 use std::future::Future;
 use std::io;
+use std::time::Duration;
 
 use serde_json::{json, Value};
 use sqlx::PgPool;
 use thiserror::Error;
+use tokio::time::timeout;
 use trogon_claims::ObjectId;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -15,7 +17,7 @@ pub enum Actor {
 }
 
 impl Actor {
-    fn user(&self) -> &ObjectId {
+    pub(super) fn user(&self) -> &ObjectId {
         match self {
             Self::User { id } => id,
             Self::OnBehalfOf { user, .. } => user,
@@ -102,10 +104,41 @@ pub enum RelayError {
     Timeout(#[from] tokio::time::error::Elapsed),
 }
 
-pub async fn deliver_one<F, Fut>(_pool: &PgPool, _publish: F) -> Result<bool, RelayError>
+/// Deliver at most one CloudEvent. The publisher must wait for acknowledgement.
+/// A crash between acknowledgement and commit can repeat a delivery. Consumers
+/// should deduplicate by CloudEvents source and ID.
+pub async fn deliver_one<F, Fut>(pool: &PgPool, publish: F) -> Result<bool, RelayError>
 where
     F: FnOnce(Value) -> Fut,
     Fut: Future<Output = io::Result<()>>,
 {
-    Ok(false)
+    let mut tx = pool.begin().await?;
+    let next: Option<(String, Value)> = sqlx::query_as(
+        "SELECT id::text, event FROM outbox
+         WHERE delivered_at IS NULL
+         ORDER BY created_at, id LIMIT 1 FOR UPDATE SKIP LOCKED",
+    )
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((id, event)) = next else {
+        tx.commit().await?;
+        return Ok(false);
+    };
+
+    // Bound the time a publisher may hold the row lock and database connection.
+    let receipt = timeout(Duration::from_secs(5), publish(event))
+        .await
+        .map_err(RelayError::Timeout)
+        .and_then(|result| result.map_err(RelayError::Publish));
+    if let Err(error) = receipt {
+        tx.rollback().await?;
+        return Err(error);
+    }
+
+    sqlx::query("UPDATE outbox SET delivered_at = clock_timestamp() WHERE id = $1::text::uuid")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(true)
 }
