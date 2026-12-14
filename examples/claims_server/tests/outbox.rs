@@ -67,7 +67,7 @@ impl Fixture {
                 event,
                 &json!({
                     "specversion": "1.0",
-                    "type": "example.document.approved.v1",
+                    "type": "example.document.approved.v2",
                     "source": "urn:example:documents",
                     "id": event_id,
                     "subject": "document:budget",
@@ -106,9 +106,7 @@ async fn concurrent_approvals_emit_one_attributed_event() {
         ),
         "only one writer may approve the pending document"
     );
-    fixture
-        .verify("approved", Some(json!({"kind": "user", "id": "bob"})))
-        .await;
+    fixture.verify("approved", Some(json!({"sub": "bob"}))).await;
     fixture.close().await;
 }
 
@@ -144,7 +142,7 @@ async fn delegation_preserves_both_identities_and_author_restrictions() {
         .verify(
             "approved",
             Some(json!({
-                "kind": "service", "id": "reviewer", "on_behalf_of": {"kind": "user", "id": "bob"}
+                "sub": "bob", "act": {"sub": "reviewer"}
             })),
         )
         .await;

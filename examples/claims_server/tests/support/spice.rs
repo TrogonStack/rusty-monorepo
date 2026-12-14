@@ -49,6 +49,7 @@ fn relationships() -> WriteRelationshipsRequest {
     let alice = object("user", "alice");
     let mut updates = vec![
         grant(alice.clone(), "agent", object("service", "assistant"), None),
+        grant(alice.clone(), "agent", object("service", "workflow"), None),
         grant(object("document", "protected"), "reviewer", object("user", "bob"), None),
         grant(
             object("document", "conditional"),
@@ -57,7 +58,17 @@ fn relationships() -> WriteRelationshipsRequest {
             Some("is_verified"),
         ),
     ];
-    for document in ["http", "rpc", "via-http", "via-rpc", "self", "protected", "missing"] {
+    for document in [
+        "http",
+        "rpc",
+        "via-http",
+        "via-rpc",
+        "chain-http",
+        "chain-rpc",
+        "self",
+        "protected",
+        "missing",
+    ] {
         updates.push(grant(object("document", document), "reviewer", alice.clone(), None));
     }
     WriteRelationshipsRequest {

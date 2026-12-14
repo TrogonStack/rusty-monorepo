@@ -116,6 +116,14 @@ fn credential(issuer: &jwks::Issuer, subject: &str, actor: Option<Value>) -> Hea
     issuer.sign(&claims)
 }
 
+fn workflow(issuer: &jwks::Issuer, prior: Value) -> HeaderMap {
+    credential(
+        issuer,
+        "account-a",
+        Some(json!({"iss":"https://services.example","sub":"app-3","act":prior,"scope":"write"})),
+    )
+}
+
 async fn exercise(clients: &Clients, issuer: &jwks::Issuer, pool: &PgPool) -> Result<(), TestError> {
     check_rejections(clients, issuer).await?;
     let before: i64 = sqlx::query_scalar("SELECT count(*) FROM outbox")
@@ -144,23 +152,47 @@ async fn exercise(clients: &Clients, issuer: &jwks::Issuer, pool: &PgPool) -> Re
     clients
         .denied(Operation::Direct, "http", &alice, ErrorCode::Aborted)
         .await?;
+    let chain = workflow(
+        issuer,
+        json!({"iss":"https://services.example","sub":"app-1","roles":["member"]}),
+    );
+    clients
+        .http(Operation::Delegated, "chain-http", &chain, StatusCode::NO_CONTENT)
+        .await?;
+    let deeper = workflow(
+        issuer,
+        json!({
+            "iss":"https://services.example", "client_id":"assistant-client",
+            "act":{"iss":"https://services.example","sub":"app-2","scope":"read"}
+        }),
+    );
+    clients.rpc(Operation::Delegated, "chain-rpc", &deeper, None).await?;
+    check_events(pool).await
+}
+
+async fn check_events(pool: &PgPool) -> Result<(), TestError> {
     let rows: Vec<(String, Value)> = sqlx::query_as(
         "SELECT d.id, o.event->'data'->'actor' FROM documents d JOIN outbox o
          ON o.event->'data'->>'document_id' = d.id WHERE d.status = 'approved' ORDER BY d.id",
     )
     .fetch_all(pool)
     .await?;
-    let direct = json!({"kind":"user","id":"alice"});
-    let delegated = json!({"kind":"service","id":"assistant","on_behalf_of":direct});
+    let direct = json!({"sub":"alice"});
+    let delegated = json!({"sub":"alice","act":{"sub":"assistant"}});
+    let chain = json!({"sub":"alice","act":{"sub":"workflow","act":{"sub":"assistant"}}});
+    let deeper =
+        json!({"sub":"alice","act":{"sub":"workflow","act":{"sub":"assistant","act":{"sub":"other-service"}}}});
     assert_eq!(
         rows,
         vec![
+            ("chain-http".into(), chain),
+            ("chain-rpc".into(), deeper),
             ("http".into(), direct.clone()),
             ("rpc".into(), direct),
             ("via-http".into(), delegated.clone()),
             ("via-rpc".into(), delegated)
         ],
-        "persist only the resolved actor and represented user"
+        "preserve the resolved subject and actor chain in order without extra claims"
     );
 
     // The example sink acknowledges a synthetic CloudEvent once it reaches stdout.
@@ -223,6 +255,14 @@ async fn check_rejections(clients: &Clients, issuer: &jwks::Issuer) -> Result<()
     clients
         .denied(Operation::Delegated, "other", &delegated, ErrorCode::PermissionDenied)
         .await?;
+    let chain = workflow(issuer, actor.clone());
+    for (op, id) in [
+        (Operation::Direct, "chain-http"),
+        (Operation::Delegated, "self"),
+        (Operation::Delegated, "other"),
+    ] {
+        clients.denied(op, id, &chain, ErrorCode::PermissionDenied).await?;
+    }
     for credential in [
         credential(issuer, "account-b", Some(actor.clone())),
         credential(
@@ -239,7 +279,7 @@ async fn check_rejections(clients: &Clients, issuer: &jwks::Issuer) -> Result<()
         credential(
             issuer,
             "account-a",
-            Some(json!({"iss":"https://services.example","sub":"app-1","act":actor})),
+            Some(json!({"iss":"https://services.example","sub":"app-2","act":actor})),
         ),
     ] {
         clients
@@ -276,6 +316,7 @@ async fn verified_approvals_reach_the_transaction_with_the_same_actor_over_both_
     sqlx::query(
         "INSERT INTO documents (id, author_id) VALUES
         ('http','writer'),('rpc','writer'),('via-http','writer'),('via-rpc','writer'),
+        ('chain-http','writer'),('chain-rpc','writer'),
         ('self','alice'),('conditional','writer'),('protected','writer'),('other','writer')",
     )
     .execute(&pool)
