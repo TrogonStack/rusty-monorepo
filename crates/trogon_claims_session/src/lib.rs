@@ -26,6 +26,10 @@ pub use verifier::{certificate_thumbprint, SessionVerifier};
 pub struct SessionToken(Zeroizing<String>);
 
 impl SessionToken {
+    pub fn from_authorization(_presented: &str) -> Option<Self> {
+        None
+    }
+
     /// Use only when delivering the credential to the client over TLS.
     pub fn expose_for_authorization(&self) -> &str {
         &self.0

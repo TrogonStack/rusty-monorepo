@@ -3,12 +3,13 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rusqlite::Connection;
+use sha2::{Digest, Sha256};
 use tempfile::tempdir;
 use trogon_claims::{
     AuthenticationType, DynamicClaims, Identity, IngestProfile, NameClaimType, Principal, RawClaims, RoleClaimType,
     WellKnownClaim,
 };
-use trogon_claims_session::{SessionError, SqliteSessions};
+use trogon_claims_session::{SessionError, SessionToken, SqliteSessions};
 
 fn at(seconds: u64) -> SystemTime {
     UNIX_EPOCH + Duration::from_secs(seconds)
@@ -69,11 +70,25 @@ async fn revocation_survives_reopening_and_only_a_digest_is_stored() {
         })
         .expect("hashed identifiers");
     assert_eq!(count, 2);
+    let expected = Sha256::digest(token.expose_for_authorization().as_bytes());
+    let matches: i64 = db
+        .query_row(
+            "SELECT count(*) FROM sessions WHERE digest = ?1",
+            [expected.as_slice()],
+            |row| row.get(0),
+        )
+        .expect("lookup by digest");
+    assert_eq!(matches, 1);
     drop(db);
     let store = SqliteSessions::open_with_clock(&path, || at(101))
         .await
         .expect("reopen");
-    assert!(store.revoke(&token).await.expect("revoke"), "existing session");
+    let presented = SessionToken::from_authorization(token.expose_for_authorization()).expect("logout after restart");
+    assert!(store.revoke(&presented).await.expect("revoke"), "existing session");
+    assert!(
+        SessionToken::from_authorization(&"!".repeat(43)).is_none(),
+        "reject malformed handle"
+    );
     assert!(!store.revoke(&token).await.expect("repeat"), "idempotent revocation");
     assert!(store.revoke(&other).await.expect("other"), "independent session");
 }
