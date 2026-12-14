@@ -154,6 +154,55 @@ fn projection_follows_the_json_type() {
 }
 
 #[test]
+fn integer_projection_preserves_the_signed_range_and_float_syntax() {
+    let result =
+        ingest(r#"{"iss":"i","sub":"u","values":[-9223372036854775808,9223372036854775807,9007199254740993,1.5,2e2]}"#)
+            .unwrap();
+    let values: Vec<_> = result
+        .identity()
+        .find_all(&claim_type("values"))
+        .map(|claim| claim.value().clone())
+        .collect();
+    assert_eq!(
+        values,
+        [
+            ClaimValue::Integer(i64::MIN),
+            ClaimValue::Integer(i64::MAX),
+            ClaimValue::Integer(9_007_199_254_740_993),
+            ClaimValue::Double(1.5),
+            ClaimValue::Double(200.0),
+        ]
+    );
+}
+
+#[test]
+fn integer_projection_refuses_overflow_instead_of_rounding_to_double() {
+    for literal in ["9223372036854775808", "9223372036854775809", "-9223372036854775809"] {
+        let body = format!(r#"{{"iss":"i","sub":"u","counter":{literal}}}"#);
+        let raw = RawClaims::from_slice(body.as_bytes()).unwrap();
+        assert_eq!(raw.get_named("counter").unwrap().number_text(), Some(literal));
+        let (name, kind) = claim_error(Identity::<DynamicClaims>::ingest(&raw, &profile()));
+        assert_eq!(name.as_str(), "counter");
+        assert_eq!(kind, ClaimValueError::IntegerOutOfRange);
+        assert!(!format!("{kind:?} {kind}").contains(literal));
+    }
+}
+
+#[test]
+fn integer_projection_rejects_overflow_in_arrays_and_actor_claims() {
+    for member in [
+        r#""counter":[1,9223372036854775809]"#,
+        r#""act":{"sub":"a","counter":9223372036854775809}"#,
+        r#""act":{"sub":"a","act":{"sub":"prior","counter":[-9223372036854775809]}}"#,
+        r#""may_act":{"sub":"a","counter":9223372036854775809}"#,
+    ] {
+        let (name, kind) = claim_error(ingest(&format!(r#"{{"iss":"i","sub":"u",{member}}}"#)));
+        assert_eq!(name.as_str(), "counter");
+        assert_eq!(kind, ClaimValueError::IntegerOutOfRange);
+    }
+}
+
+#[test]
 fn a_claim_is_attributed_to_the_token_issuer() {
     let ingested = ingest(FIGURE_5).unwrap();
     let sub = ClaimType::from(WellKnownClaim::Sub);

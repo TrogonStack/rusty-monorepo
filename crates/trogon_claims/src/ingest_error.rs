@@ -39,6 +39,8 @@ pub enum ClaimValueError {
     Missing,
     #[error("numeric date is out of range")]
     OutOfRange(#[from] NumericDateError),
+    #[error("integer claim is outside the signed 64-bit range")]
+    IntegerOutOfRange,
     #[error("invalid actor: {0}")]
     InvalidActor(#[from] ActorError),
     #[error("actor claims cannot be fully represented")]
