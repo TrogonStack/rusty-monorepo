@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 
-use trogon_claims_syntax::validate_object_id;
+use trogon_claims_syntax::{validate_object_id, OBJECT_ID_MAX_BYTES};
 
 use crate::errors::ValueKind;
 use crate::value_object::string_value_object;
@@ -33,7 +33,11 @@ impl ObjectId {
     /// use trogon_claims::ObjectId;
     /// let _ = ObjectId::from_array_base64url_unpadded(&[0; 769]);
     /// ```
-    pub fn from_array_base64url_unpadded<const N: usize>(_bytes: &[u8; N]) -> Self {
-        Self(Cow::Borrowed("stub"))
+    pub fn from_array_base64url_unpadded<const N: usize>(bytes: &[u8; N]) -> Self {
+        const {
+            assert!(N > 0, "an object ID requires at least one byte");
+            assert!(N <= OBJECT_ID_MAX_BYTES * 3 / 4, "encoded object ID is too long");
+        }
+        Self(Cow::Owned(crate::base64url::encode_unpadded(bytes)))
     }
 }
