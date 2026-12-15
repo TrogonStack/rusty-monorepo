@@ -2,8 +2,10 @@
 
 mod constants;
 mod keys;
+#[cfg(test)]
+mod tests;
 
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use jsonwebtoken::{decode, decode_header, Algorithm, DecodingKey, Validation};
 use reqwest::redirect::Policy;
@@ -11,8 +13,8 @@ use reqwest::{Certificate, Client, Url};
 use serde_json::value::RawValue;
 use trogon_claims::ingest::jwt_payload_from_json;
 use trogon_claims::{
-    AuthenticationType, Binding, DynamicClaims, Identity, IngestProfile, NameClaimType, Principal, RoleClaimType,
-    ValueObjectError, WellKnownClaim,
+    AuthenticationType, Binding, DynamicClaims, Identity, IngestProfile, NameClaimType, NumericDate, Principal,
+    RoleClaimType, ValueObjectError, WellKnownClaim,
 };
 use trogon_claims_middleware::{BearerToken, BearerVerifier, VerificationError};
 
@@ -151,7 +153,12 @@ impl JwksVerifier {
 
     // Keep all token parser diagnostics private. Preserve the signed JSON,
     // including duplicate fields, through the claims ingest boundary.
-    fn principal(&self, compact: &str, key: &DecodingKey) -> Option<Principal> {
+    fn principal(
+        &self,
+        compact: &str,
+        key: &DecodingKey,
+        _clock: impl FnOnce() -> Option<NumericDate>,
+    ) -> Option<Principal> {
         let verified = decode::<Box<RawValue>>(compact, key, &self.validation).ok()?;
         let raw = jwt_payload_from_json(&verified.claims).ok()?;
         let ingested = Identity::<DynamicClaims>::ingest(&raw, &self.profile).ok()?;
@@ -243,6 +250,10 @@ impl BearerVerifier for JwksVerifier {
         let compact = token.expose_for_verification();
         let id = self.key_id(compact).ok_or(VerificationError::Invalid)?;
         let key = self.keys.get(&id).await?;
-        self.principal(compact, &key).ok_or(VerificationError::Invalid)
+        self.principal(compact, &key, || {
+            let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
+            NumericDate::try_new(now.as_secs().try_into().ok()?, now.subsec_nanos()).ok()
+        })
+        .ok_or(VerificationError::Invalid)
     }
 }

@@ -12,7 +12,7 @@ use tokio::time::sleep;
 use tokio_rustls::rustls::crypto::aws_lc_rs;
 use tokio_rustls::rustls::pki_types::PrivatePkcs8KeyDer;
 use tokio_rustls::rustls::SignatureScheme;
-use trogon_claims::RoleName;
+use trogon_claims::{ClaimValue, RoleName, WellKnownClaim};
 use trogon_claims_jwt::{ConfigurationError, JwksConfig, JwksVerifier, SigningAlgorithm};
 use trogon_claims_middleware::{AuthenticationError, BearerAuth};
 
@@ -201,6 +201,33 @@ async fn validates_signature_issuer_audience_subject_time_and_bearer_binding() {
         Some(AuthenticationError::Invalid)
     );
     assert_eq!(server.calls(), 1);
+}
+
+#[tokio::test]
+async fn lifetime_claims_must_be_individual_json_numbers() {
+    let issuer = Issuer::new("a");
+    let server = Server::new(&issuer.body()).await;
+    let auth = server.auth();
+    let mut payload = claims();
+    payload["nbf"] = json!(0.25);
+    payload["exp"] = json!(4_102_444_800.75);
+    let principal = auth.authenticate(&issuer.sign(&payload)).await.expect("valid lifetime");
+    for (claim, nanos) in [(WellKnownClaim::Nbf, 250_000_000), (WellKnownClaim::Exp, 750_000_000)] {
+        let projected = principal.find_first(&claim.into()).expect("projected date");
+        assert!(matches!(projected.claim().value(), ClaimValue::Timestamp(date) if date.nanos() == nanos));
+        let field = claim.as_str();
+        let valid = &payload[field];
+        for invalid in [json!(null), json!(valid.to_string()), json!([valid]), json!({})] {
+            let mut malformed = payload.clone();
+            malformed[field] = invalid;
+            assert_eq!(
+                auth.authenticate(&issuer.sign(&malformed)).await.err(),
+                Some(AuthenticationError::Invalid),
+                "{field} must reject {}",
+                malformed[field]
+            );
+        }
+    }
 }
 
 #[tokio::test]
