@@ -7,6 +7,7 @@ use claims_server_example::approval::jetstream::{self, ApprovalStream, Receipt};
 use claims_server_example::approval::outbox::{self, Actor, RelayError};
 use serde_json::{json, Value};
 use sqlx::PgPool;
+use tokio::process::Command;
 use tokio::time::timeout;
 use trogon_claims::object_id;
 
@@ -82,15 +83,25 @@ async fn restart_after_publish_and_redelivery_after_rollback_count_one_approval(
         .execute(&pool)
         .await?;
     drop(worker);
-    let worker = ApprovalStream::connect(&broker).await?;
-    let first = receive(&worker, &pool).await?;
-    let duplicate = receive(&worker, &pool).await?;
+    // Restart immediately, while the failed delivery is awaiting redelivery.
+    // A short empty pull alone does not mean that the durable is caught up.
+    let restarted = timeout(
+        Duration::from_secs(20),
+        Command::new(env!("CARGO_BIN_EXE_claims-events"))
+            .env_clear()
+            .env("CLAIMS_POSTGRES_URL", &database)
+            .env("CLAIMS_NATS_URL", &broker)
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await??;
+    assert!(restarted.status.success(), "worker restart");
+    let report = String::from_utf8(restarted.stdout)?;
     assert!(
-        first.applied && !duplicate.applied,
-        "apply only the first successful delivery"
+        report.contains("applied 1 approvals, skipped 1 duplicates"),
+        "a restart must wait for the pending delivery and process both copies, got {report}"
     );
-    assert_eq!(first.document_id, "budget");
-    assert_eq!(duplicate.document_id, first.document_id);
+    let worker = ApprovalStream::connect(&broker).await?;
     assert!(
         worker.consume_one(&pool).await?.is_none(),
         "both deliveries acknowledged"
