@@ -16,23 +16,36 @@ use crate::{issuer, routes, DemoError};
 
 #[tokio::test]
 async fn expiry_ends_the_watch_before_the_next_revision() -> Result<(), DemoError> {
-    check_watch(ErrorCode::Unauthenticated).await
+    check_watch(Change::Expires).await
 }
 
 #[tokio::test]
 async fn revoked_reader_cannot_receive_the_changed_revision() -> Result<(), DemoError> {
-    check_watch(ErrorCode::PermissionDenied).await
+    check_watch(Change::Revoked).await
 }
 
-async fn check_watch(expected: ErrorCode) -> Result<(), DemoError> {
+#[tokio::test]
+async fn an_idle_watch_ends_when_its_remaining_lifetime_elapses() -> Result<(), DemoError> {
+    check_watch(Change::Idle).await
+}
+
+enum Change {
+    Expires,
+    Revoked,
+    Idle,
+}
+
+async fn check_watch(change: Change) -> Result<(), DemoError> {
     let demo = issuer::issue()?;
     let token = demo.credentials.accepted;
     let (payload, _) = jwt_payload(&token)?;
     let expiry = Duration::from_secs(payload.get_named("exp").expect("fixture expiry").as_str().parse()?);
-    let clock = Arc::new(Mutex::new(expiry - Duration::from_secs(60)));
+    let remaining = match change {
+        Change::Idle => Duration::from_nanos(1),
+        Change::Revoked | Change::Expires => Duration::from_secs(60),
+    };
+    let clock = Arc::new(Mutex::new(expiry - remaining));
     let (mut documents, updates) = Documents::new();
-    let initial = documents.revisions.borrow().body;
-    assert!(documents.revisions.borrow().readers.contains(&"reader"));
     let now = Arc::clone(&clock);
     documents.now = Arc::new(move || Some(*now.lock().expect("test clock")));
     let router = routes(demo.verifier, Arc::new(Observations::default()), documents);
@@ -44,9 +57,9 @@ async fn check_watch(expected: ErrorCode) -> Result<(), DemoError> {
     let server = axum::serve(listener, router);
     let client = async {
         for private in [false, true] {
-            *clock.lock().expect("test clock") = expiry - Duration::from_secs(60);
+            *clock.lock().expect("test clock") = expiry - remaining;
             updates.send_replace(Revision {
-                body: initial,
+                body: "budget v1",
                 readers: &["reader"],
             });
             let mut value = HeaderValue::from_str(&format!("Bearer {token}"))?;
@@ -58,7 +71,12 @@ async fn check_watch(expected: ErrorCode) -> Result<(), DemoError> {
                 rpc.watch_document_with_options("budget".into(), opts).await?
             };
             let first = stream.message::<StringValue>().await?.expect("initial revision");
-            assert_eq!(first.view().value, initial);
+            assert_eq!(first.view().value, "budget v1");
+            if matches!(change, Change::Idle) {
+                let end = stream.message::<StringValue>().await;
+                assert!(matches!(end, Err(error) if error.code == ErrorCode::Unauthenticated));
+                continue;
+            }
 
             updates.send_replace(Revision {
                 body: "budget v2",
@@ -67,16 +85,17 @@ async fn check_watch(expected: ErrorCode) -> Result<(), DemoError> {
             let second = stream.message::<StringValue>().await?.expect("permitted revision");
             assert_eq!(second.view().value, "budget v2");
 
-            let readers: &[&str] = if expected == ErrorCode::Unauthenticated {
+            let expected = if matches!(change, Change::Expires) {
                 *clock.lock().expect("test clock") = expiry;
-                &["reader"]
+                updates.send_modify(|revision| revision.body = "budget v3");
+                ErrorCode::Unauthenticated
             } else {
-                &["editor"]
+                updates.send_replace(Revision {
+                    body: "budget v3",
+                    readers: &["editor"],
+                });
+                ErrorCode::PermissionDenied
             };
-            updates.send_replace(Revision {
-                body: "budget v3",
-                readers,
-            });
             let end = stream.message::<StringValue>().await;
             assert!(
                 matches!(end, Err(ref error) if error.code == expected),
@@ -86,7 +105,7 @@ async fn check_watch(expected: ErrorCode) -> Result<(), DemoError> {
         Ok(())
     };
     tokio::select! {
-        result = client => result,
+        result = tokio::time::timeout(Duration::from_secs(10), client) => result?,
         _ = std::future::IntoFuture::into_future(server) => Err("server stopped early".into()),
     }
 }

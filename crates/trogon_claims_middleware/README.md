@@ -55,10 +55,29 @@ HTTP routes and the generated Connect client with binary Protobuf messages.
 | Store unavailable | 503, `unavailable` | 503, `unavailable` |
 
 The private HTTP subtree includes its fallback. The private Connect methods
-select concealment by generated method spec. For a server stream, read the
-stream result even if HTTP returned 200. A denied watch ends with an error
-before the first revision. Watching `interrupted` delivers one revision and
-then `unavailable`. Treat previously delivered data as visible to the caller.
+select concealment by generated method spec. A denied watch ends before
+the first revision. Read the stream result even if HTTP returned 200.
+
+The example opens two watches on `budget`. Both callers see `budget v1`.
+When the application publishes `budget v2` with access limited to the
+editor, the reader gets `permission_denied` and the editor receives the
+revision. Each update carries the document and its current readers together.
+Tokio's watch channel keeps the latest snapshot, so a slow consumer can
+skip intermediate revisions.
+
+The interceptor authenticates once. The handler requires `exp`, bounds
+idle waits by the remaining lifetime and checks expiry and access again
+before sending each revision. An expired watch ends with `unauthenticated`.
+Watching `interrupted` delivers one revision and then `unavailable`.
+These terminal errors apply to both public and private watches. Concealment
+only applies when establishing the stream. Data already sent stays visible.
+
+Run the [stream tests](../../examples/claims_server/src/documents_tests.rs)
+with a controlled clock and the generated Connect client.
+
+```sh
+mise exec -- cargo test --locked -p claims_server_example --features server --bin claims-server
+```
 
 ## Protect a service
 
