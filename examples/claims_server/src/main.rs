@@ -63,7 +63,7 @@ async fn me(caller: AuthenticatedPrincipal) -> String {
     describe(caller)
 }
 
-fn routes(verifier: issuer::Verifier, observations: Arc<Observations>) -> Router {
+fn routes(verifier: issuer::Verifier, observations: Arc<Observations>, documents: documents::Documents) -> Router {
     let auth = BearerAuth::new(verifier).with_concealment_observer(move |reason| observations.record(reason));
     let private = auth.clone().with_rejection_policy(RejectionPolicy::Conceal);
     let rpc_auth = auth
@@ -71,11 +71,11 @@ fn routes(verifier: issuer::Verifier, observations: Arc<Observations>) -> Router
         .with_method_rejection_policy(IDENTITY_SERVICE_PRIVATE_WHO_AM_I_SPEC, RejectionPolicy::Conceal);
     let rpc = connectrpc::Router::new()
         .add_service(Arc::new(Identity))
-        .add_service(Arc::new(documents::Documents))
+        .add_service(Arc::new(documents.clone()))
         .into_axum_service()
         .with_interceptor(documents::rpc_policy(rpc_auth));
 
-    documents::routes(auth.clone(), private.clone())
+    documents::routes(auth.clone(), private.clone(), documents)
         .route(
             "/me",
             get(me).layer(from_fn_with_state(auth, require_bearer::<issuer::Verifier>)),
@@ -176,13 +176,14 @@ async fn main() -> Result<(), DemoError> {
     let address = listener.local_addr()?;
     let (shutdown, stopped) = oneshot::channel();
     let observations = Arc::new(Observations::default());
-    let server =
-        axum::serve(listener, routes(demo.verifier, Arc::clone(&observations))).with_graceful_shutdown(async move {
+    let (documents, updates) = documents::Documents::new();
+    let server = axum::serve(listener, routes(demo.verifier, Arc::clone(&observations), documents))
+        .with_graceful_shutdown(async move {
             let _ = stopped.await;
         });
     let client = async {
         let result = async {
-            document_client::exercise(address, &demo.credentials, &observations).await?;
+            document_client::exercise(address, &demo.credentials, &observations, updates).await?;
             exercise(address, &demo.credentials.accepted, &demo.credentials.wrong_audience).await
         }
         .await;

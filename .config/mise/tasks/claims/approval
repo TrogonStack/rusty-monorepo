@@ -8,13 +8,21 @@ run_suite() (
   suite=$1
   pg=""
   spice=""
+  nats=""
+  features=approval
+  target=$suite
   # shellcheck disable=SC2329 # Invoked by the subshell EXIT trap.
   cleanup() {
+    if [[ -n $nats ]]; then docker rm -fv "$nats" >/dev/null; fi
     if [[ -n $spice ]]; then docker rm -f "$spice" >/dev/null; fi
     if [[ -n $pg ]]; then docker rm -fv "$pg" >/dev/null; fi
   }
   trap cleanup EXIT
   trap 'exit 1' INT TERM
+
+  if [[ $suite == showcase ]]; then
+    cargo run --locked -p claims_server_example --features server --bin claims-server
+  fi
 
   if [[ $suite != spice ]]; then
     POSTGRES_PASSWORD=$(openssl rand -hex 32)
@@ -29,7 +37,7 @@ run_suite() (
       sleep 0.5
     done
   fi
-  if [[ $suite != outbox ]]; then
+  if [[ $suite != outbox && $suite != jetstream ]]; then
     SPICEDB_GRPC_PRESHARED_KEY=$(openssl rand -hex 32)
     export SPICEDB_GRPC_PRESHARED_KEY
     spice=$(docker run --rm -d -p 127.0.0.1::50051 -e SPICEDB_GRPC_PRESHARED_KEY \
@@ -43,11 +51,28 @@ run_suite() (
       sleep 0.5
     done
   fi
-  cargo test --locked -p claims_server_example --features approval --test "$suite" -- --ignored
+  if [[ $suite == jetstream || $suite == showcase ]]; then
+    features=jetstream
+    if [[ $suite == showcase ]]; then
+      features=live,jetstream
+      target=live
+    fi
+    nats=$(docker run --rm -d -p 127.0.0.1::4222 nats:2.14.2-alpine -js)
+    CLAIMS_NATS_URL="nats://$(docker port "$nats" 4222/tcp)"
+    export CLAIMS_NATS_URL
+    for attempt in {1..60}; do
+      if grep -qi 'server is ready' < <(docker logs "$nats" 2>&1); then break; fi
+      if [[ $attempt == 60 ]]; then echo "JetStream did not start" >&2; exit 1; fi
+      sleep 0.5
+    done
+  elif [[ $suite == live ]]; then
+    features=live
+  fi
+  cargo test --locked -p claims_server_example --features "$features" --test "$target" -- --ignored --show-output
 )
 
 case "${1:-all}" in
-  all) for suite in outbox spice approval; do run_suite "$suite"; done ;;
-  outbox|spice|approval) run_suite "$1" ;;
-  *) echo "Expected outbox, spice, approval or all" >&2; exit 1 ;;
+  all) for suite in outbox spice approval showcase jetstream; do run_suite "$suite"; done ;;
+  outbox|spice|approval|live|jetstream|showcase) run_suite "$1" ;;
+  *) echo "Expected outbox, spice, approval, live, jetstream, showcase or all" >&2; exit 1 ;;
 esac

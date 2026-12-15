@@ -18,7 +18,7 @@ use tonic::Code;
 use trogon_claims::{
     CheckContext, CheckOutcome, CheckRequest, ClaimValue, ParamDeclaration, ParamName, RelationName, SubjectReference,
 };
-use trogon_claims_spicedb::{Consistency, SpiceDb, SpiceDbError, ZedToken};
+use trogon_claims_spicedb::{Consistency, SpiceDb, SpiceDbConfig, SpiceDbError, ZedToken};
 
 fn credential() -> String {
     std::process::id().to_string()
@@ -84,9 +84,13 @@ impl Fixture {
     }
 
     async fn client(&self) -> SpiceDb {
-        SpiceDb::connect(&self.endpoint, &credential(), Duration::from_secs(3))
-            .await
-            .expect("client")
+        SpiceDb::connect(SpiceDbConfig {
+            endpoint: &self.endpoint,
+            service_credential: &credential(),
+            deadline: Duration::from_secs(3),
+        })
+        .await
+        .expect("client")
     }
 }
 
@@ -271,9 +275,13 @@ async fn remote_failure_and_deadline_are_distinct_from_denial() {
         !format!("{error:?} {error}").contains("private-diagnostics"),
         "omit server diagnostics"
     );
-    let impatient = SpiceDb::connect(&fixture.endpoint, &credential(), Duration::from_millis(300))
-        .await
-        .expect("client");
+    let impatient = SpiceDb::connect(SpiceDbConfig {
+        endpoint: &fixture.endpoint,
+        service_credential: &credential(),
+        deadline: Duration::from_millis(300),
+    })
+    .await
+    .expect("client");
     let failure = tokio::time::timeout(
         Duration::from_secs(2),
         impatient.check(&request("delay", None), Consistency::FullyConsistent),
@@ -285,6 +293,11 @@ async fn remote_failure_and_deadline_are_distinct_from_denial() {
 
 #[tokio::test]
 async fn rejects_unsafe_or_malformed_settings_before_connecting() {
+    let config = SpiceDbConfig {
+        endpoint: "http://127.0.0.1:1",
+        service_credential: &credential(),
+        deadline: Duration::from_secs(1),
+    };
     for endpoint in [
         "http://example.invalid:50051",
         "http://localhost:50051",
@@ -293,19 +306,39 @@ async fn rejects_unsafe_or_malformed_settings_before_connecting() {
         "https://example.invalid?query=true",
         "ftp://127.0.0.1",
     ] {
-        let result = SpiceDb::connect(endpoint, &credential(), Duration::from_secs(1)).await;
+        let result = SpiceDb::connect(SpiceDbConfig { endpoint, ..config }).await;
         assert!(matches!(result, Err(SpiceDbError::InvalidEndpoint)), "invalid endpoint");
     }
-    for duration in [Duration::ZERO, Duration::MAX] {
-        let result = SpiceDb::connect("http://127.0.0.1:1", &credential(), duration).await;
+    for deadline in [Duration::ZERO, Duration::MAX] {
+        let result = SpiceDb::connect(SpiceDbConfig { deadline, ..config }).await;
         assert!(matches!(result, Err(SpiceDbError::InvalidTimeout)), "invalid deadline");
     }
-    for malformed in ["", " ", "a b", "a\nb"] {
-        let result = SpiceDb::connect("http://127.0.0.1:1", malformed, Duration::from_secs(1)).await;
+    for service_credential in ["", " ", "a b", "a\nb"] {
+        let result = SpiceDb::connect(SpiceDbConfig {
+            service_credential,
+            ..config
+        })
+        .await;
         assert!(
             matches!(result, Err(SpiceDbError::InvalidCredential)),
             "invalid service credential"
         );
     }
     assert!(ZedToken::try_new(" ").is_err(), "blank revision");
+}
+
+#[tokio::test]
+async fn configuration_errors_omit_service_credentials() {
+    let marker = credential();
+    let malformed = format!("{marker} ");
+    let error = SpiceDb::connect(SpiceDbConfig {
+        endpoint: "http://127.0.0.1:1",
+        service_credential: &malformed,
+        deadline: Duration::from_secs(1),
+    })
+    .await
+    .err()
+    .expect("reject whitespace in credentials");
+    assert!(matches!(error, SpiceDbError::InvalidCredential));
+    assert!(!format!("{error:?} {error}").contains(&marker));
 }

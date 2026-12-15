@@ -1,0 +1,12 @@
+{
+  "users": [
+    { "iss": "https://issuer.example", "sub": "account-a", "id": "alice" },
+    { "iss": "https://issuer.example", "sub": "account-b", "id": "bob" }
+  ],
+  "services": [
+    { "iss": "https://services.example", "sub": "app-1", "id": "assistant" },
+    { "iss": "https://services.example", "client_id": "assistant-client", "id": "assistant" },
+    { "iss": "https://services.example", "sub": "app-2", "id": "other-service" },
+    { "iss": "https://services.example", "sub": "app-3", "id": "workflow" }
+  ]
+}

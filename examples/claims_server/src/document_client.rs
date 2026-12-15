@@ -12,8 +12,10 @@ use connectrpc::{ConnectError, ErrorCode};
 use http::header::{AUTHORIZATION, CACHE_CONTROL, WWW_AUTHENTICATE};
 use http::{HeaderMap, HeaderValue, StatusCode};
 use reqwest::Client;
+use tokio::sync::watch;
 use trogon_claims_middleware::ConcealmentReason;
 
+use crate::documents::Revision;
 use crate::issuer::Credentials;
 use crate::DemoError;
 
@@ -75,15 +77,13 @@ async fn check_stream(
     if first.view().value != "budget v1" {
         return Err("unexpected initial revision".into());
     }
-    let end = stream.message::<StringValue>().await;
     if id == "interrupted" {
+        let end = stream.message::<StringValue>().await;
         if !matches!(end, Err(ref error) if error.code == ErrorCode::Unavailable
             && error.message.as_deref() == Some("subscription closed"))
         {
             return Err("expected an unavailable terminal error after the first revision".into());
         }
-    } else if end?.is_some() {
-        return Err("expected clean end after one revision".into());
     }
     Ok(())
 }
@@ -101,7 +101,54 @@ fn check_rpc_failure(error: ConnectError, expected: ErrorCode, concealed: bool) 
     Ok(())
 }
 
-pub async fn exercise(address: SocketAddr, tokens: &Credentials, observations: &Observations) -> Result<(), DemoError> {
+async fn change_grants(
+    rpc: &DocumentServiceClient<HttpClient>,
+    tokens: &Credentials,
+    updates: watch::Sender<Revision>,
+) -> Result<(), DemoError> {
+    let mut reader = rpc
+        .watch_document_with_options("budget".into(), options(Some(&tokens.accepted))?)
+        .await?;
+    let mut editor = rpc
+        .private_watch_document_with_options("budget".into(), options(Some(&tokens.collaborator))?)
+        .await?;
+    for stream in [&mut reader, &mut editor] {
+        let first = stream
+            .message::<StringValue>()
+            .await?
+            .ok_or("expected initial revision")?;
+        if first.view().value != "budget v1" {
+            return Err("expected both callers to see the initial revision".into());
+        }
+    }
+    updates.send_replace(Revision {
+        body: "budget v2",
+        readers: &["editor"],
+    });
+    drop(updates);
+    if !matches!(reader.message::<StringValue>().await, Err(error) if error.code == ErrorCode::PermissionDenied) {
+        return Err("expected the revoked reader's stream to end with permission_denied".into());
+    }
+    let changed = editor
+        .message::<StringValue>()
+        .await?
+        .ok_or("expected another revision")?;
+    if changed.view().value != "budget v2" || editor.message::<StringValue>().await?.is_some() {
+        return Err("expected the editor to see the new revision followed by a clean end".into());
+    }
+    writeln!(
+        io::stdout(),
+        "WatchDocument after access changed: reader permission_denied, editor budget v2"
+    )?;
+    Ok(())
+}
+
+pub async fn exercise(
+    address: SocketAddr,
+    tokens: &Credentials,
+    observations: &Observations,
+    updates: watch::Sender<Revision>,
+) -> Result<(), DemoError> {
     let timeout = Duration::from_secs(5);
     let http = Client::builder().no_proxy().timeout(timeout).build()?;
     let config = ClientConfig::new(format!("http://{address}").parse()?)
@@ -201,5 +248,5 @@ pub async fn exercise(address: SocketAddr, tokens: &Credentials, observations: &
             )?;
         }
     }
-    Ok(())
+    change_grants(&rpc, tokens, updates).await
 }

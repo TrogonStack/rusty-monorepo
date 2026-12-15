@@ -5,8 +5,19 @@ cd "${MISE_PROJECT_ROOT:?}"
 
 package=trogon_claims_middleware
 tree="$(cargo tree --locked -p "$package" -p claims_server_example --edges normal,build --prefix none)"
-if grep -Eq '^(axum|axum-core|connectrpc|connectrpc-build|protox|tokio|jsonwebtoken|reqwest|rusqlite|rustls|tonic|sqlx|spicedb-grpc-tonic) ' <<< "$tree"; then
+if grep -Eq '^(async-nats|axum|axum-core|connectrpc|connectrpc-build|protox|tokio|jsonwebtoken|reqwest|rusqlite|rustls|tonic|sqlx|spicedb-grpc-tonic) ' <<< "$tree"; then
   echo "Default builds must exclude web frameworks, runtimes, JWT libraries and service generators" >&2
+  exit 1
+fi
+
+tree="$(cargo tree --locked -p claims_server_example --features live --edges normal,build --prefix none)"
+if grep -q '^async-nats ' <<< "$tree"; then
+  echo "The approval listener must build without JetStream" >&2
+  exit 1
+fi
+tree="$(cargo tree --locked -p claims_server_example --features jetstream --edges normal,build --prefix none)"
+if grep -q '^trogon_claims_jwt ' <<< "$tree"; then
+  echo "The event worker must build without the JWKS verifier" >&2
   exit 1
 fi
 
@@ -27,4 +38,5 @@ cargo clippy --locked -p "$package" "${providers[@]}" -p claims_server_example -
 for profile in --no-default-features --all-features; do
   RUSTDOCFLAGS="${RUSTDOCFLAGS:+$RUSTDOCFLAGS }-D warnings" cargo doc --locked -p "$package" "${providers[@]}" "$profile" --no-deps
 done
+cargo test --locked -p claims_server_example --all-features --bins --test directory --test live
 cargo run --locked -p claims_server_example --features server --bin claims-server

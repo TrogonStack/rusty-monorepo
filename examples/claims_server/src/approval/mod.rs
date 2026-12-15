@@ -1,19 +1,25 @@
 //! Direct and delegated approval with SpiceDB and a PostgreSQL outbox.
 
+mod directory;
 mod handlers;
+#[cfg(feature = "jetstream")]
+pub mod jetstream;
 pub mod outbox;
+
+use std::sync::Arc;
 
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use thiserror::Error;
 use trogon_claims::{
-    object_id, object_type, relation_name, ActorIssuer, ActorKey, AuthenticatedPrincipal, CheckOutcome, CheckRequest,
-    CurrentActor, Delegated, Direct, DynamicClaims, ObjectId, ObjectReference, PrincipalKey, Refined, SubjectReference,
-    Unclassified, ValueObjectError,
+    object_type, relation_name, ActorIssuer, ActorKey, AuthenticatedPrincipal, CheckOutcome, CheckRequest,
+    CurrentActor, Delegated, Direct, DynamicClaims, ObjectId, ObjectReference, Refined, SubjectReference, Unclassified,
+    ValueObjectError,
 };
 use trogon_claims_spicedb::{Consistency, Decision, SpiceDb, SpiceDbError};
 
-pub use self::handlers::routes;
+pub use self::directory::{Directory, DirectoryError, InMemoryDirectory};
+pub use self::handlers::{routes, routes_with_directory};
 use self::outbox::{Actor, ApprovalError};
 
 type DirectCaller = AuthenticatedPrincipal<DynamicClaims, Refined<Unclassified, Direct>>;
@@ -31,54 +37,30 @@ enum RequestError {
     Approval(#[from] ApprovalError),
 }
 
-// This fixture stands in for the application's issuer-scoped account directory.
-fn account(key: &PrincipalKey) -> Result<ObjectId, RequestError> {
-    match (key.issuer().as_str(), key.sub().as_str()) {
-        ("https://issuer.example", "account-a") => Ok(object_id!("alice")),
-        ("https://issuer.example", "account-b") => Ok(object_id!("bob")),
-        _ => Err(RequestError::Denied),
-    }
-}
-
-fn direct(caller: DirectCaller) -> Result<Actor, RequestError> {
-    Ok(Actor::User {
-        id: account(caller.key())?,
-    })
-}
-
-fn service_id(key: &ActorKey) -> Option<ObjectId> {
-    let ActorIssuer::Stated(issuer) = key.issuer() else {
+fn service_id(directory: &dyn Directory, key: &ActorKey) -> Option<ObjectId> {
+    let ActorIssuer::Stated(_) = key.issuer() else {
         return None;
     };
-    if issuer.as_str() != "https://services.example" {
-        return None;
-    }
-    match key {
-        ActorKey::Subject { sub, .. } if sub.as_str() == "app-1" => Some(object_id!("assistant")),
-        ActorKey::Subject { sub, .. } if sub.as_str() == "app-2" => Some(object_id!("other-service")),
-        ActorKey::Subject { sub, .. } if sub.as_str() == "app-3" => Some(object_id!("workflow")),
-        ActorKey::Client { client_id, .. } if client_id.as_str() == "assistant-client" => Some(object_id!("assistant")),
-        _ => None,
-    }
+    directory.service(key)
 }
 
 /// Newest first, bounded by the verified actor chain. These IDs are audit-only.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ActorHistory(Vec<String>);
 
-impl From<&CurrentActor> for ActorHistory {
-    fn from(current: &CurrentActor) -> Self {
+impl ActorHistory {
+    fn resolve(directory: &dyn Directory, current: &CurrentActor) -> Self {
         Self(
             current
                 .prior_actors()
-                .map(|prior| historical_subject(prior.key()))
+                .map(|prior| historical_subject(directory, prior.key()))
                 .collect(),
         )
     }
 }
 
-fn historical_subject(key: &ActorKey) -> String {
-    if let Some(id) = service_id(key) {
+fn historical_subject(directory: &dyn Directory, key: &ActorKey) -> String {
+    if let Some(id) = service_id(directory, key) {
         return id.into_string();
     }
 
@@ -97,22 +79,30 @@ fn historical_subject(key: &ActorKey) -> String {
     format!("unmapped:{digest:x}")
 }
 
-fn delegated(caller: DelegatedCaller) -> Result<Actor, RequestError> {
-    let current = caller.current_actor();
-    Ok(Actor::OnBehalfOf {
-        service: service_id(current.key()).ok_or(RequestError::Denied)?,
-        user: account(caller.key())?,
-        history: ActorHistory::from(current),
-    })
-}
-
 #[derive(Clone)]
 struct Approvals {
     permissions: SpiceDb,
     pool: PgPool,
+    directory: Arc<dyn Directory>,
 }
 
 impl Approvals {
+    fn direct(&self, caller: DirectCaller) -> Result<Actor, RequestError> {
+        Ok(Actor::User {
+            id: self.directory.account(caller.key()).ok_or(RequestError::Denied)?,
+        })
+    }
+
+    fn delegated(&self, caller: DelegatedCaller) -> Result<Actor, RequestError> {
+        let current = caller.current_actor();
+        let directory = self.directory.as_ref();
+        Ok(Actor::OnBehalfOf {
+            service: service_id(directory, current.key()).ok_or(RequestError::Denied)?,
+            user: directory.account(caller.key()).ok_or(RequestError::Denied)?,
+            history: ActorHistory::resolve(directory, current),
+        })
+    }
+
     async fn require(&self, request: CheckRequest, consistency: Consistency) -> Result<Decision, RequestError> {
         let decision = self.permissions.check(&request, consistency).await?;
         match decision.outcome() {

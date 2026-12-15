@@ -125,6 +125,10 @@ impl Server {
         }
     }
 
+    pub fn root_der(&self) -> &[u8] {
+        &self.cert
+    }
+
     pub fn calls(&self) -> usize {
         self.calls.load(Ordering::Relaxed)
     }
@@ -144,7 +148,7 @@ impl Server {
             jwks_url: &self.url,
             signing_algorithm,
         })
-        .trusted_root_der(&self.cert)
+        .trusted_root_der(self.root_der())
     }
 
     pub fn auth(&self) -> BearerAuth<JwksVerifier> {
