@@ -40,13 +40,17 @@ The test uses an ephemeral certificate and installs its root on the verifier.
 use std::time::Duration;
 use claims_server_example::approval::routes;
 use sqlx::PgPool;
-use trogon_claims_jwt::{JwksVerifier, SigningAlgorithm};
+use trogon_claims_jwt::{JwksConfig, JwksVerifier, SigningAlgorithm};
 use trogon_claims_middleware::BearerAuth;
 use trogon_claims_spicedb::SpiceDb;
 
-let verifier = JwksVerifier::builder(
-    "https://issuer.example", "documents", jwks_url, SigningAlgorithm::Es256,
-).build()?;
+let verifier = JwksVerifier::builder(JwksConfig {
+    issuer: "https://issuer.example",
+    audience: "documents",
+    jwks_url,
+    signing_algorithm: SigningAlgorithm::Es256,
+})
+.build()?;
 let auth = BearerAuth::new(verifier);
 let permissions = SpiceDb::connect(spicedb_url, service_credential, Duration::from_secs(5)).await?;
 let pool = PgPool::connect(database_url).await?;

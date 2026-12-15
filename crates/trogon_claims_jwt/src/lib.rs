@@ -65,6 +65,26 @@ pub struct JwksVerifier {
     profile: IngestProfile,
 }
 
+/// Required trust settings for [`JwksVerifier::builder`].
+/// Supply these from service configuration before accepting requests.
+#[derive(Clone, Copy)]
+pub struct JwksConfig<'a> {
+    /// Exact value required in the token's `iss` claim.
+    pub issuer: &'a str,
+    /// Service identifier that must appear in the token's `aud` claim.
+    pub audience: &'a str,
+    /// Fixed HTTPS endpoint for the issuer's public signing keys.
+    pub jwks_url: &'a str,
+    /// The only signature algorithm this verifier accepts.
+    pub signing_algorithm: SigningAlgorithm,
+}
+
+struct KeyTiming {
+    timeout: Duration,
+    cache_ttl: Duration,
+    refresh_interval: Duration,
+}
+
 /// Key transport and caching settings for [`JwksVerifier`].
 #[must_use]
 pub struct JwksVerifierBuilder {
@@ -73,24 +93,35 @@ pub struct JwksVerifierBuilder {
     url: String,
     algorithm: SigningAlgorithm,
     root: Option<Vec<u8>>,
-    timeout: Duration,
-    ttl: Duration,
-    refresh_interval: Duration,
+    timing: KeyTiming,
 }
 
 impl JwksVerifier {
-    /// Start with the exact issuer, service audience and HTTPS JWKS endpoint
-    /// supplied by the application at startup.
-    pub fn builder(issuer: &str, audience: &str, jwks_url: &str, algorithm: SigningAlgorithm) -> JwksVerifierBuilder {
+    /// Start with named [`JwksConfig`] settings. The builder owns its copy.
+    ///
+    /// The builder rejects positional arguments because the issuer and key
+    /// source URLs are easy to reverse.
+    ///
+    /// ```compile_fail
+    /// use trogon_claims_jwt::{JwksVerifier, SigningAlgorithm};
+    ///
+    /// let _ = JwksVerifier::builder(
+    ///     "https://issuer.example/keys", "documents", "https://issuer.example",
+    ///     SigningAlgorithm::Es256,
+    /// );
+    /// ```
+    pub fn builder(config: JwksConfig<'_>) -> JwksVerifierBuilder {
         JwksVerifierBuilder {
-            issuer: issuer.to_owned(),
-            audience: audience.to_owned(),
-            url: jwks_url.to_owned(),
-            algorithm,
+            issuer: config.issuer.to_owned(),
+            audience: config.audience.to_owned(),
+            url: config.jwks_url.to_owned(),
+            algorithm: config.signing_algorithm,
             root: None,
-            timeout: Duration::from_secs(2),
-            ttl: Duration::from_secs(300),
-            refresh_interval: Duration::from_secs(30),
+            timing: KeyTiming {
+                timeout: Duration::from_secs(2),
+                cache_ttl: Duration::from_secs(300),
+                refresh_interval: Duration::from_secs(30),
+            },
         }
     }
 
@@ -137,15 +168,20 @@ impl JwksVerifierBuilder {
 
     /// Bound the total time waiting for a key, including concurrent refreshes.
     pub fn timeout(mut self, timeout: Duration) -> Self {
-        self.timeout = timeout;
+        self.timing.timeout = timeout;
         self
     }
 
-    /// Set the maximum lifetime of a cached set and minimum time between
-    /// refresh attempts. Neither interval may be zero.
-    pub fn cache_policy(mut self, ttl: Duration, refresh_interval: Duration) -> Self {
-        self.ttl = ttl;
-        self.refresh_interval = refresh_interval;
+    /// Set the maximum lifetime of a cached key set. Defaults to five minutes.
+    pub fn cache_ttl(mut self, ttl: Duration) -> Self {
+        self.timing.cache_ttl = ttl;
+        self
+    }
+
+    /// Set the minimum delay between refresh attempts. Defaults to 30 seconds.
+    /// The interval must be positive and at most the [cache lifetime](Self::cache_ttl).
+    pub fn refresh_interval(mut self, interval: Duration) -> Self {
+        self.timing.refresh_interval = interval;
         self
     }
 
@@ -154,7 +190,8 @@ impl JwksVerifierBuilder {
         if self.issuer.trim().is_empty() || self.audience.trim().is_empty() {
             return Err(ConfigurationError::MissingTrust);
         }
-        if self.timeout.is_zero() || self.refresh_interval.is_zero() || self.refresh_interval > self.ttl {
+        let timing = self.timing;
+        if timing.timeout.is_zero() || timing.refresh_interval.is_zero() || timing.refresh_interval > timing.cache_ttl {
             return Err(ConfigurationError::InvalidTiming);
         }
         let Ok(url) = Url::parse(&self.url) else {
@@ -172,19 +209,12 @@ impl JwksVerifierBuilder {
             .https_only(true)
             .redirect(Policy::none())
             .no_proxy()
-            .timeout(self.timeout);
+            .timeout(timing.timeout);
         if let Some(root) = self.root {
             client = client.tls_certs_only([Certificate::from_der(&root)?]);
         }
         let algorithm = self.algorithm.algorithm();
-        let keys = KeySource::new(
-            client.build()?,
-            url,
-            algorithm,
-            self.timeout,
-            self.ttl,
-            self.refresh_interval,
-        );
+        let keys = KeySource::new(client.build()?, url, algorithm, timing);
         let mut validation = Validation::new(algorithm);
         validation.set_issuer(&[self.issuer]);
         validation.set_audience(&[self.audience]);

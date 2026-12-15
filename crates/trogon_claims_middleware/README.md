@@ -100,11 +100,16 @@ The optional [JWT provider](../trogon_claims_jwt/README.md) implements
 trusted application configuration. Choose a single signing algorithm.
 
 ```rust
-use trogon_claims_jwt::{JwksVerifier, SigningAlgorithm};
+use trogon_claims_jwt::{JwksConfig, JwksVerifier, SigningAlgorithm};
 use trogon_claims_middleware::BearerAuth;
 
-let verifier = JwksVerifier::builder(issuer, audience, jwks_url, SigningAlgorithm::Es256)
-    .build()?;
+let verifier = JwksVerifier::builder(JwksConfig {
+    issuer,
+    audience,
+    jwks_url,
+    signing_algorithm: SigningAlgorithm::Es256,
+})
+.build()?;
 let auth = BearerAuth::new(verifier);
 ```
 

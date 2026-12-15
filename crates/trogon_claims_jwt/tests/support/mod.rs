@@ -14,7 +14,7 @@ use tokio_rustls::rustls::crypto::aws_lc_rs;
 use tokio_rustls::rustls::pki_types::PrivatePkcs8KeyDer;
 use tokio_rustls::rustls::ServerConfig;
 use tokio_rustls::TlsAcceptor;
-use trogon_claims_jwt::{JwksVerifier, JwksVerifierBuilder, SigningAlgorithm};
+use trogon_claims_jwt::{JwksConfig, JwksVerifier, JwksVerifierBuilder, SigningAlgorithm};
 use trogon_claims_middleware::BearerAuth;
 
 pub fn claims() -> Value {
@@ -137,8 +137,14 @@ impl Server {
         self.respond(ok(body));
     }
 
-    pub fn builder(&self, algorithm: SigningAlgorithm) -> JwksVerifierBuilder {
-        JwksVerifier::builder("https://issuer.example", "documents", &self.url, algorithm).trusted_root_der(&self.cert)
+    pub fn builder(&self, signing_algorithm: SigningAlgorithm) -> JwksVerifierBuilder {
+        JwksVerifier::builder(JwksConfig {
+            issuer: "https://issuer.example",
+            audience: "documents",
+            jwks_url: &self.url,
+            signing_algorithm,
+        })
+        .trusted_root_der(&self.cert)
     }
 
     pub fn auth(&self) -> BearerAuth<JwksVerifier> {

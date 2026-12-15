@@ -13,7 +13,7 @@ use tokio_rustls::rustls::crypto::aws_lc_rs;
 use tokio_rustls::rustls::pki_types::PrivatePkcs8KeyDer;
 use tokio_rustls::rustls::SignatureScheme;
 use trogon_claims::RoleName;
-use trogon_claims_jwt::{JwksVerifier, SigningAlgorithm};
+use trogon_claims_jwt::{ConfigurationError, JwksConfig, JwksVerifier, SigningAlgorithm};
 use trogon_claims_middleware::{AuthenticationError, BearerAuth};
 
 use support::{claims, headers, Issuer, Server};
@@ -23,28 +23,61 @@ async fn pass_refresh_interval() {
 }
 
 #[test]
-fn configuration_requires_https_and_bounded_refresh() {
-    for url in [
+fn configuration_requires_trust_https_and_bounded_refresh() {
+    let config = JwksConfig {
+        issuer: "https://issuer.example",
+        audience: "documents",
+        jwks_url: "https://issuer.example/keys",
+        signing_algorithm: SigningAlgorithm::Rs256,
+    };
+    for blank in ["", " \t"] {
+        for settings in [
+            JwksConfig {
+                issuer: blank,
+                ..config
+            },
+            JwksConfig {
+                audience: blank,
+                ..config
+            },
+        ] {
+            assert!(
+                matches!(
+                    JwksVerifier::builder(settings).build(),
+                    Err(ConfigurationError::MissingTrust)
+                ),
+                "issuer and audience must both be nonblank"
+            );
+        }
+    }
+    for jwks_url in [
+        "",
         "http://issuer.example/keys",
         "https://user@issuer.example",
         "https://issuer.example/#fragment",
     ] {
         assert!(
-            JwksVerifier::builder("issuer", "app", url, SigningAlgorithm::Es256)
-                .build()
-                .is_err(),
+            matches!(
+                JwksVerifier::builder(JwksConfig { jwks_url, ..config }).build(),
+                Err(ConfigurationError::InvalidSource)
+            ),
             "invalid source"
         );
     }
-    let builder = || JwksVerifier::builder("issuer", "app", "https://issuer.example/keys", SigningAlgorithm::Rs256);
-    assert!(
+    let builder = || JwksVerifier::builder(config);
+    for invalid in [
+        builder().timeout(Duration::ZERO),
+        builder().cache_ttl(Duration::ZERO),
+        builder().refresh_interval(Duration::ZERO),
         builder()
-            .cache_policy(Duration::from_secs(1), Duration::from_secs(2))
-            .build()
-            .is_err(),
-        "refresh exceeds TTL"
-    );
-    assert!(builder().timeout(Duration::ZERO).build().is_err(), "zero timeout");
+            .cache_ttl(Duration::from_secs(1))
+            .refresh_interval(Duration::from_secs(2)),
+    ] {
+        assert!(
+            matches!(invalid.build(), Err(ConfigurationError::InvalidTiming)),
+            "timings must be positive and the refresh interval cannot exceed the cache lifetime"
+        );
+    }
 }
 
 #[tokio::test]
@@ -52,6 +85,7 @@ async fn concurrent_requests_share_keys_and_get_their_own_principals() {
     let issuer = Issuer::new("a");
     let server = Server::new(&issuer.body()).await;
     let auth = server.auth();
+    assert_eq!(server.calls(), 0, "building the verifier must not fetch keys");
     let first = issuer.sign(&claims());
     let mut next = claims();
     next["sub"] = json!("editor");
@@ -177,7 +211,8 @@ async fn rotation_replaces_retired_keys_and_misses_share_a_cooldown() {
     let auth = BearerAuth::new(
         server
             .builder(SigningAlgorithm::Es256)
-            .cache_policy(Duration::from_secs(60), Duration::from_millis(500))
+            .cache_ttl(Duration::from_secs(60))
+            .refresh_interval(Duration::from_millis(500))
             .build()
             .expect("refresh settings"),
     );
@@ -201,7 +236,8 @@ async fn expired_keys_are_unavailable_until_the_source_recovers() {
     let auth = BearerAuth::new(
         server
             .builder(SigningAlgorithm::Es256)
-            .cache_policy(Duration::from_millis(500), Duration::from_millis(500))
+            .cache_ttl(Duration::from_millis(500))
+            .refresh_interval(Duration::from_millis(500))
             .build()
             .expect("short cache"),
     );
@@ -266,12 +302,12 @@ async fn bounds_io_and_rejects_redirects() {
     let server = Server::new("").await;
     let token = issuer.sign(&claims());
     let untrusted = BearerAuth::new(
-        JwksVerifier::builder(
-            "https://issuer.example",
-            "documents",
-            &server.url,
-            SigningAlgorithm::Es256,
-        )
+        JwksVerifier::builder(JwksConfig {
+            issuer: "https://issuer.example",
+            audience: "documents",
+            jwks_url: &server.url,
+            signing_algorithm: SigningAlgorithm::Es256,
+        })
         .build()
         .expect("system roots"),
     );
