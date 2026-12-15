@@ -1,5 +1,7 @@
 //! Relay approved documents through JetStream to an idempotent PostgreSQL projection.
 
+mod constants;
+
 use std::io;
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -16,12 +18,7 @@ use tokio::time::timeout;
 
 use super::outbox::{deliver_one, RelayError};
 
-const STREAM: &str = "CLAIMS_APPROVALS";
-const SUBJECT: &str = "example.document.approved.v2";
-const DURABLE: &str = "approval_projector";
-const MAX_BYTES: i64 = 16 * 1024 * 1024;
-const DEADLINE: Duration = Duration::from_secs(5);
-const ACK_WAIT: Duration = Duration::from_secs(6);
+use self::constants::{ACK_WAIT, DEADLINE, DURABLE, MAX_BYTES, STREAM, SUBJECT};
 
 type WorkerResult<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
