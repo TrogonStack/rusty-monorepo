@@ -20,6 +20,10 @@ run_suite() (
   trap cleanup EXIT
   trap 'exit 1' INT TERM
 
+  if [[ $suite == showcase ]]; then
+    cargo run --locked -p claims_server_example --features server --bin claims-server
+  fi
+
   if [[ $suite != spice ]]; then
     POSTGRES_PASSWORD=$(openssl rand -hex 32)
     export POSTGRES_PASSWORD
