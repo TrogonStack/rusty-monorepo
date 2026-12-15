@@ -32,7 +32,7 @@ server = [
 ]
 
 session-test = ["server"]
-live = ["approval", "dep:trogon_claims_jwt", "tokio/signal"]
+live = ["approval", "dep:trogon_claims_jwt", "tokio/fs", "tokio/signal"]
 jetstream = ["approval", "dep:async-nats"]
 approval = [
     "server", "dep:sha2", "dep:sqlx", "dep:thiserror", "dep:trogon_claims_spicedb",

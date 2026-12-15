@@ -201,7 +201,7 @@ impl DocumentService for Documents {
             .ok()
             .flatten()
             .ok_or_else(|| ConnectError::unauthenticated("expiration required"))?;
-        let seconds = u64::try_from(expiry.secs()).ok().ok_or_else(expired)?;
+        let seconds = u64::try_from(expiry.secs()).map_err(|error| expired().with_source(error))?;
         let watch = Watch {
             documents: self.clone(),
             caller,

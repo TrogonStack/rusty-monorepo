@@ -66,14 +66,15 @@ async fn configured_server_resolves_external_identities_on_both_transports() -> 
     let files = tempfile::tempdir()?;
     let root = files.path().join("issuer.der");
     let directory = files.path().join("directory.json");
-    std::fs::write(&root, keys.root_der())?;
-    std::fs::write(
+    tokio::fs::write(&root, keys.root_der()).await?;
+    tokio::fs::write(
         &directory,
         r#"{
       "users":[{"iss":"https://issuer.example","sub":"external-user","id":"alice"}],
       "services":[{"iss":"https://service.example","client_id":"processor","id":"workflow"}]
     }"#,
-    )?;
+    )
+    .await?;
     let mut server = Command::new(SERVER)
         .env_clear()
         .env("CLAIMS_LISTEN", "127.0.0.1:0")
