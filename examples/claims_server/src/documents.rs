@@ -1,3 +1,6 @@
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
 use axum::extract::Path;
 use axum::middleware::from_fn_with_state;
 use axum::routing::get;
@@ -8,6 +11,7 @@ use claims_server_example::proto::example::v1::{
 };
 use connectrpc::{ConnectError, Encodable, RequestContext, Response, ServiceRequest, ServiceResult, ServiceStream};
 use http::StatusCode;
+use tokio::sync::watch;
 use trogon_claims::{AuthenticatedPrincipal, ClaimType, ClaimValue, DynamicClaims};
 use trogon_claims_middleware::axum::require_bearer;
 use trogon_claims_middleware::connectrpc::authenticated;
@@ -15,7 +19,30 @@ use trogon_claims_middleware::{BearerAuth, RejectionPolicy};
 
 use crate::issuer::Verifier;
 
-pub struct Documents;
+#[cfg(test)]
+#[path = "documents_tests.rs"]
+mod tests;
+
+pub struct Revision {
+    pub body: &'static str,
+    pub readers: &'static [&'static str],
+}
+
+pub struct Documents {
+    revisions: watch::Receiver<Revision>,
+    now: Arc<dyn Fn() -> Option<Duration> + Send + Sync>,
+}
+
+impl Documents {
+    pub fn new() -> (Self, watch::Sender<Revision>) {
+        let (updates, revisions) = watch::channel(Revision {
+            body: "budget v1",
+            readers: &["reader", "editor"],
+        });
+        let now = Arc::new(|| SystemTime::now().duration_since(UNIX_EPOCH).ok());
+        (Self { revisions, now }, updates)
+    }
+}
 
 pub fn routes(auth: BearerAuth<Verifier>, private: BearerAuth<Verifier>) -> Router {
     let private_routes = Router::new()
