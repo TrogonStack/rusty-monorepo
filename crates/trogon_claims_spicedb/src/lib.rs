@@ -140,6 +140,17 @@ impl SpiceDb {
     /// Connect with the configured service credential. Use an HTTPS origin
     /// with native trust roots, or an HTTP loopback IP for a local fixture.
     /// The timeout applies to the initial connection and to each RPC.
+    ///
+    /// Positional arguments make it easy to swap the endpoint and credential.
+    ///
+    /// ```compile_fail
+    /// use std::time::Duration;
+    /// use trogon_claims_spicedb::SpiceDb;
+    ///
+    /// async fn connect(endpoint: &str, service_credential: &str) {
+    ///     let _ = SpiceDb::connect(service_credential, endpoint, Duration::from_secs(2)).await;
+    /// }
+    /// ```
     pub async fn connect(endpoint_url: &str, token: &str, deadline: Duration) -> Result<Self, SpiceDbError> {
         // gRPC encodes at most eight digits, with hours as its largest unit.
         if deadline.is_zero() || deadline.as_secs() / 3600 > 99_999_999 {

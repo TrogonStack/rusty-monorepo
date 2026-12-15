@@ -309,3 +309,15 @@ async fn rejects_unsafe_or_malformed_settings_before_connecting() {
     }
     assert!(ZedToken::try_new(" ").is_err(), "blank revision");
 }
+
+#[tokio::test]
+async fn configuration_errors_omit_service_credentials() {
+    let marker = credential();
+    let malformed = format!("{marker} ");
+    let error = SpiceDb::connect("http://127.0.0.1:1", &malformed, Duration::from_secs(1))
+        .await
+        .err()
+        .expect("reject whitespace in credentials");
+    assert!(matches!(error, SpiceDbError::InvalidCredential));
+    assert!(!format!("{error:?} {error}").contains(&marker));
+}
