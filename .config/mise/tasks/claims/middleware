@@ -10,6 +10,17 @@ if grep -Eq '^(async-nats|axum|axum-core|connectrpc|connectrpc-build|protox|toki
   exit 1
 fi
 
+tree="$(cargo tree --locked -p claims_server_example --features live --edges normal,build --prefix none)"
+if grep -q '^async-nats ' <<< "$tree"; then
+  echo "The approval listener must build without JetStream" >&2
+  exit 1
+fi
+tree="$(cargo tree --locked -p claims_server_example --features jetstream --edges normal,build --prefix none)"
+if grep -q '^trogon_claims_jwt ' <<< "$tree"; then
+  echo "The event worker must build without the JWKS verifier" >&2
+  exit 1
+fi
+
 tree="$(cargo tree --locked -p "$package" --no-default-features --features connectrpc --edges normal,build --prefix none)"
 if grep -Eq '^(axum|axum-core) ' <<< "$tree"; then
   echo "The ConnectRPC adapter must work independently of Axum" >&2
