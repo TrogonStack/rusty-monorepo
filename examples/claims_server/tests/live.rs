@@ -155,5 +155,38 @@ async fn configured_server_resolves_external_identities_on_both_transports() -> 
     }
     assert_eq!(keys.calls(), 1);
     server.kill().await?;
+    #[cfg(feature = "jetstream")]
+    project_approvals(&pool).await?;
+    Ok(())
+}
+
+#[cfg(feature = "jetstream")]
+async fn project_approvals(pool: &PgPool) -> Result<(), TestError> {
+    claims_server_example::approval::jetstream::initialize(pool).await?;
+    let database = std::env::var_os("CLAIMS_POSTGRES_URL").ok_or("fixture database missing")?;
+    let broker = std::env::var_os("CLAIMS_NATS_URL").ok_or("fixture broker missing")?;
+    for pass in ["deliver", "restart"] {
+        let status = timeout(
+            Duration::from_secs(20),
+            Command::new(env!("CARGO_BIN_EXE_claims-events"))
+                .env_clear()
+                .env("CLAIMS_POSTGRES_URL", &database)
+                .env("CLAIMS_NATS_URL", &broker)
+                .kill_on_drop(true)
+                .status(),
+        )
+        .await??;
+        assert!(status.success(), "worker failed on {pass}");
+        let projected: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM outbox o
+             JOIN approval_inbox i ON i.source = o.event->>'source' AND i.event_id = o.id::text
+             JOIN approval_totals t ON t.document_id = i.document_id
+             WHERE o.delivered_at IS NOT NULL AND i.actor = o.event->'data'->'actor'
+             AND i.document_id = o.event->'data'->>'document_id' AND t.approvals = 1",
+        )
+        .fetch_one(pool)
+        .await?;
+        assert_eq!(projected, 4, "one projection per approval on {pass}");
+    }
     Ok(())
 }

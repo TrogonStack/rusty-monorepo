@@ -16,6 +16,11 @@ name = "claims-approvals"
 path = "src/bin/claims-approvals.rs"
 required-features = ["live"]
 
+[[bin]]
+name = "claims-events"
+path = "src/bin/claims-events.rs"
+required-features = ["jetstream"]
+
 [features]
 default = []
 server = [
