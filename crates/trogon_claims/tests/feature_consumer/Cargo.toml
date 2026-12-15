@@ -7,6 +7,7 @@ publish = false
 [workspace]
 
 [features]
+request = ["trogon_claims/request"]
 session-request = ["jwt-handoff", "serde", "trogon_claims/axum", "dep:axum-core", "dep:http", "dep:tokio"]
 serde = ["trogon_claims/serde"]
 jwt-handoff = ["json", "dep:jsonwebtoken", "dep:serde_json", "dep:getrandom"]

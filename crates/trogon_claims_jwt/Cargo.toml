@@ -1,0 +1,26 @@
+[package]
+name = "trogon_claims_jwt"
+version = "0.0.0"
+edition = "2021"
+rust-version = "1.94"
+publish = false
+description = "Bearer JWT verification against an independently configured HTTPS key set"
+
+[dependencies]
+jsonwebtoken = { version = "11.1", default-features = false, features = ["aws_lc_rs"] }
+reqwest = { workspace = true }
+serde_json = { workspace = true, features = ["raw_value"] }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["sync", "time"] }
+trogon_claims = { path = "../trogon_claims", features = ["json"] }
+trogon_claims_middleware = { path = "../trogon_claims_middleware" }
+
+[dev-dependencies]
+base64 = "0.22"
+http = { workspace = true }
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
+tokio = { workspace = true, features = ["net", "io-util"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs"] }
+
+[lints]
+workspace = true

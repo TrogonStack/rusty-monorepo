@@ -14,7 +14,8 @@ macros = ["dep:trogon_claims_macros"]
 serde = ["dep:serde"]
 json = ["dep:serde_json", "dep:fluent-uri"]
 spicedb = ["dep:prost", "dep:prost-types", "trogon_claims_syntax/spicedb", "trogon_claims_macros?/spicedb"]
-axum = ["dep:axum-core", "dep:http"]
+request = ["dep:http"]
+axum = ["dep:axum-core", "request"]
 
 [lints.rust]
 unexpected_cfgs = { level = "deny", check-cfg = ['cfg(dylint_lib, values("trogon_dylint_lints"))'] }

@@ -1,0 +1,15 @@
+definition service {}
+
+definition user {
+    relation agent: service
+    permission act_as = agent
+}
+
+caveat is_verified(verified bool) {
+    verified
+}
+
+definition document {
+    relation reviewer: user | user with is_verified
+    permission approve = reviewer
+}

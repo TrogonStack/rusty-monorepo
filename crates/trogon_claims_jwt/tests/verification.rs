@@ -1,0 +1,304 @@
+mod support;
+
+use std::time::Duration;
+
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine;
+use jsonwebtoken::jwk::Jwk;
+use jsonwebtoken::{Algorithm, DecodingKey};
+use rcgen::{KeyPair, RsaKeySize, PKCS_RSA_SHA256};
+use serde_json::{json, Value};
+use tokio::time::sleep;
+use tokio_rustls::rustls::crypto::aws_lc_rs;
+use tokio_rustls::rustls::pki_types::PrivatePkcs8KeyDer;
+use tokio_rustls::rustls::SignatureScheme;
+use trogon_claims::RoleName;
+use trogon_claims_jwt::{JwksVerifier, SigningAlgorithm};
+use trogon_claims_middleware::{AuthenticationError, BearerAuth};
+
+use support::{claims, headers, Issuer, Server};
+
+async fn pass_refresh_interval() {
+    sleep(Duration::from_millis(510)).await;
+}
+
+#[test]
+fn configuration_requires_https_and_bounded_refresh() {
+    for url in [
+        "http://issuer.example/keys",
+        "https://user@issuer.example",
+        "https://issuer.example/#fragment",
+    ] {
+        assert!(
+            JwksVerifier::builder("issuer", "app", url, SigningAlgorithm::Es256)
+                .build()
+                .is_err(),
+            "invalid source"
+        );
+    }
+    let builder = || JwksVerifier::builder("issuer", "app", "https://issuer.example/keys", SigningAlgorithm::Rs256);
+    assert!(
+        builder()
+            .cache_policy(Duration::from_secs(1), Duration::from_secs(2))
+            .build()
+            .is_err(),
+        "refresh exceeds TTL"
+    );
+    assert!(builder().timeout(Duration::ZERO).build().is_err(), "zero timeout");
+}
+
+#[tokio::test]
+async fn concurrent_requests_share_keys_and_get_their_own_principals() {
+    let issuer = Issuer::new("a");
+    let server = Server::new(&issuer.body()).await;
+    let auth = server.auth();
+    let first = issuer.sign(&claims());
+    let mut next = claims();
+    next["sub"] = json!("editor");
+    let second = issuer.sign(&next);
+    let (first, second) = tokio::join!(auth.authenticate(&first), auth.authenticate(&second));
+    let reader = first.expect("accepted reader");
+    assert_eq!(reader.name(), Some("reader"));
+    assert!(
+        reader.is_in_role(&RoleName::try_new("member").expect("role")),
+        "role projected"
+    );
+    assert_eq!(second.expect("accepted editor").name(), Some("editor"));
+    assert_eq!(server.calls(), 1);
+}
+
+#[tokio::test]
+async fn verifies_rs256_only_when_configured() {
+    let pair = KeyPair::generate_rsa_for(&PKCS_RSA_SHA256, RsaKeySize::_2048).expect("generate RSA key");
+    let mut public = Jwk::from_decoding_key(
+        &DecodingKey::from_rsa_der(pair.public_key_raw()),
+        Some(Algorithm::RS256),
+    )
+    .expect("public key");
+    public.common.key_id = Some("a".into());
+    let server = Server::new(&json!({"keys": [public]}).to_string()).await;
+    let key = aws_lc_rs::sign::any_supported_type(&PrivatePkcs8KeyDer::from(pair.serialize_der()).into())
+        .expect("read RSA key");
+    let signer = key
+        .choose_scheme(&[SignatureScheme::RSA_PKCS1_SHA256])
+        .expect("RSA signer");
+    let header = json!({"alg":"RS256","typ":"at+jwt","kid":"a"});
+    let message = format!(
+        "{}.{}",
+        URL_SAFE_NO_PAD.encode(header.to_string()),
+        URL_SAFE_NO_PAD.encode(claims().to_string())
+    );
+    let signature = signer.sign(message.as_bytes()).expect("sign RSA fixture");
+    let request = headers(&format!("{message}.{}", URL_SAFE_NO_PAD.encode(signature)));
+    assert_eq!(
+        server.auth().authenticate(&request).await.err(),
+        Some(AuthenticationError::Invalid)
+    );
+    assert_eq!(server.calls(), 0);
+    let auth = BearerAuth::new(server.builder(SigningAlgorithm::Rs256).build().expect("RSA settings"));
+    assert_eq!(
+        auth.authenticate(&request).await.expect("valid RSA token").name(),
+        Some("reader")
+    );
+}
+
+#[tokio::test]
+async fn requires_access_token_type_and_key_id_without_header_key_discovery() {
+    let mut issuer = Issuer::new("a");
+    let server = Server::new(&issuer.body()).await;
+    let auth = server.auth();
+    let header = issuer.header.clone();
+    for variant in 0..4 {
+        issuer.header = header.clone();
+        match variant {
+            0 => issuer.header.kid = None,
+            1 => issuer.header.typ = Some("JWT".into()),
+            2 => issuer.header.jku = Some("https://other.example/keys".into()),
+            _ => issuer.header.crit = Some(vec!["extension".into()]),
+        }
+        assert_eq!(
+            auth.authenticate(&issuer.sign(&claims())).await.err(),
+            Some(AuthenticationError::Invalid)
+        );
+    }
+    assert_eq!(server.calls(), 0);
+    issuer.header = header;
+    issuer.header.typ = Some("application/at+jwt".into());
+    auth.authenticate(&issuer.sign(&claims()))
+        .await
+        .expect("full access token media type");
+}
+
+#[tokio::test]
+async fn validates_signature_issuer_audience_subject_time_and_bearer_binding() {
+    let issuer = Issuer::new("a");
+    let server = Server::new(&issuer.body()).await;
+    let auth = server.auth();
+    let now = jsonwebtoken::get_current_timestamp();
+    for (field, value) in [
+        ("iss", json!("elsewhere")),
+        ("iss", json!(["https://issuer.example"])),
+        ("aud", json!("other")),
+        ("sub", json!("")),
+        ("exp", json!(now)),
+        ("nbf", json!(now + 300)),
+        ("nbf", json!("tomorrow")),
+        ("cnf", json!({"jkt":"asserted"})),
+    ] {
+        let mut payload = claims();
+        payload[field] = value;
+        assert_eq!(
+            auth.authenticate(&issuer.sign(&payload)).await.err(),
+            Some(AuthenticationError::Invalid),
+            "{field}"
+        );
+    }
+    for field in ["iss", "sub", "aud", "exp"] {
+        let mut payload = claims();
+        payload.as_object_mut().expect("claims object").remove(field);
+        assert_eq!(
+            auth.authenticate(&issuer.sign(&payload)).await.err(),
+            Some(AuthenticationError::Invalid),
+            "missing {field}"
+        );
+    }
+    assert_eq!(
+        auth.authenticate(&Issuer::new("a").sign(&claims())).await.err(),
+        Some(AuthenticationError::Invalid)
+    );
+    assert_eq!(server.calls(), 1);
+}
+
+#[tokio::test]
+async fn rotation_replaces_retired_keys_and_misses_share_a_cooldown() {
+    let old = Issuer::new("a");
+    let new = Issuer::new("b");
+    let server = Server::new(&old.body()).await;
+    let auth = BearerAuth::new(
+        server
+            .builder(SigningAlgorithm::Es256)
+            .cache_policy(Duration::from_secs(60), Duration::from_millis(500))
+            .build()
+            .expect("refresh settings"),
+    );
+    let first = old.sign(&claims());
+    let next = new.sign(&claims());
+    auth.authenticate(&first).await.expect("current key");
+    server.rotate(&new.body());
+    pass_refresh_interval().await;
+    auth.authenticate(&next).await.expect("rotated key");
+    assert_eq!(
+        auth.authenticate(&first).await.err(),
+        Some(AuthenticationError::Invalid)
+    );
+    assert_eq!(server.calls(), 2);
+}
+
+#[tokio::test]
+async fn expired_keys_are_unavailable_until_the_source_recovers() {
+    let issuer = Issuer::new("a");
+    let server = Server::new(&issuer.body()).await;
+    let auth = BearerAuth::new(
+        server
+            .builder(SigningAlgorithm::Es256)
+            .cache_policy(Duration::from_millis(500), Duration::from_millis(500))
+            .build()
+            .expect("short cache"),
+    );
+    let token = issuer.sign(&claims());
+    auth.authenticate(&token).await.expect("initial key");
+    server.respond("HTTP/1.1 503 Unavailable\r\nContent-Length: 0\r\n\r\n".into());
+    pass_refresh_interval().await;
+    for _ in 0..2 {
+        assert_eq!(
+            auth.authenticate(&token).await.err(),
+            Some(AuthenticationError::Unavailable)
+        );
+    }
+    assert_eq!(server.calls(), 2);
+    server.rotate(&issuer.body());
+    pass_refresh_interval().await;
+    auth.authenticate(&token).await.expect("recovered");
+    assert_eq!(server.calls(), 3);
+}
+
+#[tokio::test]
+async fn rejects_unusable_ambiguous_and_oversized_key_sources() {
+    let issuer = Issuer::new("a");
+    let token = issuer.sign(&claims());
+    let server = Server::new("").await;
+    let oversized = format!("{}{}", " ".repeat(65536), issuer.body());
+    server.respond(format!(
+        "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n{:x}\r\n{}\r\n0\r\n\r\n",
+        oversized.len(),
+        oversized
+    ));
+    assert_eq!(
+        server.auth().authenticate(&token).await.err(),
+        Some(AuthenticationError::Unavailable)
+    );
+    let as_value = || serde_json::to_value(&issuer.public).expect("serialize public key");
+    let replace = |name: &str, value: Value| {
+        let mut key = as_value();
+        key[name] = value;
+        json!({"keys":[key]}).to_string()
+    };
+    for body in [
+        "invalid".into(),
+        json!({"keys":[]}).to_string(),
+        json!({"keys":[as_value(),as_value()]}).to_string(),
+        replace("use", json!("enc")),
+        replace("key_ops", json!(["sign"])),
+        replace("alg", json!("ES384")),
+        oversized,
+    ] {
+        server.rotate(&body);
+        assert_eq!(
+            server.auth().authenticate(&token).await.err(),
+            Some(AuthenticationError::Unavailable)
+        );
+    }
+}
+
+#[tokio::test]
+async fn bounds_io_and_rejects_redirects() {
+    let issuer = Issuer::new("a");
+    let server = Server::new("").await;
+    let token = issuer.sign(&claims());
+    let untrusted = BearerAuth::new(
+        JwksVerifier::builder(
+            "https://issuer.example",
+            "documents",
+            &server.url,
+            SigningAlgorithm::Es256,
+        )
+        .build()
+        .expect("system roots"),
+    );
+    assert_eq!(
+        untrusted.authenticate(&token).await.err(),
+        Some(AuthenticationError::Unavailable)
+    );
+    assert_eq!(server.calls(), 0);
+    server.respond(format!(
+        "HTTP/1.1 302 Found\r\nLocation: {}\r\nContent-Length: 0\r\n\r\n",
+        server.url
+    ));
+    assert_eq!(
+        server.auth().authenticate(&token).await.err(),
+        Some(AuthenticationError::Unavailable)
+    );
+    assert_eq!(server.calls(), 1);
+    server.respond(String::new());
+    let auth = BearerAuth::new(
+        server
+            .builder(SigningAlgorithm::Es256)
+            .timeout(Duration::from_millis(150))
+            .build()
+            .expect("short timeout"),
+    );
+    let result = tokio::time::timeout(Duration::from_secs(3), auth.authenticate(&token))
+        .await
+        .expect("bounded key fetch");
+    assert_eq!(result.err(), Some(AuthenticationError::Unavailable));
+}

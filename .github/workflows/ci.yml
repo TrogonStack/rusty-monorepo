@@ -80,6 +80,9 @@ jobs:
       - name: Check claims contracts, feature gates and allocation budgets
         run: mise run github:workflows:ci:check-claims
 
+      - name: Verify direct and delegated approvals with SpiceDB and PostgreSQL
+        run: mise run claims:approval
+
       - name: Check claims libraries on minimum Rust
         run: mise run claims:msrv
 

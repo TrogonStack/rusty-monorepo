@@ -4,7 +4,8 @@ set -euo pipefail
 cd "${MISE_PROJECT_ROOT:?}"
 report=target/claims-coverage
 cargo tarpaulin --locked --skip-clean --engine Llvm --all-features \
-  --packages trogon_claims trogon_claims_middleware \
+  --packages trogon_claims trogon_claims_middleware trogon_claims_jwt trogon_claims_session trogon_claims_spicedb claims_server_example \
   --include-files 'crates/trogon_claims/src/*' 'crates/trogon_claims_middleware/src/*' \
+    'crates/trogon_claims_spicedb/src/*' 'crates/trogon_claims_jwt/src/*' 'crates/trogon_claims_session/src/*' \
   --out Xml --output-dir "$report" --timeout 300
 .config/mise/tasks/github/workflows/ci/check-claims-coverage "$report/cobertura.xml"

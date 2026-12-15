@@ -86,6 +86,7 @@ check_dependency_tree() {
 
 consumer run "" runtime
 consumer run dependency-default runtime
+consumer run request request
 consumer run macros literals
 consumer run json typed_runtime
 consumer run spicedb spicedb_types
@@ -96,6 +97,7 @@ consumer run macros,spicedb spicedb_proc_bridge
 
 for features in "" dependency-default json; do
   check_dependency_tree "$features" absent
+  expect_missing "$features" request E0432 request
   expect_missing "$features" literals E0603 principal_kind
   expect_missing "$features" proc_bridge E0432 __private
   expect_missing "$features" object_literals E0432 object_id object_type

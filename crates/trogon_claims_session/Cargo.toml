@@ -1,0 +1,27 @@
+[package]
+name = "trogon_claims_session"
+version = "0.0.0"
+edition = "2021"
+rust-version = "1.94"
+publish = false
+description = "Certificate-bound sessions for trusted SQLite stores"
+
+[dependencies]
+base64 = "0.22"
+getrandom = { version = "0.4", features = ["std"] }
+rusqlite = { version = "0.42", features = ["bundled"] }
+rustls = { version = "0.23", default-features = false, features = ["std"] }
+serde_json = { workspace = true }
+sha2 = "0.10"
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["sync"] }
+trogon_claims = { path = "../trogon_claims", features = ["serde"] }
+trogon_claims_middleware = { path = "../trogon_claims_middleware" }
+zeroize = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+trogon_claims = { path = "../trogon_claims", features = ["json"] }
+
+[lints]
+workspace = true

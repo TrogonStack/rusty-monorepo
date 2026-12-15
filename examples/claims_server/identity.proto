@@ -9,3 +9,16 @@ service IdentityService {
   rpc WhoAmI(google.protobuf.Empty) returns (google.protobuf.StringValue);
   rpc PrivateWhoAmI(google.protobuf.Empty) returns (google.protobuf.StringValue);
 }
+
+service DocumentService {
+  rpc GetDocument(google.protobuf.StringValue) returns (google.protobuf.StringValue);
+  rpc PrivateGetDocument(google.protobuf.StringValue) returns (google.protobuf.StringValue);
+  rpc WatchDocument(google.protobuf.StringValue) returns (stream google.protobuf.StringValue);
+  rpc PrivateWatchDocument(google.protobuf.StringValue) returns (stream google.protobuf.StringValue);
+}
+
+service ApprovalService {
+  rpc Approve(google.protobuf.StringValue) returns (google.protobuf.Empty);
+  rpc ApproveOnBehalfOf(google.protobuf.StringValue) returns (google.protobuf.Empty);
+  rpc PrivateApprove(google.protobuf.StringValue) returns (google.protobuf.Empty);
+}

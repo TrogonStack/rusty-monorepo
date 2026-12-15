@@ -9,7 +9,7 @@ description = "Bearer authentication for Axum and ConnectRPC using trogon_claims
 [features]
 default = []
 axum = ["dep:axum", "trogon_claims/axum"]
-connectrpc = ["dep:connectrpc"]
+connectrpc = ["dep:connectrpc", "trogon_claims/request"]
 
 [dependencies]
 trogon_claims = { path = "../trogon_claims", default-features = false }
@@ -18,6 +18,7 @@ axum = { workspace = true, optional = true }
 connectrpc = { workspace = true, optional = true }
 
 [dev-dependencies]
+trogon_claims = { path = "../trogon_claims", features = ["json"] }
 futures-util = { version = "0.3", default-features = false }
 tokio = { workspace = true }
 tower = { workspace = true }
