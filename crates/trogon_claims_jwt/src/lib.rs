@@ -3,6 +3,7 @@
 mod constants;
 mod keys;
 #[cfg(test)]
+#[path = "lib_tests.rs"]
 mod tests;
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -157,11 +158,18 @@ impl JwksVerifier {
         &self,
         compact: &str,
         key: &DecodingKey,
-        _clock: impl FnOnce() -> Option<NumericDate>,
+        clock: impl FnOnce() -> Option<NumericDate>,
     ) -> Option<Principal> {
         let verified = decode::<Box<RawValue>>(compact, key, &self.validation).ok()?;
         let raw = jwt_payload_from_json(&verified.claims).ok()?;
         let ingested = Identity::<DynamicClaims>::ingest(&raw, &self.profile).ok()?;
+        let claims = ingested.identity().claims().standard();
+        let expires_at = claims.expires_at().ok()??;
+        let not_before = claims.not_before().ok()?;
+        let now = clock()?;
+        if now >= expires_at || not_before.is_some_and(|start| now < start) {
+            return None;
+        }
         matches!(ingested.identity().binding(), Binding::Bearer).then(|| ingested.into_principal())
     }
 }
@@ -226,10 +234,10 @@ impl JwksVerifierBuilder {
         validation.set_issuer(&[self.issuer]);
         validation.set_audience(&[self.audience]);
         validation.set_required_spec_claims(&["iss", "sub", "aud", "exp"]);
-        validation.validate_nbf = true;
-        validation.leeway = 0;
-        // The library uses a strict less-than comparison at second precision.
-        validation.reject_tokens_expiring_in_less_than = 1;
+        // jsonwebtoken rounds dates to whole seconds. Check both bounds in
+        // principal using the signed payload's NumericDate values instead.
+        validation.validate_exp = false;
+        validation.validate_nbf = false;
         let profile = IngestProfile::new(
             AuthenticationType::try_new("jwt")?,
             NameClaimType::new(WellKnownClaim::Sub.into()),
