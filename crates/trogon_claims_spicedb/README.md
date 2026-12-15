@@ -16,14 +16,14 @@ use std::time::Duration;
 use trogon_claims::{
     CheckOutcome, CheckRequest, ObjectReference, RelationName, SubjectReference,
 };
-use trogon_claims_spicedb::{Consistency, SpiceDb, SpiceDbError};
+use trogon_claims_spicedb::{Consistency, SpiceDb, SpiceDbConfig, SpiceDbError};
 
 async fn connect(service_credential: &str) -> Result<SpiceDb, SpiceDbError> {
-    SpiceDb::connect(
-        "https://permissions.example.org:50051",
+    SpiceDb::connect(SpiceDbConfig {
+        endpoint: "https://permissions.example.org:50051",
         service_credential,
-        Duration::from_secs(2),
-    ).await
+        deadline: Duration::from_secs(2),
+    }).await
 }
 
 async fn can_approve(
@@ -37,6 +37,9 @@ async fn can_approve(
     Ok(matches!(decision.outcome(), CheckOutcome::HasPermission))
 }
 ```
+
+Pass the service credential without a `Bearer` prefix. The deadline applies
+separately to the initial connection and each permission check.
 
 Use the same resource and subject identifiers as the relationship writer.
 For example, resolve the verified issuer and subject to a local account

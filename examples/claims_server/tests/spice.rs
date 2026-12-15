@@ -6,7 +6,7 @@ use std::time::Duration;
 use trogon_claims::{
     param_name, relation_name, CheckContext, CheckOutcome, CheckRequest, ParamDeclaration, SubjectReference,
 };
-use trogon_claims_spicedb::{Consistency, SpiceDb};
+use trogon_claims_spicedb::{Consistency, SpiceDb, SpiceDbConfig};
 
 type TestError = Box<dyn std::error::Error + Send + Sync>;
 
@@ -41,7 +41,12 @@ async fn live_permissions_revisions_and_caveats() -> Result<(), TestError> {
         "a second seed must refuse to replace the schema"
     );
 
-    let db = SpiceDb::connect(&endpoint, &token, Duration::from_secs(5)).await?;
+    let db = SpiceDb::connect(SpiceDbConfig {
+        endpoint: &endpoint,
+        service_credential: &token,
+        deadline: Duration::from_secs(5),
+    })
+    .await?;
     let grant = db
         .check(&review("http", "alice", None)?, Consistency::FullyConsistent)
         .await?;

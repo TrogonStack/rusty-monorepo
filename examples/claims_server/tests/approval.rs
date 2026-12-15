@@ -19,7 +19,7 @@ use reqwest::Client;
 use serde_json::{json, Value};
 use sqlx::PgPool;
 use tokio::net::TcpListener;
-use trogon_claims_spicedb::SpiceDb;
+use trogon_claims_spicedb::{SpiceDb, SpiceDbConfig};
 
 type TestError = Box<dyn std::error::Error + Send + Sync>;
 
@@ -357,7 +357,12 @@ async fn verified_approvals_reach_the_transaction_with_the_same_actor_over_both_
         .ok()
         .ok_or("missing fixture token")?;
     spice::seed(&endpoint, &token).await?;
-    let permissions = SpiceDb::connect(&endpoint, &token, Duration::from_secs(5)).await?;
+    let permissions = SpiceDb::connect(SpiceDbConfig {
+        endpoint: &endpoint,
+        service_credential: &token,
+        deadline: Duration::from_secs(5),
+    })
+    .await?;
     let url = std::env::var("CLAIMS_POSTGRES_URL")
         .ok()
         .ok_or("missing fixture database")?;
