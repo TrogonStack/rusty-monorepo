@@ -130,6 +130,13 @@ impl ApprovalStream {
         .await
     }
 
+    /// Check the durable consumer after an empty pull. A previous worker
+    /// may have left a delivery that is still inside its acknowledgement window.
+    pub async fn has_pending_deliveries(&self) -> WorkerResult<bool> {
+        let state = timeout(DEADLINE, self.consumer.get_info()).await??;
+        Ok(state.num_pending != 0 || state.num_ack_pending != 0)
+    }
+
     /// Wait briefly for one event. A failed write leaves it eligible for
     /// redelivery after the acknowledgement deadline.
     pub async fn consume_one(&self, pool: &PgPool) -> WorkerResult<Option<Receipt>> {

@@ -98,7 +98,7 @@ async fn restart_after_publish_and_redelivery_after_rollback_count_one_approval(
     assert!(restarted.status.success(), "worker restart");
     let report = String::from_utf8(restarted.stdout)?;
     assert!(
-        report.contains("applied 1 approvals, skipped 1 duplicates"),
+        report.trim() == "JetStream published=0 applied=1 duplicates=1",
         "a restart must wait for the pending delivery and process both copies, got {report}"
     );
     let worker = ApprovalStream::connect(&broker).await?;

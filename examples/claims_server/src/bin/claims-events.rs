@@ -27,11 +27,14 @@ async fn drain() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         }
         if worker.publish_one(&pool).await? {
             published += 1;
-        } else if receipt.is_none() {
+        } else if receipt.is_none() && !worker.has_pending_deliveries().await? {
             break;
         }
     }
-    writeln!(io::stdout(), "JetStream acknowledged {published} publications, applied {applied} approvals, skipped {duplicates} duplicates.")?;
+    writeln!(
+        io::stdout(),
+        "JetStream published={published} applied={applied} duplicates={duplicates}"
+    )?;
     Ok(())
 }
 
