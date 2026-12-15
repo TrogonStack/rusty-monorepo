@@ -1,6 +1,9 @@
 //! Direct and delegated approval with SpiceDB and a PostgreSQL outbox.
 
+mod directory;
 mod handlers;
+#[cfg(feature = "jetstream")]
+pub mod jetstream;
 pub mod outbox;
 
 use sha2::{Digest, Sha256};
@@ -13,6 +16,7 @@ use trogon_claims::{
 };
 use trogon_claims_spicedb::{Consistency, Decision, SpiceDb, SpiceDbError};
 
+pub use self::directory::{Directory, DirectoryError, InMemoryDirectory};
 pub use self::handlers::routes;
 use self::outbox::{Actor, ApprovalError};
 
