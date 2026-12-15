@@ -16,17 +16,32 @@ use trogon_claims_middleware::connectrpc::refined;
 use trogon_claims_middleware::{BearerAuth, BearerVerifier, RejectionPolicy};
 use trogon_claims_spicedb::SpiceDb;
 
-use super::{delegated, direct, ApprovalError, Approvals, DelegatedCaller, DirectCaller, RequestError};
+use super::{ApprovalError, Approvals, DelegatedCaller, DirectCaller, Directory, InMemoryDirectory, RequestError};
 use crate::proto::example::v1::{ApprovalService, APPROVAL_SERVICE_PRIVATE_APPROVE_SPEC};
 
-/// Install one verifier on both transports. Only the private procedure and route
-/// conceal rejected credentials and authorization failures.
+/// Use the example identities from the bundled `directory.json`.
 pub fn routes<V: BearerVerifier<Claims = DynamicClaims>>(
     auth: BearerAuth<V>,
     permissions: SpiceDb,
     pool: PgPool,
 ) -> Router {
-    let app = Approvals { permissions, pool };
+    let directory = InMemoryDirectory::from_json(include_str!("../../directory.json")).expect("bundled directory");
+    routes_with_directory(auth, permissions, pool, directory)
+}
+
+/// Share the supplied directory and verifier across Axum and ConnectRPC.
+/// Only the private procedure and route conceal authentication and authorization failures.
+pub fn routes_with_directory<V: BearerVerifier<Claims = DynamicClaims>>(
+    auth: BearerAuth<V>,
+    permissions: SpiceDb,
+    pool: PgPool,
+    directory: impl Directory,
+) -> Router {
+    let app = Approvals {
+        permissions,
+        pool,
+        directory: Arc::new(directory),
+    };
     let private = auth.clone().with_rejection_policy(RejectionPolicy::Conceal);
     let rpc_auth = auth
         .clone()
@@ -53,7 +68,7 @@ async fn approve(
     caller: DirectCaller,
     Path(id): Path<String>,
 ) -> Result<StatusCode, RequestError> {
-    app.approve(direct(caller)?, &id).await?;
+    app.approve(app.direct(caller)?, &id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -62,7 +77,7 @@ async fn approve_on_behalf_of(
     caller: DelegatedCaller,
     Path(id): Path<String>,
 ) -> Result<StatusCode, RequestError> {
-    app.approve(delegated(caller)?, &id).await?;
+    app.approve(app.delegated(caller)?, &id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -73,7 +88,7 @@ impl ApprovalService for Approvals {
         request: ServiceRequest<'_, StringValue>,
     ) -> ServiceResult<impl Encodable<Empty> + Send + use<'a>> {
         let caller: DirectCaller = refined(&ctx)?;
-        self.approve(direct(caller)?, request.value).await?;
+        self.approve(self.direct(caller)?, request.value).await?;
         Response::ok(Empty::default())
     }
 
@@ -83,7 +98,7 @@ impl ApprovalService for Approvals {
         request: ServiceRequest<'_, StringValue>,
     ) -> ServiceResult<impl Encodable<Empty> + Send + use<'a>> {
         let caller: DelegatedCaller = refined(&ctx)?;
-        self.approve(delegated(caller)?, request.value).await?;
+        self.approve(self.delegated(caller)?, request.value).await?;
         Response::ok(Empty::default())
     }
 
