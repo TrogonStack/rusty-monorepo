@@ -2,8 +2,11 @@
 
 mod constants;
 mod keys;
+#[cfg(test)]
+#[path = "lib_tests.rs"]
+mod tests;
 
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use jsonwebtoken::{decode, decode_header, Algorithm, DecodingKey, Validation};
 use reqwest::redirect::Policy;
@@ -11,8 +14,8 @@ use reqwest::{Certificate, Client, Url};
 use serde_json::value::RawValue;
 use trogon_claims::ingest::jwt_payload_from_json;
 use trogon_claims::{
-    AuthenticationType, Binding, DynamicClaims, Identity, IngestProfile, NameClaimType, Principal, RoleClaimType,
-    ValueObjectError, WellKnownClaim,
+    AuthenticationType, Binding, DynamicClaims, Identity, IngestProfile, NameClaimType, NumericDate, Principal,
+    RoleClaimType, ValueObjectError, WellKnownClaim,
 };
 use trogon_claims_middleware::{BearerToken, BearerVerifier, VerificationError};
 
@@ -151,10 +154,22 @@ impl JwksVerifier {
 
     // Keep all token parser diagnostics private. Preserve the signed JSON,
     // including duplicate fields, through the claims ingest boundary.
-    fn principal(&self, compact: &str, key: &DecodingKey) -> Option<Principal> {
+    fn principal(
+        &self,
+        compact: &str,
+        key: &DecodingKey,
+        clock: impl FnOnce() -> Option<NumericDate>,
+    ) -> Option<Principal> {
         let verified = decode::<Box<RawValue>>(compact, key, &self.validation).ok()?;
         let raw = jwt_payload_from_json(&verified.claims).ok()?;
         let ingested = Identity::<DynamicClaims>::ingest(&raw, &self.profile).ok()?;
+        let claims = ingested.identity().claims().standard();
+        let expires_at = claims.expires_at().ok()??;
+        let not_before = claims.not_before().ok()?;
+        let now = clock()?;
+        if now >= expires_at || not_before.is_some_and(|start| now < start) {
+            return None;
+        }
         matches!(ingested.identity().binding(), Binding::Bearer).then(|| ingested.into_principal())
     }
 }
@@ -219,10 +234,10 @@ impl JwksVerifierBuilder {
         validation.set_issuer(&[self.issuer]);
         validation.set_audience(&[self.audience]);
         validation.set_required_spec_claims(&["iss", "sub", "aud", "exp"]);
-        validation.validate_nbf = true;
-        validation.leeway = 0;
-        // The library uses a strict less-than comparison at second precision.
-        validation.reject_tokens_expiring_in_less_than = 1;
+        // jsonwebtoken rounds dates to whole seconds. Check both bounds in
+        // principal using the signed payload's NumericDate values instead.
+        validation.validate_exp = false;
+        validation.validate_nbf = false;
         let profile = IngestProfile::new(
             AuthenticationType::try_new("jwt")?,
             NameClaimType::new(WellKnownClaim::Sub.into()),
@@ -243,6 +258,10 @@ impl BearerVerifier for JwksVerifier {
         let compact = token.expose_for_verification();
         let id = self.key_id(compact).ok_or(VerificationError::Invalid)?;
         let key = self.keys.get(&id).await?;
-        self.principal(compact, &key).ok_or(VerificationError::Invalid)
+        self.principal(compact, &key, || {
+            let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
+            NumericDate::try_new(now.as_secs().try_into().ok()?, now.subsec_nanos()).ok()
+        })
+        .ok_or(VerificationError::Invalid)
     }
 }

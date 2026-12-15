@@ -34,9 +34,14 @@ The first eligible request fetches keys. Each request verifies its own token.
 The verifier accepts compact JWTs up to 16 KiB. It requires a nonempty
 `kid` and a token type of `at+jwt` or
 `application/at+jwt`. It checks the signature, exact issuer, audience
-membership, nonempty subject, expiration and optional not-before time with
-zero clock leeway. Keep the service clock synchronized. Tokens containing a
-`cnf` claim need a separate verifier that checks proof of possession.
+membership and nonempty subject. Tokens containing a `cnf` claim need a
+separate verifier that checks proof of possession.
+
+Every token must include a numeric expiration time (`exp`). The verifier
+rejects the token at that instant. If the token also specifies a numeric
+start time (`nbf`), the verifier accepts it from that instant onward until
+expiration. It compares both timestamps at nanosecond precision with zero
+clock leeway. Keep the service clock synchronized.
 
 The returned principal uses `jwt` authentication, `sub` for the name and
 `roles` for role membership. The application still decides who may access
