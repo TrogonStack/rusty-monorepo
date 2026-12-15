@@ -33,10 +33,11 @@ example.
 
 ### Approve a document on behalf of a user
 
-Run `mise run claims:approval` with Docker and OpenSSL to exercise the
+Run `mise run claims:approval -- showcase` with Docker and OpenSSL to exercise the
 [approval example](../../examples/claims_server/README.md). HTTP and ConnectRPC
 share a JWT verifier, check the user and service grants in SpiceDB, and commit
-the approval and its CloudEvent together in PostgreSQL.
+the approval and its CloudEvent together in PostgreSQL. A separate worker
+delivers the event through JetStream and applies it once per source and ID.
 
 ### Read and watch a document
 

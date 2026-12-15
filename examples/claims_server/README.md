@@ -9,40 +9,118 @@ CloudEvent identifying who acted commit in one PostgreSQL transaction.
 From the workspace root, with Docker running and OpenSSL on your path, run
 
 ```sh
-mise run claims:approval
+mise run claims:approval -- showcase
 ```
 
-The [runner](../../.config/mise/tasks/claims/approval) enables the
-`approval` feature and starts disposable PostgreSQL and SpiceDB containers
-on loopback. The [end-to-end test](tests/approval.rs) starts an HTTPS key
-server and a Tokio listener, sends signed requests through both transports,
-and prints the committed direct, single-hop and chained approvals. It shuts
-down after the checks.
+The [runner](../../.config/mise/tasks/claims/approval) uses disposable loopback
+services and generates its own credentials. You do not need an existing issuer,
+database or NATS account.
 
-To run one part, pass its name after `--`.
+1. Watch the [document client](src/document_client.rs) open ConnectRPC streams.
+   The editor gets the next revision. The reader loses access and gets
+   `permission_denied`. The [stream tests](src/documents_tests.rs) also cover
+   expiration during active and idle watches.
+2. The [external clients](tests/live.rs) start the approval server as a separate
+   process. HTTP and ConnectRPC share one HTTPS key cache and one directory.
+   Each client submits a direct and a delegated approval. Look for `alice` and
+   the nested `workflow` actor in the committed CloudEvents.
+3. The [worker](src/bin/claims-events.rs) publishes those events to JetStream
+   and updates a PostgreSQL projection. The runner restarts the worker and
+   checks that each event still has its original actor and one approval.
+
+A fresh run prints these worker summaries.
+
+```text
+JetStream published=4 applied=4 duplicates=0
+JetStream published=0 applied=0 duplicates=0
+```
+
+The runner stops the examples and removes its containers. Run
+`mise run claims:approval` for the showcase and the focused suites.
 
 | Command | What it exercises |
 | --- | --- |
-| `mise run claims:approval -- approval` | Direct, delegated and private requests through both clients |
+| `mise run claims:approval -- live` | The standalone server and clients without a broker |
+| `mise run claims:approval -- jetstream` | Duplicate publication, a failed consumer write, redelivery and one committed effect |
+| `mise run claims:approval -- approval` | Direct, delegated, chained and private requests through both clients |
 | `mise run claims:approval -- spice` | Grants, denials, revisions and caveats in SpiceDB |
 | `mise run claims:approval -- outbox` | Atomic writes, competing approvals, rollback and delivery retries |
 
 For a smaller example without Docker, see the [identity and document server](../../crates/trogon_claims_middleware/README.md#run-the-example).
+The example package has no default features. The `live` and `jetstream`
+features each enable `approval` and can be used independently.
+
+## Keep the approval server running
+
+Use the [standalone listener](src/bin/claims-approvals.rs) with your own
+development services. It only accepts loopback addresses because it serves
+plaintext HTTP. Use TLS for remote clients. Apply the
+[PostgreSQL schema](src/approval/schema.sql) to an empty development database
+and provision the [SpiceDB schema](tests/support/approval.zed) and grants
+before sending requests. The listener never seeds either service.
+
+Supply these environment variables through your development configuration.
+Keep the service credential and database URL out of command lines and logs.
+
+| Variable | Value |
+| --- | --- |
+| `CLAIMS_LISTEN` | Loopback IP and port, such as `127.0.0.1:8080`. Port zero chooses a free port. |
+| `CLAIMS_ISSUER`, `CLAIMS_AUDIENCE` | Trusted issuer and audience of the access tokens |
+| `CLAIMS_ALGORITHM` | `ES256` or `RS256` |
+| `CLAIMS_JWKS_URL` | Fixed HTTPS public key endpoint |
+| `CLAIMS_ROOT_DER` | Optional path to a DER certificate replacing system roots for this key endpoint |
+| `CLAIMS_DIRECTORY` | Path to a trusted mapping file such as [directory.json](directory.json) |
+| `CLAIMS_SPICEDB_ENDPOINT`, `CLAIMS_SPICEDB_TOKEN` | SpiceDB origin and service credential without the Bearer prefix |
+| `CLAIMS_POSTGRES_URL` | PostgreSQL connection URL |
+
+```sh
+mise exec -- cargo run --locked -p claims_server_example --features live --bin claims-approvals
+```
+
+Use the printed address until you stop the server with Ctrl-C. For example,
+with the sample directory, grant `document:budget#reviewer@user:alice` in
+SpiceDB and create a pending document in PostgreSQL.
+
+```sql
+INSERT INTO documents (id, author_id) VALUES ('budget', 'bob');
+```
+
+Supply a signed `at+jwt` access token for `account-a` in `APPROVAL_TOKEN`
+through your client environment. With curl 8.3 or newer and port 8080, run
+
+```sh
+curl --variable %APPROVAL_TOKEN --expand-header 'Authorization: Bearer {{APPROVAL_TOKEN}}' \
+  --include --request POST http://127.0.0.1:8080/documents/budget/approve
+```
+
+A successful approval returns HTTP 204. Calling the private route without
+a credential returns an empty 404 with `Cache-Control: no-store`.
+
+```sh
+curl --include --request POST http://127.0.0.1:8080/private/documents/budget/approve
+```
+
+For ConnectRPC, use the [generated client example](tests/support/clients.rs).
+It sends the same Authorization header and a Protobuf string containing
+the document ID. Use another pending document for a second success.
+The [live test](tests/live.rs) exercises both clients with credentials
+from the same issuer and verifies the resulting actor history.
 
 ## Configure the middleware
 
 Build the verifier, SpiceDB channel and database pool once at startup. This
-fragment assumes the service supplies the URLs and service credential from
-trusted configuration and has already applied the [schema](src/approval/schema.sql).
+fragment assumes the service supplies the URLs, directory JSON and service
+credential from trusted configuration and has already applied the
+[schema](src/approval/schema.sql).
 The test uses an ephemeral certificate and installs its root on the verifier.
 
 ```rust
 use std::time::Duration;
-use claims_server_example::approval::routes;
+use claims_server_example::approval::{routes_with_directory, InMemoryDirectory};
 use sqlx::PgPool;
 use trogon_claims_jwt::{JwksConfig, JwksVerifier, SigningAlgorithm};
 use trogon_claims_middleware::BearerAuth;
-use trogon_claims_spicedb::SpiceDb;
+use trogon_claims_spicedb::{SpiceDb, SpiceDbConfig};
 
 let verifier = JwksVerifier::builder(JwksConfig {
     issuer: "https://issuer.example",
@@ -52,9 +130,14 @@ let verifier = JwksVerifier::builder(JwksConfig {
 })
 .build()?;
 let auth = BearerAuth::new(verifier);
-let permissions = SpiceDb::connect(spicedb_url, service_credential, Duration::from_secs(5)).await?;
+let permissions = SpiceDb::connect(SpiceDbConfig {
+    endpoint: spicedb_url,
+    service_credential,
+    deadline: Duration::from_secs(5),
+}).await?;
 let pool = PgPool::connect(database_url).await?;
-let router = routes(auth, permissions, pool);
+let directory = InMemoryDirectory::from_json(directory_json)?;
+let router = routes_with_directory(auth, permissions, pool, directory);
 axum::serve(listener, router).await?;
 ```
 
@@ -75,7 +158,7 @@ ConnectRPC handler obtains the same type from its request context.
 
 ```rust
 let caller: DelegatedCaller = refined(&ctx)?;
-self.approve(delegated(caller)?, request.value).await?;
+self.approve(self.delegated(caller)?, request.value).await?;
 Response::ok(Empty::default())
 ```
 
@@ -105,10 +188,15 @@ the service making the request.
 }
 ```
 
-The [example directory](src/approval/mod.rs) maps the issuer and subject to
+The [example directory](directory.json) maps the issuer and subject to
 `user:alice`. It resolves the service by its issuer and either `sub: app-1`
-or `client_id: assistant-client`. Replace those mappings with your account
-directory. A delegated request needs a recognized user and current service
+or `client_id: assistant-client`. To supply your own resolver, implement
+[Directory](src/approval/directory.rs) and pass it to `routes_with_directory`.
+Resolve `PrincipalKey` by issuer and subject. Resolve `ActorKey` by issuer,
+identifier kind and value. These lookups run synchronously, so use local data
+or a preloaded index. Return `None` for unknown keys.
+
+A delegated request needs a recognized user and current service
 with a stated issuer. A `may_act` claim alone describes eligibility and
 cannot establish who is acting.
 
@@ -198,7 +286,39 @@ Treat them as sensitive, especially when source identifiers are easy to
 guess. The event omits bearer tokens, roles, scopes and raw issuer claims.
 
 `outbox::deliver_one` locks a pending row with `FOR UPDATE SKIP LOCKED`.
-The demo acknowledges a successful write to stdout. In a worker, wait for
-the broker's acknowledgement inside the callback. An error or a five-second
-timeout leaves the event pending. A crash after acknowledgement and before
-commit can repeat delivery. Deduplicate by `(source, id)` at the consumer.
+The [JetStream publisher](src/approval/jetstream.rs) waits for the expected
+stream to confirm storage before recording `delivered_at`. An error or a
+five-second timeout leaves the event pending. A crash after acknowledgement
+and before commit can repeat delivery.
+
+## Project approvals with JetStream
+
+For the standalone example, apply [inbox.sql](src/approval/inbox.sql) to the
+same database and supply `CLAIMS_POSTGRES_URL` and `CLAIMS_NATS_URL`. Use a
+dedicated local NATS server with JetStream enabled and an address such as
+`nats://127.0.0.1:4222`. The worker provisions a file-backed work queue
+`CLAIMS_APPROVALS` on `example.document.approved.v2` and a durable pull
+consumer `approval_projector`. The queue rejects new writes at 16 MiB.
+
+```sh
+mise exec -- cargo run --locked -p claims_server_example --features jetstream --bin claims-events
+```
+
+The worker drains available rows and messages. After an empty 500 ms pull
+it checks the outbox and asks JetStream about pending and unacknowledged
+deliveries before exiting. A restarted worker waits through the six-second
+acknowledgement window for redelivery. Run the worker again after new
+approvals or an interruption.
+
+The consumer inserts the CloudEvent `(source, id)` and actor into
+`approval_inbox` and increments `approval_totals` in one SQL statement.
+Only the first insert can increment the count. The consumer waits for the
+database commit before acknowledging the message. Inspect the projection with
+
+```sql
+SELECT document_id, approvals FROM approval_totals ORDER BY document_id;
+```
+
+The [restart test](tests/jetstream.rs) forces a failure after broker
+acknowledgement, then forces a consumer rollback. Both copies reach the
+consumer and only one approval counts.
