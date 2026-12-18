@@ -1,5 +1,6 @@
 use std::error::Error;
 
+use rmcp::model::{ClientConfig, ProtocolVersion};
 use rmcp::service::{ClientInitializeError, RunningService, ServiceError};
 use rmcp::transport::streamable_http_client::{HttpStatusError, StreamableHttpError};
 use rmcp::transport::{DynamicTransportError, StreamableHttpClientTransport};
@@ -93,20 +94,31 @@ fn request_message(error: &ServiceError) -> String {
     }
 }
 
-pub(super) type Client = RunningService<RoleClient, ()>;
+pub(super) type Client = RunningService<RoleClient, ClientConfig>;
+
+// rmcp defaults to `ProtocolVersion::LATEST`, a revision without `initialize`. Servers that
+// do not know it, such as mcp.datadoghq.com, refuse the handshake with -32022.
+fn handshake() -> ClientConfig {
+    ClientConfig::default().with_protocol_version(ProtocolVersion::LATEST_WITH_INITIALIZE)
+}
 
 pub(super) async fn connect(ctx: &McpContext) -> Result<Client, ToolClientError> {
     let config = streamable_http_config(ctx.endpoint()?)?;
     let outcome = credentials(ctx, Reuse::ExistingOnly).await?;
     let authorized = authorized_client(&ctx.server_name, outcome).await?;
     Ok(match authorized {
-        Some(client) => ().serve(StreamableHttpClientTransport::with_client(client, config)).await?,
+        Some(client) => {
+            handshake()
+                .serve(StreamableHttpClientTransport::with_client(client, config))
+                .await?
+        }
         None => {
-            ().serve(StreamableHttpClientTransport::with_client(
-                default_http_client()?,
-                config,
-            ))
-            .await?
+            handshake()
+                .serve(StreamableHttpClientTransport::with_client(
+                    default_http_client()?,
+                    config,
+                ))
+                .await?
         }
     })
 }
