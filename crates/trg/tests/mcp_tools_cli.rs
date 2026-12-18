@@ -6,6 +6,10 @@ use assert_cmd::Command;
 use serde_json::{json, Value};
 use tiny_http::{Header, Method, Response, Server};
 
+// The versions mcp.datadoghq.com accepts on `initialize` as of December 2026.
+// It answers any other version with -32022 instead of negotiating down.
+const SUPPORTED_PROTOCOL_VERSIONS: [&str; 4] = ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"];
+
 struct Endpoint {
     address: String,
     server: std::sync::Arc<Server>,
@@ -33,6 +37,24 @@ impl Endpoint {
                         request.respond(Response::empty(202)).expect("notification");
                         continue;
                     };
+                    let requested = &rpc["params"]["protocolVersion"];
+                    if rpc["method"] == "initialize"
+                        && !SUPPORTED_PROTOCOL_VERSIONS.iter().any(|version| requested == version)
+                    {
+                        let reply = json!({"jsonrpc":"2.0","id":id,"error":{
+                            "code": -32022,
+                            "message": "unsupported protocol version",
+                            "data": {"requested": requested, "supported": SUPPORTED_PROTOCOL_VERSIONS}
+                        }});
+                        request
+                            .respond(
+                                Response::from_string(reply.to_string()).with_header(
+                                    Header::from_bytes("Content-Type", "application/json").expect("header"),
+                                ),
+                            )
+                            .expect("fixture rejection");
+                        continue;
+                    }
                     let result = match rpc["method"].as_str() {
                         Some("initialize") => json!({
                             "protocolVersion": rpc["params"]["protocolVersion"],
