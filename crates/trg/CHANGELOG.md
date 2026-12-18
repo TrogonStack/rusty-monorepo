@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.19.1](https://github.com/TrogonStack/rusty-monorepo/compare/trg@v0.19.0...trg@v0.19.1) (2026-12-18)
+
+
+### Bug Fixes
+
+* **trg:** Offer a handshake version that MCP servers accept ([#440](https://github.com/TrogonStack/rusty-monorepo/issues/440)) ([f086df9](https://github.com/TrogonStack/rusty-monorepo/commit/f086df994545b5a74e2b397f2d03d37fd75fce59))
+
 ## [0.19.0](https://github.com/TrogonStack/rusty-monorepo/compare/trg@v0.18.0...trg@v0.19.0) (2026-12-09)
 
 
