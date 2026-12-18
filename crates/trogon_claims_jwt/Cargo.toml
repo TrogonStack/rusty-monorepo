@@ -7,7 +7,7 @@ publish = false
 description = "Bearer JWT verification against an independently configured HTTPS key set"
 
 [dependencies]
-jsonwebtoken = { version = "11.1", default-features = false, features = ["aws_lc_rs"] }
+jsonwebtoken = { version = "12.0", default-features = false, features = ["aws_lc_rs"] }
 reqwest = { workspace = true }
 serde_json = { workspace = true, features = ["raw_value"] }
 thiserror = { workspace = true }
@@ -16,7 +16,7 @@ trogon_claims = { path = "../trogon_claims", features = ["json"] }
 trogon_claims_middleware = { path = "../trogon_claims_middleware" }
 
 [dev-dependencies]
-base64 = "0.22"
+base64 = "0.23"
 http = { workspace = true }
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
 tokio = { workspace = true, features = ["net", "io-util"] }
