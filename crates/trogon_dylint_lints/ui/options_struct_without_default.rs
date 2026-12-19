@@ -1,5 +1,5 @@
 // edition:2024
-#![allow(unused)]
+#![allow(unused, multiple_types_per_file, reason = "compare options structs with different default requirements")]
 
 // Public fields, no `Default`: fires.
 pub struct ConnectOptions {

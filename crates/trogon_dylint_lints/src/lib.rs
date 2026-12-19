@@ -1,7 +1,9 @@
 #![feature(rustc_private)]
 
 extern crate rustc_ast;
+extern crate rustc_attr_parsing;
 extern crate rustc_hir;
+extern crate rustc_lexer;
 extern crate rustc_lint;
 extern crate rustc_middle;
 extern crate rustc_session;
@@ -25,6 +27,7 @@ mod iterator_chain_in_for_header;
 mod literal_template_replace;
 mod manual_error_impl;
 mod multi_module_use;
+mod multiple_types_per_file;
 mod new_instead_of_from;
 mod options_struct_without_default;
 mod policy_config;
@@ -96,6 +99,7 @@ static POLICY_LINTS: &[&rustc_session::lint::Lint] = &[
     LITERAL_TEMPLATE_REPLACE,
     MANUAL_ERROR_IMPL,
     MULTI_MODULE_USE,
+    MULTIPLE_TYPES_PER_FILE,
     NEW_INSTEAD_OF_FROM,
     OPTIONS_STRUCT_WITHOUT_DEFAULT,
     POLICY_LINT_SUPPRESSION_WITHOUT_REASON,
@@ -782,6 +786,34 @@ rustc_session::declare_lint! {
     pub MULTI_MODULE_USE,
     Deny,
     "a `use` statement should import items from one module",
+}
+
+rustc_session::declare_lint! {
+    /// ### What it does
+    ///
+    /// Warns on each module-level `pub` or `pub(crate)` struct or enum after
+    /// the first in a source file. Only declarations active in the current
+    /// compilation count. Test code, generated code, and macro expansions
+    /// are excluded.
+    ///
+    /// ### Why is this bad?
+    ///
+    /// Separate files make shared types easier to find. A private helper
+    /// such as a representation enum can stay beside the type that owns it.
+    ///
+    /// ### Example
+    ///
+    /// ```rust,ignore
+    /// pub struct InvoiceId(u64);
+    /// pub(crate) enum InvoiceState { Open, Paid }
+    /// ```
+    ///
+    /// Move `InvoiceState` to its own module and re-export it if needed to
+    /// preserve existing paths. For an intentional exception, put a reasoned
+    /// `#[expect(multiple_types_per_file, reason = "...")]` on the extra type.
+    pub MULTIPLE_TYPES_PER_FILE,
+    Warn,
+    "declare at most one public or crate-visible struct or enum per source file",
 }
 
 rustc_session::declare_lint! {
@@ -1572,6 +1604,7 @@ struct TrogonLints {
     doc_hidden_access: doc_hidden_access::DocHiddenAccess,
     error_string_comparison: error_string_comparison::ErrorStringComparison,
     function_local_use: function_local_use::FunctionLocalUse,
+    multiple_types_per_file: multiple_types_per_file::MultipleTypesPerFile,
     new_instead_of_from: new_instead_of_from::NewInsteadOfFrom,
     serde_json_macro: serde_json_macro::SerdeJsonMacro,
     secret_exposure_in_diagnostics: secret_exposure_in_diagnostics::SecretExposureInDiagnostics,
@@ -1653,6 +1686,7 @@ impl<'tcx> LateLintPass<'tcx> for TrogonLints {
         error_type_naming::check_item(cx, item);
         inline_module_block::check_item(cx, item);
         manual_error_impl::check_item(cx, item);
+        self.multiple_types_per_file.check_item(cx, item);
         options_struct_without_default::check_item(cx, item);
         test_module_naming::check_item(cx, item);
     }
@@ -1665,6 +1699,7 @@ impl<'tcx> LateLintPass<'tcx> for TrogonLints {
 
     fn check_crate_post(&mut self, cx: &LateContext<'tcx>) {
         self.acyclic_modules.check_crate_post(cx);
+        self.multiple_types_per_file.check_crate_post(cx);
         self.unstructured_log_fields.check_crate_post(cx);
     }
 }
@@ -1687,6 +1722,7 @@ rustc_session::impl_lint_pass!(TrogonLints => [
     ITERATOR_CHAIN_IN_FOR_HEADER,
     LITERAL_TEMPLATE_REPLACE,
     MANUAL_ERROR_IMPL,
+    MULTIPLE_TYPES_PER_FILE,
     NEW_INSTEAD_OF_FROM,
     OPTIONS_STRUCT_WITHOUT_DEFAULT,
     PREFER_INTEGRATION_TESTS,

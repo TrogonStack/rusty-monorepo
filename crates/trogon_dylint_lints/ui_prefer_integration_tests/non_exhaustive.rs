@@ -1,6 +1,6 @@
 // edition:2024
 // compile-flags: --test --crate-type=lib
-#![allow(dead_code, test_module_naming, inline_module_block, reason = "this fixture isolates crate-only construction and patterns")]
+#![allow(dead_code, test_module_naming, inline_module_block, multiple_types_per_file, reason = "this fixture isolates crate-only construction and patterns")]
 
 #[non_exhaustive]
 pub struct Extensible {

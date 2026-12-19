@@ -52,6 +52,7 @@ per-invocation flags.
 | `literal_template_replace` | deny | a literal template to be filled in with `format!`, not `str::replace` |
 | `manual_error_impl` | deny | `std::error::Error` to be implemented with the thiserror derive, not by hand |
 | `multi_module_use` | deny | a `use` statement to import items from one module, with no `::` inside its braces |
+| `multiple_types_per_file` | warn | at most one module-level `pub` or `pub(crate)` struct or enum per source file |
 | `new_instead_of_from` | warn | a single-field wrapper's `new` that only wraps its argument to be `From` instead |
 | `options_struct_without_default` | warn | defaultable `...Options` to offer `Default`, with reasoned exceptions for required values |
 | `policy_lint_suppression_without_reason` | deny | shared-policy `allow` and `expect` attributes to state a nonblank technical reason |
@@ -94,6 +95,25 @@ cargo dylint --all --workspace --no-deps -- --all-features --all-targets
 Every rule carries its own default level. `--all-targets` includes test code,
 which a late HIR pass only sees once the test target is compiled. A consumer
 that denies warnings promotes advisory rules to errors as well.
+
+`multiple_types_per_file` checks the visibility written on each declaration,
+including declarations inside private modules. Private types, `pub(super)`,
+`pub(self)`, `pub(in ...)`, function-local types, aliases, re-exports and
+implementations do not count. The rule skips tests, recognized generated
+files and macro expansions. It sees only the active feature and platform
+configuration. It reports each extra declaration in source order and points
+to the first type in the file. To keep a companion type beside its owner,
+put the exception on the companion.
+
+```rust
+pub struct InvoiceId(u64);
+
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    expect(multiple_types_per_file, reason = "the builder shares the identifier's private invariants")
+)]
+pub struct InvoiceIdBuilder;
+```
 
 Tests of a library's public API belong in the crate's `tests/` directory,
 beside `src/`, where they use the same interface as downstream callers:
