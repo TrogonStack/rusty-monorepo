@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use clippy_utils::diagnostics::span_lint_hir_and_then;
@@ -14,6 +14,7 @@ use rustc_span::{BytePos, FileName, Ident, sym};
 use crate::MULTIPLE_TYPES_PER_FILE;
 use crate::test_context::is_test_context;
 use crate::test_module_naming::is_generated_source;
+use crate::test_only_cfg_attr::TestOnlyCfgAttr;
 
 struct Declaration {
     owners: Vec<HirId>,
@@ -23,18 +24,27 @@ struct Declaration {
 pub(crate) struct MultipleTypesPerFile {
     files: BTreeMap<PathBuf, BTreeMap<BytePos, Declaration>>,
     out_dir: Option<PathBuf>,
+    test_only: BTreeSet<BytePos>,
 }
 
 impl Default for MultipleTypesPerFile {
     fn default() -> Self {
         Self {
             files: BTreeMap::new(),
+            test_only: BTreeSet::new(),
             out_dir: std::env::var_os("OUT_DIR").and_then(|path| PathBuf::from(path).canonicalize().ok()),
         }
     }
 }
 
 impl MultipleTypesPerFile {
+    pub(crate) fn new(gates: &TestOnlyCfgAttr) -> Self {
+        Self {
+            test_only: gates.positions(),
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn check_item<'tcx>(&mut self, cx: &LateContext<'tcx>, item: &'tcx Item<'tcx>) {
         let (ItemKind::Struct(ident, ..) | ItemKind::Enum(ident, ..)) = item.kind else {
             return;
@@ -44,7 +54,7 @@ impl MultipleTypesPerFile {
             || item.vis_span.is_empty()
             || cx.tcx.def_kind(cx.tcx.hir_get_parent_item(item.hir_id()).def_id) != DefKind::Mod
             || is_test_context(cx, item.hir_id(), item.span)
-            || gated_on_test(cx, item.hir_id())
+            || gated_on_test(cx, item.hir_id(), &self.test_only)
             || is_generated_source(cx, item.span)
             || is_from_proc_macro(cx, item)
             || !has_counted_visibility(cx, item)
@@ -115,11 +125,15 @@ impl MultipleTypesPerFile {
     }
 }
 
-fn gated_on_test(cx: &LateContext<'_>, id: HirId) -> bool {
+fn gated_on_test(cx: &LateContext<'_>, id: HirId, test_only: &BTreeSet<BytePos>) -> bool {
     cx.sess().opts.test
         && std::iter::once(id).chain(cx.tcx.hir_parent_id_iter(id)).any(|node| {
-            find_attr!(cx.tcx, node, CfgTrace(cfgs) => cfgs)
-                .is_some_and(|cfgs| cfgs.iter().any(|(cfg, _)| !enabled_without_test(cx, cfg)))
+            cx.tcx
+                .hir_node(node)
+                .ident()
+                .is_some_and(|ident| test_only.contains(&ident.span.lo()))
+                || find_attr!(cx.tcx, node, CfgTrace(cfgs) => cfgs)
+                    .is_some_and(|cfgs| cfgs.iter().any(|(cfg, _)| !enabled_without_test(cx, cfg)))
         })
 }
 

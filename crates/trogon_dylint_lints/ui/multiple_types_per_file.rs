@@ -39,3 +39,26 @@ mod support {
 #[cfg(any(test, all()))]
 #[expect(multiple_types_per_file, reason = "this alternative also applies to production")]
 pub struct AlwaysAvailable;
+
+#[cfg_attr(not(test), cfg(any()))]
+pub struct ConditionalFixture;
+
+#[cfg_attr(not(test), cfg_attr(all(), cfg(any(test, feature = "optional"))))]
+pub enum NestedConditionalFixture {}
+
+#[cfg_attr(not(test), cfg(all()))]
+#[expect(multiple_types_per_file, reason = "the production predicate is true")]
+pub struct AvailableOutsideTests;
+
+#[cfg_attr(all(), cfg(test))]
+pub enum ActiveFixture {}
+
+#[cfg_attr(not(test), cfg(any()))]
+#[allow(inline_module_block, reason = "exercise an inactive cfg_attr on the parent module")]
+mod support_only {
+    pub struct NestedFixture;
+}
+
+#[cfg_attr(test, derive(Debug))]
+#[expect(multiple_types_per_file, reason = "a conditional derive leaves the production type available")]
+pub struct Production;

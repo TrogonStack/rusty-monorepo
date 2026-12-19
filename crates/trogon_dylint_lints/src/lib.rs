@@ -2,6 +2,7 @@
 
 extern crate rustc_ast;
 extern crate rustc_attr_parsing;
+extern crate rustc_data_structures;
 extern crate rustc_hir;
 extern crate rustc_lexer;
 extern crate rustc_lint;
@@ -47,6 +48,7 @@ mod telemetry_metric_name_literal;
 mod telemetry_span_name_literal;
 mod test_context;
 mod test_module_naming;
+mod test_only_cfg_attr;
 mod tracing_metadata;
 mod unbounded_channel;
 mod unstructured_log_fields;
@@ -65,9 +67,15 @@ pub fn register_lints(sess: &rustc_session::Session, lint_store: &mut LintStore)
     dylint_linting::init_config(sess);
     let policy = policy_config::PolicyConfig::load(sess);
     lint_store.register_lints(POLICY_LINTS);
+    let test_gates = test_only_cfg_attr::TestOnlyCfgAttr::default();
+    if sess.opts.test {
+        let gates = test_gates.clone();
+        lint_store.register_pre_expansion_pass(move || Box::new(gates.clone()));
+    }
     lint_store.register_late_pass(move |_| {
         Box::new(TrogonLints {
             policy,
+            multiple_types_per_file: multiple_types_per_file::MultipleTypesPerFile::new(&test_gates),
             ..TrogonLints::default()
         })
     });

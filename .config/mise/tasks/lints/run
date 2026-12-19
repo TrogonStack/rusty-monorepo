@@ -8,12 +8,18 @@ cd "${MISE_PROJECT_ROOT:?}"
 lib="$(lints_library)"
 test -f "$lib"
 dylint_bin="$(mise where cargo:cargo-dylint)/bin/cargo-dylint"
-# Cargo does not fingerprint DYLINT_RUSTFLAGS. Give the strict run its own
-# compiler flags so it cannot replay the advisory run's cached diagnostics.
+set --
+# DYLINT_RUSTFLAGS alone does not change Cargo's fingerprint. Append to the
+# highest-priority flag source, including when it was exported empty.
 if [[ "${usage_strict:-false}" == true ]]; then
-  set -- --config 'build.rustflags=["-Dwarnings"]'
+  if [[ -n ${CARGO_ENCODED_RUSTFLAGS+x} ]]; then
+    export CARGO_ENCODED_RUSTFLAGS="${CARGO_ENCODED_RUSTFLAGS:+$CARGO_ENCODED_RUSTFLAGS$'\x1f'}-Dwarnings"
+  elif [[ -n ${RUSTFLAGS+x} ]]; then
+    export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-Dwarnings"
+  else
+    set -- --config 'build.rustflags=["-Dwarnings"]'
+  fi
 else
-  set --
   export DYLINT_RUSTFLAGS="${DYLINT_RUSTFLAGS:+$DYLINT_RUSTFLAGS }--force-warn=multiple_types_per_file"
 fi
 lints_exec "$dylint_bin" dylint \
