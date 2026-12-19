@@ -267,10 +267,17 @@ impl Drop for FakeTransit {
     }
 }
 
-/// An address nothing listens on, so a connection is refused at once.
+/// Binding port zero assigns a nonzero port. A parallel Transit server can
+/// never claim this destination between configuration and signing.
 fn closed_port_addr() -> SocketAddr {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    listener.local_addr().unwrap()
+    SocketAddr::from(([127, 0, 0, 1], 0))
+}
+
+#[test]
+fn the_unreachable_backend_cannot_be_claimed_by_another_server() {
+    let addr = closed_port_addr();
+    let server = std::net::TcpListener::bind(addr).unwrap();
+    assert_ne!(server.local_addr().unwrap(), addr);
 }
 
 struct RealAgent {
