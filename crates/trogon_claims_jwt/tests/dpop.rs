@@ -1,74 +1,21 @@
-mod support;
+#[path = "support/dpop.rs"]
+mod dpop;
+#[path = "support/mod.rs"]
+mod jwks;
 
 use std::num::NonZeroUsize;
 
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use base64::Engine;
 use http::header::AUTHORIZATION;
-use http::{HeaderMap, HeaderValue, Method, Uri};
-use jsonwebtoken::jwk::{Jwk, ThumbprintHash};
-use jsonwebtoken::{encode, get_current_timestamp, Algorithm, EncodingKey, Header};
-use rcgen::{KeyPair, PKCS_ECDSA_P256_SHA256};
-use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
+use http::{HeaderMap, Method, Uri};
+use jsonwebtoken::get_current_timestamp;
+use serde_json::json;
 use trogon_claims_jwt::{DpopPrincipal, DpopVerifier, SigningAlgorithm};
 use trogon_claims_middleware::{AuthenticationError, VerificationError};
 
-use support::{claims, Issuer, Server};
+use dpop::Client;
+use jwks::{claims, Issuer, Server};
 
 const RESOURCE: &str = "https://api.example/documents/a";
-
-struct Client {
-    signing: EncodingKey,
-    header: Header,
-    thumbprint: String,
-}
-
-impl Client {
-    fn new() -> Self {
-        let pair = KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256).expect("generate signing key");
-        let signing = EncodingKey::from_ec_der(&pair.serialize_der());
-        let public = Jwk::from_encoding_key(&signing, Algorithm::ES256).expect("public key");
-        let thumbprint = public.thumbprint(ThumbprintHash::SHA256).expect("thumbprint");
-        let mut header = Header::new(Algorithm::ES256);
-        header.typ = Some("dpop+jwt".into());
-        header.jwk = Some(public);
-        Self {
-            signing,
-            header,
-            thumbprint,
-        }
-    }
-
-    fn claims(&self) -> Value {
-        let mut token = claims();
-        token["cnf"] = json!({"jkt": self.thumbprint});
-        token
-    }
-
-    fn headers(&self, issuer: &Issuer, token: &Value, edit: impl FnOnce(&mut Value)) -> HeaderMap {
-        let signed = issuer.sign(token);
-        let compact = signed[AUTHORIZATION]
-            .to_str()
-            .expect("ASCII")
-            .strip_prefix("Bearer ")
-            .expect("scheme");
-        let mut proof = json!({
-            "jti": "proof-id", "iat": get_current_timestamp(), "htm": "POST", "htu": RESOURCE,
-            "ath": URL_SAFE_NO_PAD.encode(Sha256::digest(compact.as_bytes()))
-        });
-        edit(&mut proof);
-        let mut headers = HeaderMap::new();
-        let mut authorization = HeaderValue::from_str(&format!("DPoP {compact}")).expect("authorization");
-        authorization.set_sensitive(true);
-        headers.insert(AUTHORIZATION, authorization);
-        let mut proof =
-            HeaderValue::from_str(&encode(&self.header, &proof, &self.signing).expect("proof")).expect("header");
-        proof.set_sensitive(true);
-        headers.insert("dpop", proof);
-        headers
-    }
-}
 
 fn verifier(server: &Server) -> DpopVerifier {
     DpopVerifier::new(
@@ -95,7 +42,7 @@ async fn concurrent_requests_consume_one_proof_and_capacity_cannot_evict_it() {
     let issuer = Issuer::new("issuer");
     let server = Server::new(&issuer.body()).await;
     let verifier = verifier(&server);
-    let client = Client::new();
+    let client = Client::new(RESOURCE);
     let token = client.claims();
     let headers = client.headers(&issuer, &token, |_| {});
     let (first, second) = tokio::join!(verify(&verifier, &headers), verify(&verifier, &headers));
@@ -121,7 +68,7 @@ async fn only_proofs_for_this_method_uri_access_token_and_time_are_accepted() {
     let issuer = Issuer::new("issuer");
     let server = Server::new(&issuer.body()).await;
     let verifier = verifier(&server);
-    let client = Client::new();
+    let client = Client::new(RESOURCE);
     let token = client.claims();
     for (member, value) in [
         ("htm", json!("post")),
@@ -166,7 +113,7 @@ async fn a_bound_token_cannot_switch_schemes_or_add_a_second_confirmation() {
     let issuer = Issuer::new("issuer");
     let server = Server::new(&issuer.body()).await;
     let verifier = verifier(&server);
-    let client = Client::new();
+    let client = Client::new(RESOURCE);
     let token = client.claims();
     let headers = client.headers(&issuer, &token, |_| {});
     let bearer = server.auth();
@@ -195,7 +142,7 @@ async fn a_bound_token_cannot_switch_schemes_or_add_a_second_confirmation() {
     expired["exp"] = json!(get_current_timestamp());
     let mut wrong_audience = client.claims();
     wrong_audience["aud"] = json!("another-service");
-    for invalid in [claims(), Client::new().claims(), mixed, expired, wrong_audience] {
+    for invalid in [claims(), Client::new(RESOURCE).claims(), mixed, expired, wrong_audience] {
         reject(&verifier, &client.headers(&issuer, &invalid, |_| {})).await;
     }
     let wrong_issuer_key = Issuer::new("issuer");
@@ -210,7 +157,7 @@ async fn invalid_proof_keys_types_and_signatures_do_not_trigger_a_key_fetch() {
     let issuer = Issuer::new("issuer");
     let server = Server::new(&issuer.body()).await;
     let verifier = verifier(&server);
-    let mut client = Client::new();
+    let mut client = Client::new(RESOURCE);
     let token = client.claims();
     let original = client.header.clone();
     client.header.jku = Some("https://other.example".into());
@@ -222,7 +169,7 @@ async fn invalid_proof_keys_types_and_signatures_do_not_trigger_a_key_fetch() {
     client.header.jwk = None;
     reject(&verifier, &client.headers(&issuer, &token, |_| {})).await;
     client.header = original;
-    client.signing = Client::new().signing;
+    client.signing = Client::new(RESOURCE).signing;
     reject(&verifier, &client.headers(&issuer, &token, |_| {})).await;
     assert_eq!(server.calls(), 0);
 }
@@ -231,7 +178,7 @@ async fn invalid_proof_keys_types_and_signatures_do_not_trigger_a_key_fetch() {
 async fn issuer_failure_is_unavailability_and_does_not_reserve_the_proof() {
     let issuer = Issuer::new("issuer");
     let server = Server::new(&issuer.body()).await;
-    let client = Client::new();
+    let client = Client::new(RESOURCE);
     let headers = client.headers(&issuer, &client.claims(), |_| {});
     let issuer_verifier = server
         .builder(SigningAlgorithm::Es256)

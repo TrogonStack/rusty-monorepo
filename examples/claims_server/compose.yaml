@@ -3,6 +3,8 @@ services:
     image: postgres:17-alpine
     environment:
       - POSTGRES_PASSWORD
+    tmpfs:
+      - /var/lib/postgresql/data:size=256m
     ports:
       - "127.0.0.1::5432"
     healthcheck:

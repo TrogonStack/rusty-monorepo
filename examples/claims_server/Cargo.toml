@@ -32,7 +32,7 @@ server = [
 ]
 
 session-test = ["server"]
-live = ["approval", "dep:trogon_claims_jwt", "tokio/fs", "tokio/signal"]
+live = ["approval", "dep:trogon_claims_jwt", "axum/original-uri", "tokio/fs", "tokio/signal"]
 jetstream = ["approval", "dep:async-nats"]
 approval = [
     "server", "dep:sha2", "dep:sqlx", "dep:thiserror", "dep:trogon_claims_spicedb",
@@ -41,6 +41,10 @@ approval = [
 
 [[test]]
 name = "live"
+required-features = ["live"]
+
+[[test]]
+name = "dpop"
 required-features = ["live"]
 
 [[test]]
@@ -92,6 +96,7 @@ trogon_claims = { path = "../../crates/trogon_claims", features = ["json"], opti
 trogon_claims_middleware = { path = "../../crates/trogon_claims_middleware", features = ["axum", "connectrpc"], optional = true }
 
 [dev-dependencies]
+base64 = "0.23"
 trogon_claims_jwt = { path = "../../crates/trogon_claims_jwt" }
 spicedb-grpc-tonic = "1.0"
 tonic = "0.14"

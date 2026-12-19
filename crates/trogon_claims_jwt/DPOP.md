@@ -36,6 +36,10 @@ untrusted host and forwarding headers. Check resource authorization separately
 after authentication. Map `Invalid` to an authentication rejection and
 `Unavailable` to a service failure. Never retry as bearer on a DPoP route.
 
+Run the [HTTPS approval example](../../examples/claims_server/README.md#approve-a-document-with-dpop)
+with `mise run claims:approval -- dpop` to see how the service distinguishes
+a repeated proof from a new request for an already approved document.
+
 ## Accepted request
 
 Send one `Authorization: DPoP <access-token>` and one `DPoP: <proof>` header.

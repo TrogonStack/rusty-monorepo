@@ -1,6 +1,8 @@
 //! Direct and delegated approval with SpiceDB and a PostgreSQL outbox.
 
 mod directory;
+#[cfg(feature = "live")]
+mod dpop;
 mod handlers;
 #[cfg(feature = "jetstream")]
 pub mod jetstream;
@@ -13,17 +15,20 @@ use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use thiserror::Error;
 use trogon_claims::{
-    object_type, relation_name, ActorIssuer, ActorKey, AuthenticatedPrincipal, CheckRequest, CurrentActor, Delegated,
-    Direct, DynamicClaims, ObjectId, ObjectReference, Refined, SubjectReference, Unclassified, ValueObjectError,
+    object_type, relation_name, ActorIssuer, ActorKey, AnyBinding, AuthenticatedPrincipal, BindingState, CheckRequest,
+    CurrentActor, Delegated, Direct, DynamicClaims, ObjectId, ObjectReference, Refined, SubjectReference, Unclassified,
+    ValueObjectError,
 };
 use trogon_claims_authorization::{AuthorizationError, Policy};
 use trogon_claims_spicedb::{SpiceDb, SpiceDbError};
 
 pub use self::directory::{Directory, DirectoryError, InMemoryDirectory};
+#[cfg(feature = "live")]
+pub use self::dpop::dpop_routes;
 pub use self::handlers::{routes, routes_with_directory};
 use self::outbox::{Actor, ApprovalError};
 
-type DirectCaller = AuthenticatedPrincipal<DynamicClaims, Refined<Unclassified, Direct>>;
+type DirectCaller<B = AnyBinding> = AuthenticatedPrincipal<DynamicClaims, Refined<Unclassified, Direct, B>>;
 type DelegatedCaller = AuthenticatedPrincipal<DynamicClaims, Refined<Unclassified, Delegated>>;
 
 #[derive(Debug, Error)]
@@ -93,10 +98,19 @@ struct Approvals {
 }
 
 impl Approvals {
-    fn direct(&self, caller: DirectCaller) -> Result<Actor, RequestError> {
-        Ok(Actor::User {
+    fn new(permissions: SpiceDb, pool: PgPool, directory: impl Directory) -> Self {
+        Self {
+            permissions,
+            pool,
+            directory: Arc::new(directory),
+        }
+    }
+
+    async fn approve_direct(&self, caller: DirectCaller<impl BindingState>, id: &str) -> Result<(), RequestError> {
+        let actor = Actor::User {
             id: self.directory.account(caller.key()).ok_or(RequestError::Denied)?,
-        })
+        };
+        self.approve(actor, id).await
     }
 
     fn delegated(&self, caller: DelegatedCaller) -> Result<Actor, RequestError> {

@@ -12,7 +12,7 @@ run_suite() (
     outbox) services=(postgres) ;;
     spice) services=(spicedb) ;;
     approval) services=(postgres spicedb) ;;
-    live) services=(postgres spicedb); features=live ;;
+    live|dpop) services=(postgres spicedb); features=live ;;
     jetstream) services=(postgres nats); features=jetstream ;;
     showcase)
       services=(postgres spicedb nats)
@@ -62,7 +62,7 @@ run_suite() (
 )
 
 case "${1:-all}" in
-  all) for suite in outbox spice approval showcase jetstream; do run_suite "$suite"; done ;;
-  outbox|spice|approval|live|jetstream|showcase) run_suite "$1" ;;
-  *) echo "Expected outbox, spice, approval, live, jetstream, showcase or all" >&2; exit 1 ;;
+  all) for suite in outbox spice approval dpop showcase jetstream; do run_suite "$suite"; done ;;
+  outbox|spice|approval|live|dpop|jetstream|showcase) run_suite "$1" ;;
+  *) echo "Expected outbox, spice, approval, live, dpop, jetstream, showcase or all" >&2; exit 1 ;;
 esac

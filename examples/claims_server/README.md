@@ -45,6 +45,7 @@ The runner stops the examples and removes its containers. Run
 | Command | What it exercises |
 | --- | --- |
 | `mise run claims:approval -- live` | The standalone server and clients without a broker |
+| `mise run claims:approval -- dpop` | An HTTPS approval, a rejected proof replay and a retry with a fresh proof |
 | `mise run claims:approval -- jetstream` | Duplicate publication, a failed consumer write, redelivery and one committed effect |
 | `mise run claims:approval -- approval` | Direct, delegated, chained and private requests through both clients |
 | `mise run claims:approval -- spice` | Grants, denials, revisions and caveats in SpiceDB |
@@ -53,6 +54,21 @@ The runner stops the examples and removes its containers. Run
 For a smaller example without Docker, see the [identity and document server](../../crates/trogon_claims_middleware/README.md#run-the-example).
 The example package has no default features. The `live` and `jetstream`
 features each enable `approval` and can be used independently.
+
+## Approve a document with DPoP
+
+Run `mise run claims:approval -- dpop` to send a signed request to
+`POST /documents/{id}/approve`. The [HTTPS test](tests/dpop.rs) mounts
+[a dedicated Axum router](src/approval/dpop.rs) with a shared
+[DPoP verifier](../../crates/trogon_claims_jwt/DPOP.md). It accepts direct
+callers only and uses the same directory, policy and transaction as the
+bearer example.
+
+Supply the public HTTPS authority from trusted configuration. The test uses
+the bound loopback address. The router combines that authority with the
+original request path and ignores host and forwarding headers. Serve it
+over TLS and keep the verifier alive across requests so a repeated proof
+receives `401` before the approval code runs.
 
 ## Keep the approval server running
 
