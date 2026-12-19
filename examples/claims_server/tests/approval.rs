@@ -105,6 +105,10 @@ async fn check_history_limit(clients: &Clients, issuer: &jwks::Issuer, pool: &Pg
         }
         assert_eq!(history.len(), 9, "keep every prior actor");
         assert_eq!(&history[3..8], &["assistant"; 5], "preserve repeated service IDs");
+        assert_eq!(
+            history[0], "unmapped:e1d892a88358be8507a88c9d2a8caa5ef2f51673d69b4aa62d656704ba542dc7",
+            "preserve the audit ID for the retired service"
+        );
         assert_eq!(history[0], history[8], "the same key has the same audit ID");
         assert_ne!(history[0], history[1], "issuer distinguishes identities");
         assert_ne!(history[0], history[2], "subject and client IDs are distinct");

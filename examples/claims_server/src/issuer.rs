@@ -54,7 +54,7 @@ pub fn issue() -> Result<Demo, DemoError> {
     validation.validate_nbf = true;
     validation.leeway = 0;
     let verifier = Verifier {
-        key: DecodingKey::from_secret(&key),
+        key: DecodingKey::from_secret(&key)?,
         validation,
         profile: IngestProfile::new(
             AuthenticationType::try_new("jwt")?,
@@ -62,7 +62,7 @@ pub fn issue() -> Result<Demo, DemoError> {
             RoleClaimType::new(WellKnownClaim::Roles.into()),
         ),
     };
-    let signing_key = EncodingKey::from_secret(&key);
+    let signing_key = EncodingKey::from_secret(&key)?;
     let exp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs() + 60;
     let sign = |sub, tenant, aud| {
         let claims = Claims {
