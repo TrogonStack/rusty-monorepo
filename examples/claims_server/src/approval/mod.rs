@@ -6,6 +6,7 @@ mod handlers;
 pub mod jetstream;
 pub mod outbox;
 
+use std::fmt::Write;
 use std::sync::Arc;
 
 use sha2::{Digest, Sha256};
@@ -76,7 +77,12 @@ fn historical_subject(directory: &dyn Directory, key: &ActorKey) -> String {
         .chain_update(issuer)
         .chain_update(id)
         .finalize();
-    format!("unmapped:{digest:x}")
+    let mut audit_id = String::with_capacity("unmapped:".len() + digest.len() * 2);
+    audit_id.push_str("unmapped:");
+    for byte in digest {
+        write!(&mut audit_id, "{byte:02x}").expect("writing to String never fails");
+    }
+    audit_id
 }
 
 #[derive(Clone)]
