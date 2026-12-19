@@ -1,0 +1,42 @@
+warning: multiple public or crate-visible types in one file: `LineId` and `LineItem`
+  --> $DIR/auxiliary/multiple_types_per_file_shared.rs:2:12
+   |
+LL | pub struct LineItem(pub LineId);
+   |            ^^^^^^^^
+   |
+note: first type declared here
+  --> $DIR/auxiliary/multiple_types_per_file_shared.rs:1:12
+   |
+LL | pub struct LineId(pub u64);
+   |            ^^^^^^
+   = help: move `LineItem` into its own file
+   = note: `#[warn(multiple_types_per_file)]` on by default
+
+warning: multiple public or crate-visible types in one file: `InvoiceId` and `InvoiceState`
+  --> $DIR/multiple_types_per_file.rs:10:29
+   |
+LL | pub(/* scope */ crate) enum InvoiceState {
+   |                             ^^^^^^^^^^^^
+   |
+note: first type declared here
+  --> $DIR/multiple_types_per_file.rs:5:19
+   |
+LL | pub(crate) struct InvoiceId(u64);
+   |                   ^^^^^^^^^
+   = help: move `InvoiceState` into its own file
+
+warning: multiple public or crate-visible types in one file: `InvoiceId` and `Invoice`
+  --> $DIR/multiple_types_per_file.rs:18:12
+   |
+LL | pub struct Invoice {
+   |            ^^^^^^^
+   |
+note: first type declared here
+  --> $DIR/multiple_types_per_file.rs:5:19
+   |
+LL | pub(crate) struct InvoiceId(u64);
+   |                   ^^^^^^^^^
+   = help: move `Invoice` into its own file
+
+warning: 3 warnings emitted
+

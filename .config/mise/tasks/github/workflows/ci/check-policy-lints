@@ -2,4 +2,5 @@
 #MISE description = "Run the policy lint tests"
 set -euo pipefail
 cd "${MISE_PROJECT_ROOT:?}"
+bash .config/mise/tests/lints-run.sh
 mise run lints:test

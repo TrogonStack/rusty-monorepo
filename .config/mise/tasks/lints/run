@@ -1,11 +1,26 @@
 #!/usr/bin/env bash
 #MISE description = "Run the policy lint rules across every workspace feature and target"
 #MISE depends = ["lints:build"]
+#USAGE flag "--strict" help="Enforce the type-per-file rule during migration"
 set -euo pipefail
 source "${MISE_PROJECT_ROOT:?}/.config/mise/lib/lints.sh"
 cd "${MISE_PROJECT_ROOT:?}"
 lib="$(lints_library)"
 test -f "$lib"
 dylint_bin="$(mise where cargo:cargo-dylint)/bin/cargo-dylint"
+set --
+# DYLINT_RUSTFLAGS alone does not change Cargo's fingerprint. Append to the
+# highest-priority flag source, including when it was exported empty.
+if [[ "${usage_strict:-false}" == true ]]; then
+  if [[ -n ${CARGO_ENCODED_RUSTFLAGS+x} ]]; then
+    export CARGO_ENCODED_RUSTFLAGS="${CARGO_ENCODED_RUSTFLAGS:+$CARGO_ENCODED_RUSTFLAGS$'\x1f'}-Dwarnings"
+  elif [[ -n ${RUSTFLAGS+x} ]]; then
+    export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-Dwarnings"
+  else
+    set -- --config 'build.rustflags=["-Dwarnings"]'
+  fi
+else
+  export DYLINT_RUSTFLAGS="${DYLINT_RUSTFLAGS:+$DYLINT_RUSTFLAGS }--force-warn=multiple_types_per_file"
+fi
 lints_exec "$dylint_bin" dylint \
-  --lib-path "$lib" --workspace --no-deps -- --locked --all-features --all-targets --keep-going
+  --lib-path "$lib" --workspace --no-deps -- --locked --all-features --all-targets --keep-going "$@"

@@ -42,6 +42,12 @@ active. Keep deliberate exceptions local and state their technical reason in
 `cfg_attr(dylint_lib = "trogon_dylint_lints", expect(rule, reason = "..."))`.
 CI runs the workspace checks alongside the lint library's UI tests.
 
+During migration, `mise run lints:run` uses `--force-warn` for
+`multiple_types_per_file` alone. Rust reports these warnings even at sites
+with a local exception. Run `mise run lints:run --strict` to honor local
+exceptions and treat remaining layout violations as errors under the
+workspace's `-D warnings`.
+
 ## Licensing
 
 New Rust crates inherit the [workspace licensing policy](README.md#licensing)
