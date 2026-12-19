@@ -10,6 +10,11 @@ covered = {
     if any(int(line.attrib["hits"]) > 0 for line in entry.findall("lines/line"))
 }
 required = {
+    "crates/trogon_claims_authorization/src/lib.rs",
+    "crates/trogon_claims_authorization/src/spicedb.rs",
+    "crates/trogon_claims_jwt/src/dpop.rs",
+    "crates/trogon_claims_jwt/src/dpop/proof.rs",
+    "crates/trogon_claims_jwt/src/dpop/replay.rs",
     "crates/trogon_claims_spicedb/src/lib.rs",
     "crates/trogon_claims_spicedb/src/protocol.rs",
     "crates/trogon_claims_jwt/src/lib.rs",

@@ -112,6 +112,35 @@ async fn concurrent_approvals_emit_one_attributed_event() {
 
 #[tokio::test]
 #[ignore = "requires the disposable PostgreSQL approval runner"]
+async fn lock_timeout_leaves_no_writes_and_allows_a_fresh_attempt() {
+    let fixture = Fixture::new().await;
+    let actor = Actor::User { id: id("bob") };
+    let mut blocker = fixture.pool.begin().await.expect("hold pool connection");
+    sqlx::query("SELECT id FROM documents WHERE id = 'budget' FOR UPDATE")
+        .fetch_one(&mut *blocker)
+        .await
+        .expect("lock document");
+    let result = timeout(
+        Duration::from_secs(10),
+        approve(&fixture.pool, &fixture.document, &actor),
+    )
+    .await
+    .expect("the database must bound lock acquisition");
+    assert!(
+        matches!(result, Err(ApprovalError::Storage(sqlx::Error::Database(error))) if error.code().as_deref() == Some("55P03")),
+        "lock contention must report lock_not_available"
+    );
+    blocker.rollback().await.expect("release document");
+    fixture.verify("pending", None).await;
+    approve(&fixture.pool, &fixture.document, &actor)
+        .await
+        .expect("a later attempt may acquire the lock");
+    fixture.verify("approved", Some(json!({"sub":"bob"}))).await;
+    fixture.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires the disposable PostgreSQL approval runner"]
 async fn delegation_preserves_both_identities_and_author_restrictions() {
     let fixture = Fixture::new().await;
     let delegated = |user| Actor::OnBehalfOf {

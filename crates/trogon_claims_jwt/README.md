@@ -1,7 +1,7 @@
 # trogon_claims_jwt
 
 Use an issuer's public JSON Web Key Set (JWKS) to authenticate signed bearer
-access tokens on Tokio. Add this crate to the service that verifies JWTs.
+or [DPoP-bound access tokens](DPOP.md) on Tokio. Add this crate to the service that verifies JWTs.
 Enable the `axum` or `connectrpc` features on
 [`trogon_claims_middleware`](../trogon_claims_middleware/README.md) for the
 transports the service uses.
@@ -9,6 +9,7 @@ transports the service uses.
 ## Configure one trusted issuer
 
 ```rust
+use trogon_claims::{NameClaimType, RoleClaimType, WellKnownClaim};
 use trogon_claims_jwt::{ConfigurationError, JwksConfig, JwksVerifier, SigningAlgorithm};
 use trogon_claims_middleware::BearerAuth;
 
@@ -18,6 +19,8 @@ fn authentication() -> Result<BearerAuth<JwksVerifier>, ConfigurationError> {
         audience: "documents",
         jwks_url: "https://issuer.example/keys",
         signing_algorithm: SigningAlgorithm::Es256,
+        name_claim_type: NameClaimType::new(WellKnownClaim::Sub.into()),
+        role_claim_type: RoleClaimType::new(WellKnownClaim::Roles.into()),
     })
     .build()?;
     Ok(BearerAuth::new(verifier))
@@ -34,8 +37,8 @@ The first eligible request fetches keys. Each request verifies its own token.
 The verifier accepts compact JWTs up to 16 KiB. It requires a nonempty
 `kid` and a token type of `at+jwt` or
 `application/at+jwt`. It checks the signature, exact issuer, audience
-membership and nonempty subject. Tokens containing a `cnf` claim need a
-separate verifier that checks proof of possession.
+membership and nonempty subject. The bearer verifier rejects tokens containing
+`cnf`. Use [`DpopVerifier`](DPOP.md) for a DPoP route with a `cnf.jkt` binding.
 
 Every token must include a numeric expiration time (`exp`). The verifier
 rejects the token at that instant. If the token also specifies a numeric
@@ -43,9 +46,29 @@ start time (`nbf`), the verifier accepts it from that instant onward until
 expiration. It compares both timestamps at nanosecond precision with zero
 clock leeway. Keep the service clock synchronized.
 
-The returned principal uses `jwt` authentication, `sub` for the name and
-`roles` for role membership. The application still decides who may access
-each resource.
+## Choose name and role claims
+
+`JwksConfig` requires typed selectors. To migrate an existing verifier, add
+the `name_claim_type` and `role_claim_type` settings shown above to preserve
+the previous `sub` and `roles` behavior. The configuration owns its selectors.
+Use `clone()` when reusing the same settings across builders.
+
+Select only the claims your issuer defines for display names and roles.
+For example, an issuer might supply a username and a custom role list.
+
+```rust
+use trogon_claims::{ClaimType, NameClaimType, RoleClaimType, WellKnownClaim};
+
+let name_claim_type = NameClaimType::new(WellKnownClaim::PreferredUsername.into());
+let roles = ClaimType::try_new("https://issuer.example/permissions")?;
+let role_claim_type = RoleClaimType::new(roles);
+# Ok::<(), trogon_claims::ValueObjectError>(())
+```
+
+Missing selected claims yield no name or roles. The verifier never falls
+back to `sub` or merges `groups` into the chosen role list. Both bearer and
+DPoP principals keep the original `(iss, sub)` key. The application decides
+who may access each resource.
 
 ## Plan rotation and outages
 

@@ -26,6 +26,9 @@ types.
 ### How-to
 
 - [Run bearer authentication with Axum and ConnectRPC on Tokio](../trogon_claims_middleware/README.md)
+- [Verify a DPoP request](../trogon_claims_jwt/DPOP.md)
+- [Require permissions at the same revision](../trogon_claims_authorization/README.md)
+- [Run the approval pilot with Docker Compose](../../examples/claims_server/PILOT.md)
 - [Consume the crates](#consuming-the-crates)
 - [Turn on a feature](#features)
 - [Interpret standard claims](#typed-standard-claims)
@@ -374,3 +377,7 @@ This checks dependency budgets, isolated consumer feature boundaries, the featur
 matrix, strict Clippy, tests and documentation. `mise run claims:features` runs
 the feature matrix and isolated consumer checks on their own, so a workspace build
 cannot hide a missing feature gate through feature unification.
+
+Run `mise run claims:consumers` to verify that the compiler rejects prior
+actors and unverified hints as authorization subjects with `E0277`.
+The minimum Rust check builds the libraries separately with `mise run claims:msrv`.

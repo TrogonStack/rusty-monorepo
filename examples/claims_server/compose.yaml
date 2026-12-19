@@ -1,0 +1,30 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      - POSTGRES_PASSWORD
+    ports:
+      - "127.0.0.1::5432"
+    healthcheck:
+      test: ["CMD", "pg_isready", "-q", "-h", "127.0.0.1", "-U", "postgres"]
+      start_period: 20s
+      interval: 1s
+      timeout: 3s
+      retries: 30
+  spicedb:
+    image: authzed/spicedb:v1.53.0
+    command: ["serve", "--skip-release-check", "--telemetry-endpoint="]
+    environment:
+      - SPICEDB_GRPC_PRESHARED_KEY
+    ports:
+      - "127.0.0.1::50051"
+  nats:
+    image: nats:2.14.2-alpine
+    command: ["-js", "-m", "8222"]
+    ports:
+      - "127.0.0.1::4222"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8222/healthz?js-enabled-only=true"]
+      interval: 1s
+      timeout: 3s
+      retries: 30

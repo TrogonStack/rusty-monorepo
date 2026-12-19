@@ -1,0 +1,22 @@
+[package]
+name = "trogon_claims_authorization"
+version = "0.0.0"
+edition = "2021"
+rust-version = "1.94"
+publish = false
+description = "Require every permission in a policy at one consistent revision"
+
+[features]
+default = []
+spicedb = ["dep:trogon_claims", "dep:trogon_claims_spicedb"]
+
+[dependencies]
+thiserror = { workspace = true }
+trogon_claims = { path = "../trogon_claims", features = ["spicedb"], optional = true }
+trogon_claims_spicedb = { path = "../trogon_claims_spicedb", optional = true }
+
+[dev-dependencies]
+tokio = { workspace = true }
+
+[lints]
+workspace = true

@@ -36,7 +36,7 @@ live = ["approval", "dep:trogon_claims_jwt", "tokio/fs", "tokio/signal"]
 jetstream = ["approval", "dep:async-nats"]
 approval = [
     "server", "dep:sha2", "dep:sqlx", "dep:thiserror", "dep:trogon_claims_spicedb",
-    "trogon_claims/spicedb", "trogon_claims/macros",
+    "dep:trogon_claims_authorization", "trogon_claims/spicedb", "trogon_claims/macros",
 ]
 
 [[test]]
@@ -72,6 +72,7 @@ tempfile = { workspace = true, optional = true }
 async-nats = { version = "0.53", default-features = false, features = ["aws-lc-rs", "jetstream", "server_2_10"], optional = true }
 futures-util = { version = "0.3", optional = true }
 trogon_claims_jwt = { path = "../../crates/trogon_claims_jwt", optional = true }
+trogon_claims_authorization = { path = "../../crates/trogon_claims_authorization", features = ["spicedb"], optional = true }
 sha2 = { version = "0.11", optional = true }
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres", "json"], optional = true }
 thiserror = { workspace = true, optional = true }
