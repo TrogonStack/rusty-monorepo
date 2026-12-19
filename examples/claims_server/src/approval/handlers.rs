@@ -37,11 +37,7 @@ pub fn routes_with_directory<V: BearerVerifier<Claims = DynamicClaims>>(
     pool: PgPool,
     directory: impl Directory,
 ) -> Router {
-    let app = Approvals {
-        permissions,
-        pool,
-        directory: Arc::new(directory),
-    };
+    let app = Approvals::new(permissions, pool, directory);
     let private = auth.clone().with_rejection_policy(RejectionPolicy::Conceal);
     let rpc_auth = auth
         .clone()
@@ -68,7 +64,7 @@ async fn approve(
     caller: DirectCaller,
     Path(id): Path<String>,
 ) -> Result<StatusCode, RequestError> {
-    app.approve(app.direct(caller)?, &id).await?;
+    app.approve_direct(caller, &id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -88,7 +84,7 @@ impl ApprovalService for Approvals {
         request: ServiceRequest<'_, StringValue>,
     ) -> ServiceResult<impl Encodable<Empty> + Send + use<'a>> {
         let caller: DirectCaller = refined(&ctx)?;
-        self.approve(self.direct(caller)?, request.value).await?;
+        self.approve_direct(caller, request.value).await?;
         Response::ok(Empty::default())
     }
 

@@ -14,6 +14,7 @@ use tokio_rustls::rustls::crypto::aws_lc_rs;
 use tokio_rustls::rustls::pki_types::PrivatePkcs8KeyDer;
 use tokio_rustls::rustls::ServerConfig;
 use tokio_rustls::TlsAcceptor;
+use trogon_claims::{NameClaimType, RoleClaimType, WellKnownClaim};
 use trogon_claims_jwt::{JwksConfig, JwksVerifier, JwksVerifierBuilder, SigningAlgorithm};
 use trogon_claims_middleware::BearerAuth;
 
@@ -147,6 +148,8 @@ impl Server {
             audience: "documents",
             jwks_url: &self.url,
             signing_algorithm,
+            name_claim_type: NameClaimType::new(WellKnownClaim::Sub.into()),
+            role_claim_type: RoleClaimType::new(WellKnownClaim::Roles.into()),
         })
         .trusted_root_der(self.root_der())
     }

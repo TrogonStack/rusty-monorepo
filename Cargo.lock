@@ -523,6 +523,7 @@ version = "0.0.0"
 dependencies = [
  "async-nats",
  "axum",
+ "base64 0.23.1",
  "buffa",
  "buffa-types",
  "connectrpc",
@@ -547,6 +548,7 @@ dependencies = [
  "tokio-rustls",
  "tonic",
  "trogon_claims",
+ "trogon_claims_authorization",
  "trogon_claims_jwt",
  "trogon_claims_middleware",
  "trogon_claims_session",
@@ -4285,6 +4287,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "trogon_claims_authorization"
+version = "0.0.0"
+dependencies = [
+ "thiserror 2.0.21",
+ "tokio",
+ "trogon_claims",
+ "trogon_claims_spicedb",
+]
+
+[[package]]
 name = "trogon_claims_jwt"
 version = "0.0.0"
 dependencies = [
@@ -4293,7 +4305,9 @@ dependencies = [
  "jsonwebtoken",
  "rcgen",
  "reqwest",
+ "serde",
  "serde_json",
+ "sha2 0.11.3",
  "thiserror 2.0.21",
  "tokio",
  "tokio-rustls",

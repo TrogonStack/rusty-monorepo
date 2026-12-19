@@ -12,7 +12,9 @@ use tokio::time::sleep;
 use tokio_rustls::rustls::crypto::aws_lc_rs;
 use tokio_rustls::rustls::pki_types::PrivatePkcs8KeyDer;
 use tokio_rustls::rustls::SignatureScheme;
-use trogon_claims::{ClaimValue, RoleName, WellKnownClaim};
+use trogon_claims::{
+    AuthenticatedPrincipal, ClaimType, ClaimValue, NameClaimType, RoleClaimType, RoleName, WellKnownClaim,
+};
 use trogon_claims_jwt::{ConfigurationError, JwksConfig, JwksVerifier, SigningAlgorithm};
 use trogon_claims_middleware::{AuthenticationError, BearerAuth};
 
@@ -29,16 +31,18 @@ fn configuration_requires_trust_https_and_bounded_refresh() {
         audience: "documents",
         jwks_url: "https://issuer.example/keys",
         signing_algorithm: SigningAlgorithm::Rs256,
+        name_claim_type: NameClaimType::new(WellKnownClaim::Sub.into()),
+        role_claim_type: RoleClaimType::new(WellKnownClaim::Roles.into()),
     };
     for blank in ["", " \t"] {
         for settings in [
             JwksConfig {
                 issuer: blank,
-                ..config
+                ..config.clone()
             },
             JwksConfig {
                 audience: blank,
-                ..config
+                ..config.clone()
             },
         ] {
             assert!(
@@ -58,13 +62,17 @@ fn configuration_requires_trust_https_and_bounded_refresh() {
     ] {
         assert!(
             matches!(
-                JwksVerifier::builder(JwksConfig { jwks_url, ..config }).build(),
+                JwksVerifier::builder(JwksConfig {
+                    jwks_url,
+                    ..config.clone()
+                })
+                .build(),
                 Err(ConfigurationError::InvalidSource)
             ),
             "invalid source"
         );
     }
-    let builder = || JwksVerifier::builder(config);
+    let builder = || JwksVerifier::builder(config.clone());
     for invalid in [
         builder().timeout(Duration::ZERO),
         builder().cache_ttl(Duration::ZERO),
@@ -99,6 +107,55 @@ async fn concurrent_requests_share_keys_and_get_their_own_principals() {
     );
     assert_eq!(second.expect("accepted editor").name(), Some("editor"));
     assert_eq!(server.calls(), 1);
+}
+
+#[tokio::test]
+async fn issuer_selectors_control_display_and_roles_without_changing_the_key() {
+    let issuer = Issuer::new("a");
+    let server = Server::new(&issuer.body()).await;
+    let permissions = "https://issuer.example/permissions";
+    let verifier = JwksVerifier::builder(JwksConfig {
+        issuer: "https://issuer.example",
+        audience: "documents",
+        jwks_url: &server.url,
+        signing_algorithm: SigningAlgorithm::Es256,
+        name_claim_type: NameClaimType::new(WellKnownClaim::PreferredUsername.into()),
+        role_claim_type: RoleClaimType::new(ClaimType::try_new(permissions).expect("claim name")),
+    })
+    .trusted_root_der(server.root_der())
+    .build()
+    .expect("issuer settings");
+    let auth = BearerAuth::new(verifier);
+    let mut payload = claims();
+    payload["preferred_username"] = json!("alex");
+    payload[permissions] = json!(["reviewer"]);
+    payload["groups"] = json!(["unrelated"]);
+    let reviewer = RoleName::try_new("reviewer").expect("role");
+    let member = RoleName::try_new("member").expect("role");
+    let request = issuer.sign(&payload);
+    let principal = auth.authenticate(&request).await.expect("valid token");
+    let principal = AuthenticatedPrincipal::try_new(principal).expect("authenticated primary");
+    assert_eq!(principal.key().sub().as_str(), "reader");
+    assert_eq!(principal.name(), Some("alex"));
+    assert!(principal.is_in_role(&reviewer), "selected custom role");
+    assert!(!principal.is_in_role(&member), "standard roles are unselected");
+    assert!(
+        !principal.is_in_role(&RoleName::try_new("unrelated").expect("role")),
+        "groups are unselected"
+    );
+
+    let unselected = auth.authenticate(&issuer.sign(&claims())).await.expect("valid token");
+    let unselected = AuthenticatedPrincipal::try_new(unselected).expect("authenticated primary");
+    assert_eq!(unselected.key(), principal.key());
+    assert_eq!(unselected.name(), None, "no fallback to sub");
+    assert!(!unselected.is_in_role(&member), "no fallback to roles");
+
+    let standard = server.auth().authenticate(&request).await.expect("valid token");
+    let standard = AuthenticatedPrincipal::try_new(standard).expect("authenticated primary");
+    assert_eq!(standard.key(), principal.key());
+    assert_eq!(standard.name(), Some("reader"));
+    assert!(standard.is_in_role(&member), "separate verifier selects roles");
+    assert!(!standard.is_in_role(&reviewer), "verifiers do not share selectors");
 }
 
 #[tokio::test]
@@ -334,6 +391,8 @@ async fn bounds_io_and_rejects_redirects() {
             audience: "documents",
             jwks_url: &server.url,
             signing_algorithm: SigningAlgorithm::Es256,
+            name_claim_type: NameClaimType::new(WellKnownClaim::Sub.into()),
+            role_claim_type: RoleClaimType::new(WellKnownClaim::Roles.into()),
         })
         .build()
         .expect("system roots"),

@@ -1,6 +1,7 @@
 #![doc = include_str!("../README.md")]
 
 mod constants;
+mod dpop;
 mod keys;
 #[cfg(test)]
 #[path = "lib_tests.rs"]
@@ -15,11 +16,12 @@ use serde_json::value::RawValue;
 use trogon_claims::ingest::jwt_payload_from_json;
 use trogon_claims::{
     AuthenticationType, Binding, DynamicClaims, Identity, IngestProfile, NameClaimType, NumericDate, Principal,
-    RoleClaimType, ValueObjectError, WellKnownClaim,
+    RoleClaimType, ValueObjectError,
 };
 use trogon_claims_middleware::{BearerToken, BearerVerifier, VerificationError};
 
 use crate::constants::MAX_TOKEN_BYTES;
+pub use crate::dpop::{DpopPrincipal, DpopVerifier};
 use crate::keys::KeySource;
 
 /// A single signature algorithm chosen by the service for its trusted issuer.
@@ -70,7 +72,7 @@ pub struct JwksVerifier {
 
 /// Required trust settings for [`JwksVerifier::builder`].
 /// Supply these from service configuration before accepting requests.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct JwksConfig<'a> {
     /// Exact value required in the token's `iss` claim.
     pub issuer: &'a str,
@@ -80,6 +82,10 @@ pub struct JwksConfig<'a> {
     pub jwks_url: &'a str,
     /// The only signature algorithm this verifier accepts.
     pub signing_algorithm: SigningAlgorithm,
+    /// Exact claim to use as the display name. The identity key stays `(iss, sub)`.
+    pub name_claim_type: NameClaimType,
+    /// Exact claim to use for role membership. No other claims contribute roles.
+    pub role_claim_type: RoleClaimType,
 }
 
 struct KeyTiming {
@@ -95,6 +101,8 @@ pub struct JwksVerifierBuilder {
     audience: String,
     url: String,
     algorithm: SigningAlgorithm,
+    name_claim_type: NameClaimType,
+    role_claim_type: RoleClaimType,
     root: Option<Vec<u8>>,
     timing: KeyTiming,
 }
@@ -119,6 +127,8 @@ impl JwksVerifier {
             audience: config.audience.to_owned(),
             url: config.jwks_url.to_owned(),
             algorithm: config.signing_algorithm,
+            name_claim_type: config.name_claim_type,
+            role_claim_type: config.role_claim_type,
             root: None,
             timing: KeyTiming {
                 timeout: Duration::from_secs(2),
@@ -152,14 +162,24 @@ impl JwksVerifier {
         header.kid.filter(|id| !id.trim().is_empty())
     }
 
-    // Keep all token parser diagnostics private. Preserve the signed JSON,
-    // including duplicate fields, through the claims ingest boundary.
     fn principal(
         &self,
         compact: &str,
         key: &DecodingKey,
         clock: impl FnOnce() -> Option<NumericDate>,
     ) -> Option<Principal> {
+        let ingested = self.signed_token(compact, key, clock)?;
+        matches!(ingested.identity().binding(), Binding::Bearer).then(|| ingested.into_principal())
+    }
+
+    // Each caller must enforce its own sender constraint before returning a principal.
+    // Keep the signed JSON intact so ingest sees duplicate members and exact numbers.
+    fn signed_token(
+        &self,
+        compact: &str,
+        key: &DecodingKey,
+        clock: impl FnOnce() -> Option<NumericDate>,
+    ) -> Option<trogon_claims::Ingested<DynamicClaims>> {
         let verified = decode::<Box<RawValue>>(compact, key, &self.validation).ok()?;
         let raw = jwt_payload_from_json(&verified.claims).ok()?;
         let ingested = Identity::<DynamicClaims>::ingest(&raw, &self.profile).ok()?;
@@ -170,7 +190,7 @@ impl JwksVerifier {
         if now >= expires_at || not_before.is_some_and(|start| now < start) {
             return None;
         }
-        matches!(ingested.identity().binding(), Binding::Bearer).then(|| ingested.into_principal())
+        Some(ingested)
     }
 }
 
@@ -235,13 +255,13 @@ impl JwksVerifierBuilder {
         validation.set_audience(&[self.audience]);
         validation.set_required_spec_claims(&["iss", "sub", "aud", "exp"]);
         // jsonwebtoken rounds dates to whole seconds. Check both bounds in
-        // principal using the signed payload's NumericDate values instead.
+        // signed_token using the signed payload's NumericDate values instead.
         validation.validate_exp = false;
         validation.validate_nbf = false;
         let profile = IngestProfile::new(
             AuthenticationType::try_new("jwt")?,
-            NameClaimType::new(WellKnownClaim::Sub.into()),
-            RoleClaimType::new(WellKnownClaim::Roles.into()),
+            self.name_claim_type,
+            self.role_claim_type,
         );
         Ok(JwksVerifier {
             keys,
@@ -258,10 +278,11 @@ impl BearerVerifier for JwksVerifier {
         let compact = token.expose_for_verification();
         let id = self.key_id(compact).ok_or(VerificationError::Invalid)?;
         let key = self.keys.get(&id).await?;
-        self.principal(compact, &key, || {
-            let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
-            NumericDate::try_new(now.as_secs().try_into().ok()?, now.subsec_nanos()).ok()
-        })
-        .ok_or(VerificationError::Invalid)
+        self.principal(compact, &key, now).ok_or(VerificationError::Invalid)
     }
+}
+
+fn now() -> Option<NumericDate> {
+    let time = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
+    NumericDate::try_new(time.as_secs().try_into().ok()?, time.subsec_nanos()).ok()
 }

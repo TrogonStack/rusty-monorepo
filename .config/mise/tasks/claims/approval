@@ -6,73 +6,63 @@ cd "${MISE_PROJECT_ROOT:?}"
 run_suite() (
   set -euo pipefail
   suite=$1
-  pg=""
-  spice=""
-  nats=""
   features=approval
   target=$suite
+  case "$suite" in
+    outbox) services=(postgres) ;;
+    spice) services=(spicedb) ;;
+    approval) services=(postgres spicedb) ;;
+    live|dpop) services=(postgres spicedb); features=live ;;
+    jetstream) services=(postgres nats); features=jetstream ;;
+    showcase)
+      services=(postgres spicedb nats)
+      features=live,jetstream
+      target=live
+      cargo run --locked -p claims_server_example --features server --bin claims-server
+      ;;
+  esac
+
+  project="claims-$(openssl rand -hex 8)"
+  compose=(docker compose --env-file /dev/null -p "$project" -f examples/claims_server/compose.yaml)
   # shellcheck disable=SC2329 # Invoked by the subshell EXIT trap.
   cleanup() {
-    if [[ -n $nats ]]; then docker rm -fv "$nats" >/dev/null; fi
-    if [[ -n $spice ]]; then docker rm -f "$spice" >/dev/null; fi
-    if [[ -n $pg ]]; then docker rm -fv "$pg" >/dev/null; fi
+    "${compose[@]}" down --volumes --timeout 5
   }
   trap cleanup EXIT
   trap 'exit 1' INT TERM
 
-  if [[ $suite == showcase ]]; then
-    cargo run --locked -p claims_server_example --features server --bin claims-server
-  fi
+  POSTGRES_PASSWORD=$(openssl rand -hex 32)
+  SPICEDB_GRPC_PRESHARED_KEY=$(openssl rand -hex 32)
+  export POSTGRES_PASSWORD SPICEDB_GRPC_PRESHARED_KEY
+  "${compose[@]}" up --wait --wait-timeout 60 "${services[@]}"
 
-  if [[ $suite != spice ]]; then
-    POSTGRES_PASSWORD=$(openssl rand -hex 32)
-    export POSTGRES_PASSWORD
-    pg=$(docker run --rm -d -p 127.0.0.1::5432 -e POSTGRES_PASSWORD postgres:17-alpine)
-    CLAIMS_POSTGRES_URL="postgres://postgres:${POSTGRES_PASSWORD}@$(docker port "$pg" 5432/tcp)/postgres?sslmode=disable"
-    export CLAIMS_POSTGRES_URL
-    unset POSTGRES_PASSWORD
-    for attempt in {1..60}; do
-      if docker exec "$pg" pg_isready -q -h 127.0.0.1 -U postgres; then break; fi
-      if [[ $attempt == 60 ]]; then echo "PostgreSQL did not start" >&2; exit 1; fi
-      sleep 0.5
-    done
-  fi
-  if [[ $suite != outbox && $suite != jetstream ]]; then
-    SPICEDB_GRPC_PRESHARED_KEY=$(openssl rand -hex 32)
-    export SPICEDB_GRPC_PRESHARED_KEY
-    spice=$(docker run --rm -d -p 127.0.0.1::50051 -e SPICEDB_GRPC_PRESHARED_KEY \
-      authzed/spicedb:v1.53.0 serve --skip-release-check --telemetry-endpoint="")
-    CLAIMS_SPICEDB_ENDPOINT="http://$(docker port "$spice" 50051/tcp)"
-    export CLAIMS_SPICEDB_ENDPOINT CLAIMS_SPICEDB_TOKEN="$SPICEDB_GRPC_PRESHARED_KEY"
-    unset SPICEDB_GRPC_PRESHARED_KEY
-    for attempt in {1..60}; do
-      if grep -qi 'grpc server started' < <(docker logs "$spice" 2>&1); then break; fi
-      if [[ $attempt == 60 ]]; then echo "SpiceDB did not start" >&2; exit 1; fi
-      sleep 0.5
-    done
-  fi
-  if [[ $suite == jetstream || $suite == showcase ]]; then
-    features=jetstream
-    if [[ $suite == showcase ]]; then
-      features=live,jetstream
-      target=live
-    fi
-    nats=$(docker run --rm -d -p 127.0.0.1::4222 nats:2.14.2-alpine -js)
-    CLAIMS_NATS_URL="nats://$(docker port "$nats" 4222/tcp)"
-    export CLAIMS_NATS_URL
-    for attempt in {1..60}; do
-      if grep -qi 'server is ready' < <(docker logs "$nats" 2>&1); then break; fi
-      if [[ $attempt == 60 ]]; then echo "JetStream did not start" >&2; exit 1; fi
-      sleep 0.5
-    done
-  elif [[ $suite == live ]]; then
-    features=live
-  fi
+  for service in "${services[@]}"; do
+    case "$service" in
+      postgres)
+        address=$("${compose[@]}" port postgres 5432)
+        export CLAIMS_POSTGRES_URL="postgres://postgres:${POSTGRES_PASSWORD}@${address}/postgres?sslmode=disable"
+        ;;
+      spicedb)
+        address=$("${compose[@]}" port spicedb 50051)
+        export CLAIMS_SPICEDB_ENDPOINT="http://${address}" CLAIMS_SPICEDB_TOKEN="$SPICEDB_GRPC_PRESHARED_KEY"
+        for attempt in {1..60}; do
+          if grep -qi 'grpc server started' < <("${compose[@]}" logs spicedb 2>&1); then break; fi
+          if [[ $attempt == 60 ]]; then echo "SpiceDB did not start" >&2; exit 1; fi
+          sleep 0.5
+        done
+        ;;
+      nats)
+        address=$("${compose[@]}" port nats 4222)
+        export CLAIMS_NATS_URL="nats://${address}"
+        ;;
+    esac
+  done
+  unset POSTGRES_PASSWORD SPICEDB_GRPC_PRESHARED_KEY
   cargo test --locked -p claims_server_example --features "$features" --test "$target" -- --ignored --show-output
 )
 
 case "${1:-all}" in
-  all) for suite in outbox spice approval showcase jetstream; do run_suite "$suite"; done ;;
-  outbox|spice|approval|live|jetstream|showcase) run_suite "$1" ;;
-  *) echo "Expected outbox, spice, approval, live, jetstream, showcase or all" >&2; exit 1 ;;
+  all) for suite in outbox spice approval dpop showcase jetstream; do run_suite "$suite"; done ;;
+  outbox|spice|approval|live|dpop|jetstream|showcase) run_suite "$1" ;;
+  *) echo "Expected outbox, spice, approval, live, dpop, jetstream, showcase or all" >&2; exit 1 ;;
 esac

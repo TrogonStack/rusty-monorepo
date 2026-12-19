@@ -120,6 +120,7 @@ The optional [JWT provider](../trogon_claims_jwt/README.md) implements
 trusted application configuration. Choose a single signing algorithm.
 
 ```rust
+use trogon_claims::{NameClaimType, RoleClaimType, WellKnownClaim};
 use trogon_claims_jwt::{JwksConfig, JwksVerifier, SigningAlgorithm};
 use trogon_claims_middleware::BearerAuth;
 
@@ -128,14 +129,17 @@ let verifier = JwksVerifier::builder(JwksConfig {
     audience,
     jwks_url,
     signing_algorithm: SigningAlgorithm::Es256,
+    name_claim_type: NameClaimType::new(WellKnownClaim::Sub.into()),
+    role_claim_type: RoleClaimType::new(WellKnownClaim::Roles.into()),
 })
 .build()?;
 let auth = BearerAuth::new(verifier);
 ```
 
-Share this verifier across requests to share its key cache. The provider
-accepts bearer access tokens. Route certificate-bound credentials through
-a verifier that checks the peer proof.
+Share this verifier across requests to share its key cache. Choose both
+selectors according to the issuer's claim definitions. The bearer adapter
+rejects sender-constrained credentials. Use the [DPoP verifier](../trogon_claims_jwt/DPOP.md)
+for proof-bound requests or check the peer certificate for mutual TLS.
 
 ### Require a classified, direct caller with fresh proof
 

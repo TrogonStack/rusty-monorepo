@@ -2,7 +2,7 @@ use jsonwebtoken::jwk::Jwk;
 use jsonwebtoken::{encode, Algorithm, DecodingKey, EncodingKey, Header};
 use rcgen::{KeyPair, PKCS_ECDSA_P256_SHA256};
 use serde_json::value::RawValue;
-use trogon_claims::NumericDate;
+use trogon_claims::{NameClaimType, NumericDate, RoleClaimType, WellKnownClaim};
 
 use crate::{JwksConfig, JwksVerifier, SigningAlgorithm};
 
@@ -13,6 +13,8 @@ fn signed_lifetime_includes_not_before_and_excludes_expiration() {
         audience: "documents",
         jwks_url: "https://issuer.example/keys",
         signing_algorithm: SigningAlgorithm::Es256,
+        name_claim_type: NameClaimType::new(WellKnownClaim::Sub.into()),
+        role_claim_type: RoleClaimType::new(WellKnownClaim::Roles.into()),
     })
     .build()
     .expect("verifier");

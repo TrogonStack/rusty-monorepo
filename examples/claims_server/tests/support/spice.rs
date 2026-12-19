@@ -11,17 +11,19 @@ use spicedb_grpc_tonic::v1::{
     WriteRelationshipsRequest, WriteSchemaRequest,
 };
 use tonic::metadata::MetadataValue;
-use tonic::transport::Endpoint;
+use tonic::service::interceptor::InterceptedService;
+use tonic::service::Interceptor;
+use tonic::transport::{Channel, Endpoint};
 use tonic::{Code, Request};
 
-fn object(kind: &str, id: &str) -> ObjectReference {
+pub fn object(kind: &str, id: &str) -> ObjectReference {
     ObjectReference {
         object_type: kind.into(),
         object_id: id.into(),
     }
 }
 
-fn grant(
+pub fn grant(
     resource: ObjectReference,
     relation: &str,
     subject: ObjectReference,
@@ -68,6 +70,9 @@ fn relationships() -> WriteRelationshipsRequest {
         "self",
         "protected",
         "missing",
+        "revoked-direct",
+        "revoked-delegated",
+        "revoked-after-check",
     ] {
         updates.push(grant(object("document", document), "reviewer", alice.clone(), None));
     }
@@ -77,7 +82,12 @@ fn relationships() -> WriteRelationshipsRequest {
     }
 }
 
-pub async fn seed(endpoint: &str, token: &str) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+pub type Writer<I> = PermissionsServiceClient<InterceptedService<Channel, I>>;
+
+pub async fn seed(
+    endpoint: &str,
+    token: &str,
+) -> Result<Writer<impl Interceptor>, Box<dyn std::error::Error + Send + Sync>> {
     let address: SocketAddr = endpoint
         .strip_prefix("http://")
         .ok_or("expected an HTTP test endpoint")?
@@ -109,8 +119,7 @@ pub async fn seed(endpoint: &str, token: &str) -> Result<(), Box<dyn std::error:
             schema: include_str!("approval.zed").into(),
         })
         .await?;
-    PermissionsServiceClient::with_interceptor(channel, authenticate)
-        .write_relationships(relationships())
-        .await?;
-    Ok(())
+    let mut writer = PermissionsServiceClient::with_interceptor(channel, authenticate);
+    writer.write_relationships(relationships()).await?;
+    Ok(writer)
 }

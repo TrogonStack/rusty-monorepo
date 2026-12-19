@@ -1,6 +1,8 @@
 //! Direct and delegated approval with SpiceDB and a PostgreSQL outbox.
 
 mod directory;
+#[cfg(feature = "live")]
+mod dpop;
 mod handlers;
 #[cfg(feature = "jetstream")]
 pub mod jetstream;
@@ -13,17 +15,20 @@ use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use thiserror::Error;
 use trogon_claims::{
-    object_type, relation_name, ActorIssuer, ActorKey, AuthenticatedPrincipal, CheckOutcome, CheckRequest,
+    object_type, relation_name, ActorIssuer, ActorKey, AnyBinding, AuthenticatedPrincipal, BindingState, CheckRequest,
     CurrentActor, Delegated, Direct, DynamicClaims, ObjectId, ObjectReference, Refined, SubjectReference, Unclassified,
     ValueObjectError,
 };
-use trogon_claims_spicedb::{Consistency, Decision, SpiceDb, SpiceDbError};
+use trogon_claims_authorization::{AuthorizationError, Policy};
+use trogon_claims_spicedb::{SpiceDb, SpiceDbError};
 
 pub use self::directory::{Directory, DirectoryError, InMemoryDirectory};
+#[cfg(feature = "live")]
+pub use self::dpop::dpop_routes;
 pub use self::handlers::{routes, routes_with_directory};
 use self::outbox::{Actor, ApprovalError};
 
-type DirectCaller = AuthenticatedPrincipal<DynamicClaims, Refined<Unclassified, Direct>>;
+type DirectCaller<B = AnyBinding> = AuthenticatedPrincipal<DynamicClaims, Refined<Unclassified, Direct, B>>;
 type DelegatedCaller = AuthenticatedPrincipal<DynamicClaims, Refined<Unclassified, Delegated>>;
 
 #[derive(Debug, Error)]
@@ -33,7 +38,7 @@ enum RequestError {
     #[error("approval denied")]
     Denied,
     #[error("permission check failed")]
-    Check(#[from] SpiceDbError),
+    Check(#[source] AuthorizationError<SpiceDbError>),
     #[error("document approval failed")]
     Approval(#[from] ApprovalError),
 }
@@ -93,10 +98,19 @@ struct Approvals {
 }
 
 impl Approvals {
-    fn direct(&self, caller: DirectCaller) -> Result<Actor, RequestError> {
-        Ok(Actor::User {
+    fn new(permissions: SpiceDb, pool: PgPool, directory: impl Directory) -> Self {
+        Self {
+            permissions,
+            pool,
+            directory: Arc::new(directory),
+        }
+    }
+
+    async fn approve_direct(&self, caller: DirectCaller<impl BindingState>, id: &str) -> Result<(), RequestError> {
+        let actor = Actor::User {
             id: self.directory.account(caller.key()).ok_or(RequestError::Denied)?,
-        })
+        };
+        self.approve(actor, id).await
     }
 
     fn delegated(&self, caller: DelegatedCaller) -> Result<Actor, RequestError> {
@@ -109,11 +123,11 @@ impl Approvals {
         })
     }
 
-    async fn require(&self, request: CheckRequest, consistency: Consistency) -> Result<Decision, RequestError> {
-        let decision = self.permissions.check(&request, consistency).await?;
-        match decision.outcome() {
-            CheckOutcome::HasPermission => Ok(decision),
-            CheckOutcome::NoPermission | CheckOutcome::Conditional { .. } => Err(RequestError::Denied),
+    async fn require(&self, policy: &Policy<CheckRequest>) -> Result<(), RequestError> {
+        match policy.authorize(&self.permissions).await {
+            Ok(_) => Ok(()),
+            Err(AuthorizationError::Denied | AuthorizationError::Conditional) => Err(RequestError::Denied),
+            Err(error) => Err(RequestError::Check(error)),
         }
     }
 
@@ -126,7 +140,7 @@ impl Approvals {
             &reviewer,
             None,
         );
-        let grant = self.require(review, Consistency::FullyConsistent).await?;
+        let mut policy = Policy::require(review);
         if let Actor::OnBehalfOf { service, user, .. } = &actor {
             let agent = SubjectReference::new(object_type!("service"), service.clone());
             let delegation = CheckRequest::new(
@@ -135,11 +149,15 @@ impl Approvals {
                 &agent,
                 None,
             );
-            // Both grants must hold at the same SpiceDB revision.
-            let revision = Consistency::AtExactSnapshot(grant.checked_at().clone());
-            let _delegation = self.require(delegation, revision).await?;
+            policy = policy.and(delegation);
         }
-        outbox::approve(&self.pool, &document, &actor).await?;
+        // Refuse unauthorized requests before any lookup can reveal document state.
+        self.require(&policy).await?;
+        let locked = outbox::lock(&self.pool, &document).await?;
+        // Authorize at a fresh revision after lock acquisition. Later revocations
+        // can race the commit because SpiceDB and PostgreSQL transact separately.
+        self.require(&policy).await?;
+        locked.approve(&actor).await?;
         Ok(())
     }
 }

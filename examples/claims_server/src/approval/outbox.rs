@@ -7,7 +7,7 @@ use std::time::Duration;
 use serde::Serialize;
 use serde_json::Value;
 use sqlx::types::Json;
-use sqlx::PgPool;
+use sqlx::{PgPool, Postgres, Transaction};
 use thiserror::Error;
 use tokio::time::timeout;
 use trogon_claims::ObjectId;
@@ -94,47 +94,65 @@ pub async fn initialize(pool: &PgPool) -> Result<(), sqlx::Error> {
     Ok(())
 }
 
-/// Call after authorizing the resolved actor. Check mutable document rules
-/// under the same row lock as the status transition.
+/// Storage-only operation for a trusted writer. Request handlers use the
+/// locked transaction directly to check permissions after any wait.
 pub async fn approve(pool: &PgPool, document: &ObjectId, actor: &Actor) -> Result<(), ApprovalError> {
-    let mut tx = pool.begin().await?;
-    let (author, status): (String, String) =
-        sqlx::query_as("SELECT author_id, status FROM documents WHERE id = $1 FOR UPDATE")
-            .bind(document.as_str())
-            .fetch_optional(&mut *tx)
-            .await?
-            .ok_or(ApprovalError::NotFound)?;
-    if author == actor.user().as_str() {
-        return Err(ApprovalError::Forbidden);
-    }
-    if status != "pending" {
-        return Err(ApprovalError::Conflict);
-    }
+    lock(pool, document).await?.approve(actor).await
+}
 
-    let id: String =
-        sqlx::query_scalar("UPDATE documents SET status = 'approved' WHERE id = $1 RETURNING gen_random_uuid()::text")
-            .bind(document.as_str())
-            .fetch_one(&mut *tx)
-            .await?;
-    let event = CloudEvent {
-        specversion: "1.0",
-        id: &id,
-        source: "urn:example:documents",
-        r#type: "example.document.approved.v2",
-        subject: format!("document:{document}"),
-        datacontenttype: "application/json",
-        data: DocumentApproved {
-            document_id: document.as_str(),
-            actor: actor.attribution(),
-        },
-    };
-    sqlx::query("INSERT INTO outbox (id, event) VALUES ($1::text::uuid, $2)")
-        .bind(&id)
-        .bind(Json(event))
-        .execute(&mut *tx)
+pub(super) struct LockedDocument<'a> {
+    tx: Transaction<'static, Postgres>,
+    document: &'a ObjectId,
+    row: Option<(String, String)>,
+}
+
+pub(super) async fn lock<'a>(pool: &PgPool, document: &'a ObjectId) -> Result<LockedDocument<'a>, ApprovalError> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SET LOCAL lock_timeout = '2s'").execute(&mut *tx).await?;
+    let row = sqlx::query_as("SELECT author_id, status FROM documents WHERE id = $1 FOR UPDATE")
+        .bind(document.as_str())
+        .fetch_optional(&mut *tx)
         .await?;
-    tx.commit().await?;
-    Ok(())
+    Ok(LockedDocument { tx, document, row })
+}
+
+impl LockedDocument<'_> {
+    pub(super) async fn approve(self, actor: &Actor) -> Result<(), ApprovalError> {
+        let Self { mut tx, document, row } = self;
+        let (author, status) = row.ok_or(ApprovalError::NotFound)?;
+        if author == actor.user().as_str() {
+            return Err(ApprovalError::Forbidden);
+        }
+        if status != "pending" {
+            return Err(ApprovalError::Conflict);
+        }
+
+        let id: String = sqlx::query_scalar(
+            "UPDATE documents SET status = 'approved' WHERE id = $1 RETURNING gen_random_uuid()::text",
+        )
+        .bind(document.as_str())
+        .fetch_one(&mut *tx)
+        .await?;
+        let event = CloudEvent {
+            specversion: "1.0",
+            id: &id,
+            source: "urn:example:documents",
+            r#type: "example.document.approved.v2",
+            subject: format!("document:{document}"),
+            datacontenttype: "application/json",
+            data: DocumentApproved {
+                document_id: document.as_str(),
+                actor: actor.attribution(),
+            },
+        };
+        sqlx::query("INSERT INTO outbox (id, event) VALUES ($1::text::uuid, $2)")
+            .bind(&id)
+            .bind(Json(event))
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(())
+    }
 }
 
 #[derive(Debug, Error)]

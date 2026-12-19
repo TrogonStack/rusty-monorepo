@@ -21,7 +21,7 @@ consumer() {
   cargo "$command" "${flags[@]}" --bin "$binary"
 }
 
-expect_missing() {
+expect_rejection() {
   local features="$1" binary="$2" expected="$3"
   shift 3
   local log="$probe_dir/$binary-${features:-none}.internal.trogonai.md" status codes diagnostics
@@ -36,10 +36,10 @@ expect_missing() {
   codes="$(sed -n 's/^error\[\(E[0-9]*\)\]:.*/\1/p' "$log" | sort -u)"
   if [ "$status" -ne 101 ] || [ "$codes" != "$expected" ]; then
     cat "$log" >&2
-    echo "expected disabled public API diagnostic $expected, not another Cargo failure" >&2
+    echo "expected $expected for $binary" >&2
     return 1
   fi
-  diagnostics="$(sed -n '/^error\[E0432\]: unresolved import/p; /^error\[E0603\]: /p' "$log")"
+  diagnostics="$(sed -n '/^error\[E0432\]: unresolved import/p; /^error\[E0603\]: /p; /^error\[E0277\]: /p' "$log")"
   local symbol pattern
   for symbol in "$@"; do
     case "$expected" in
@@ -50,15 +50,16 @@ expect_missing() {
         esac
         ;;
       E0603) pattern='error[E0603]: module `'"$symbol"'` is private' ;;
+      E0277) pattern='`'"$symbol"': AuthorizationSubject`' ;;
       *) echo "unsupported feature-probe diagnostic $expected" >&2; return 1 ;;
     esac
     if ! grep -Fq "$pattern" <<< "$diagnostics"; then
       cat "$log" >&2
-      echo "missing expected disabled import diagnostic for $symbol" >&2
+      echo "missing expected $expected diagnostic for $symbol" >&2
       return 1
     fi
   done
-  echo "Confirmed disabled $binary API with '${features:-none}'"
+  echo "Confirmed $expected for $binary with '${features:-none}'"
 }
 
 check_dependency_tree() {
@@ -91,29 +92,31 @@ consumer run macros literals
 consumer run json typed_runtime
 consumer run spicedb spicedb_types
 consumer run spicedb spicedb_metadata
+expect_rejection spicedb directed_principal_check_request E0277 UnverifiedDirectedPrincipal
+expect_rejection spicedb prior_actor_check_request E0277 PriorActor
 consumer run macros,spicedb object_literals
 consumer run macros,spicedb spicedb_literals
 consumer run macros,spicedb spicedb_proc_bridge
 
 for features in "" dependency-default json; do
   check_dependency_tree "$features" absent
-  expect_missing "$features" request E0432 request
-  expect_missing "$features" literals E0603 principal_kind
-  expect_missing "$features" proc_bridge E0432 __private
-  expect_missing "$features" object_literals E0432 object_id object_type
-  expect_missing "$features" spicedb_literals E0432 relation_name param_name
+  expect_rejection "$features" request E0432 request
+  expect_rejection "$features" literals E0603 principal_kind
+  expect_rejection "$features" proc_bridge E0432 __private
+  expect_rejection "$features" object_literals E0432 object_id object_type
+  expect_rejection "$features" spicedb_literals E0432 relation_name param_name
 done
 for features in "" dependency-default macros json; do
-  expect_missing "$features" spicedb_types E0432 Base64UrlUnpadded HasSubject ObjectId ObjectType SubjectMapping SubjectMappingError SubjectRef Verbatim
-  expect_missing "$features" spicedb_metadata E0432 constants::OBJECT_SEPARATOR ValueKind::ObjectId
+  expect_rejection "$features" spicedb_types E0432 Base64UrlUnpadded HasSubject ObjectId ObjectType SubjectMapping SubjectMappingError SubjectRef Verbatim
+  expect_rejection "$features" spicedb_metadata E0432 constants::OBJECT_SEPARATOR ValueKind::ObjectId
 done
-expect_missing spicedb literals E0603 principal_kind
-expect_missing spicedb proc_bridge E0432 __private
-expect_missing spicedb object_literals E0603 object_id object_type
-expect_missing spicedb spicedb_literals E0603 relation_name param_name
-expect_missing macros object_literals E0432 object_id object_type
-expect_missing macros spicedb_literals E0432 relation_name param_name
-expect_missing macros spicedb_proc_bridge E0432 __private::object_id_impl __private::object_type_impl __private::param_name_impl __private::relation_name_impl
+expect_rejection spicedb literals E0603 principal_kind
+expect_rejection spicedb proc_bridge E0432 __private
+expect_rejection spicedb object_literals E0603 object_id object_type
+expect_rejection spicedb spicedb_literals E0603 relation_name param_name
+expect_rejection macros object_literals E0432 object_id object_type
+expect_rejection macros spicedb_literals E0432 relation_name param_name
+expect_rejection macros spicedb_proc_bridge E0432 __private::object_id_impl __private::object_type_impl __private::param_name_impl __private::relation_name_impl
 check_dependency_tree spicedb absent
 check_dependency_tree macros present
 check_dependency_tree macros,spicedb present
@@ -147,12 +150,12 @@ syntax_metadata=(
 
 for features in "" dependency-default json macros macro-impl; do
   consumer run "$features" syntax_core
-  expect_missing "$features" syntax_spicedb E0432 "${syntax_validators[@]}"
-  expect_missing "$features" syntax_spicedb_metadata E0432 "${syntax_metadata[@]}"
+  expect_rejection "$features" syntax_spicedb E0432 "${syntax_validators[@]}"
+  expect_rejection "$features" syntax_spicedb_metadata E0432 "${syntax_metadata[@]}"
 done
 for features in macro-impl macro-impl,json macro-impl,macros; do
   consumer run "$features" macro_impl_core
-  expect_missing "$features" macro_impl_spicedb E0432 trogon_claims_macros::object_id_impl trogon_claims_macros::object_type_impl trogon_claims_macros::param_name_impl trogon_claims_macros::relation_name_impl
+  expect_rejection "$features" macro_impl_spicedb E0432 trogon_claims_macros::object_id_impl trogon_claims_macros::object_type_impl trogon_claims_macros::param_name_impl trogon_claims_macros::relation_name_impl
 done
 consumer run syntax-spicedb syntax_spicedb
 consumer run syntax-spicedb syntax_spicedb_metadata
@@ -163,8 +166,8 @@ consumer run macro-impl-spicedb,spicedb macro_impl_spicedb
 
 for features in "" dependency-default json macros spicedb; do
   consumer run "$features" ws_behavior
-  expect_missing "$features" ws_constant E0432 constants::WS_NAME_IDENTIFIER
-  expect_missing "$features" ws_variant E0432 WellKnownClaim::WsNameIdentifier
+  expect_rejection "$features" ws_constant E0432 constants::WS_NAME_IDENTIFIER
+  expect_rejection "$features" ws_variant E0432 WellKnownClaim::WsNameIdentifier
 done
 for features in ws-claims ws-claims,json ws-claims,macros ws-claims,spicedb ws-claims,json,macros,spicedb; do
   consumer run "$features" ws_constant
@@ -180,7 +183,7 @@ check_dependency_tree ws-claims,macros present
 
 consumer run jwt-handoff jwt_handoff
 for features in "" dependency-default json jwt-handoff; do
-  expect_missing "$features" session_api E0432 session
+  expect_rejection "$features" session_api E0432 session
 done
 consumer check serde session_api
 consumer run session-request session_request

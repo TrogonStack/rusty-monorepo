@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+#MISE description = "Verify JWT, DPoP and approval policies, then run the Docker Compose pilot"
+set -euo pipefail
+cd "${MISE_PROJECT_ROOT:?}"
+cargo test --locked -p trogon_claims_jwt -p trogon_claims_authorization --all-features
+for suite in approval dpop showcase jetstream; do
+  .config/mise/tasks/claims/approval "$suite"
+done

@@ -14,11 +14,16 @@ use claims_server_example::approval::{outbox, routes};
 use connectrpc::ErrorCode;
 use http::{HeaderMap, StatusCode};
 use serde_json::{json, Value};
+use spicedb_grpc_tonic::v1::relationship_update::Operation as RelationshipOperation;
+use spicedb_grpc_tonic::v1::{RelationshipUpdate, WriteRelationshipsRequest};
 use sqlx::PgPool;
 use tokio::net::TcpListener;
+use tokio::time::timeout;
+use tonic::service::Interceptor;
 use trogon_claims_spicedb::{SpiceDb, SpiceDbConfig};
 
 use clients::{credential, Clients, Operation};
+use spice::{grant, object};
 
 type TestError = Box<dyn std::error::Error + Send + Sync>;
 
@@ -259,6 +264,137 @@ async fn check_rejections(clients: &Clients, issuer: &jwks::Issuer) -> Result<()
     Ok(())
 }
 
+enum WaitPoint {
+    DocumentLock,
+    OutboxInsert,
+}
+
+async fn revoke_while_blocked(
+    pool: &PgPool,
+    writer: &mut spice::Writer<impl Interceptor>,
+    wait_point: WaitPoint,
+    document: &str,
+    mut relationship: RelationshipUpdate,
+    request: impl std::future::Future<Output = Result<(), TestError>>,
+) -> Result<(), TestError> {
+    let mut blocker = pool.begin().await?;
+    match wait_point {
+        WaitPoint::DocumentLock => {
+            sqlx::query("SELECT id FROM documents WHERE id = $1 FOR UPDATE")
+                .bind(document)
+                .fetch_one(&mut *blocker)
+                .await?;
+        }
+        WaitPoint::OutboxInsert => {
+            sqlx::query("LOCK TABLE outbox IN SHARE MODE")
+                .execute(&mut *blocker)
+                .await?;
+        }
+    }
+    let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *blocker)
+        .await?;
+    let revoke = async {
+        // The outbox insert is strictly after the decisive SpiceDB revision.
+        timeout(Duration::from_secs(3), async {
+            loop {
+                let waiting: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted
+                       AND $1 = ANY(pg_blocking_pids(pid))
+                       AND (NOT $2 OR (relation = 'outbox'::regclass AND mode = 'RowExclusiveLock')))",
+                )
+                .bind(pid)
+                .bind(matches!(wait_point, WaitPoint::OutboxInsert))
+                .fetch_one(pool)
+                .await?;
+                if waiting {
+                    return Ok::<_, sqlx::Error>(());
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await??;
+        relationship.operation = RelationshipOperation::Delete.into();
+        writer
+            .write_relationships(WriteRelationshipsRequest {
+                updates: vec![relationship],
+                ..Default::default()
+            })
+            .await?;
+        blocker.rollback().await?;
+        Ok::<_, TestError>(())
+    };
+    tokio::try_join!(request, revoke)?;
+    match wait_point {
+        WaitPoint::DocumentLock => assert_document(pool, document, "pending", 0).await,
+        WaitPoint::OutboxInsert => assert_document(pool, document, "approved", 1).await,
+    }
+}
+
+async fn assert_document(pool: &PgPool, document: &str, status: &str, events: i64) -> Result<(), TestError> {
+    let row: (String, i64) = sqlx::query_as(
+        "SELECT status, (SELECT count(*) FROM outbox WHERE event->'data'->>'document_id' = $1)
+         FROM documents WHERE id = $1",
+    )
+    .bind(document)
+    .fetch_one(pool)
+    .await?;
+    assert_eq!(row, (status.into(), events), "check document and outbox for {document}");
+    Ok(())
+}
+
+async fn check_revocations(
+    clients: &Clients,
+    issuer: &jwks::Issuer,
+    pool: &PgPool,
+    writer: &mut spice::Writer<impl Interceptor>,
+) -> Result<(), TestError> {
+    let direct = credential(issuer, "account-a", None);
+    let alice = object("user", "alice");
+    revoke_while_blocked(
+        pool,
+        writer,
+        WaitPoint::DocumentLock,
+        "revoked-direct",
+        grant(object("document", "revoked-direct"), "reviewer", alice.clone(), None),
+        clients.http(Operation::Direct, "revoked-direct", &direct, StatusCode::FORBIDDEN),
+    )
+    .await?;
+    let delegated = credential(
+        issuer,
+        "account-a",
+        Some(json!({"iss":"https://services.example","sub":"app-1"})),
+    );
+    revoke_while_blocked(
+        pool,
+        writer,
+        WaitPoint::DocumentLock,
+        "revoked-delegated",
+        grant(alice, "agent", object("service", "assistant"), None),
+        clients.rpc(
+            Operation::Delegated,
+            "revoked-delegated",
+            &delegated,
+            Some(ErrorCode::PermissionDenied),
+        ),
+    )
+    .await?;
+    let late = "revoked-after-check";
+    revoke_while_blocked(
+        pool,
+        writer,
+        WaitPoint::OutboxInsert,
+        late,
+        grant(object("document", late), "reviewer", object("user", "alice"), None),
+        clients.http(Operation::Direct, late, &direct, StatusCode::NO_CONTENT),
+    )
+    .await?;
+    clients
+        .denied(Operation::Direct, late, &direct, ErrorCode::PermissionDenied)
+        .await?;
+    assert_document(pool, late, "approved", 1).await
+}
+
 #[tokio::test]
 #[ignore = "requires disposable PostgreSQL and SpiceDB from mise run claims:approval"]
 async fn verified_approvals_reach_the_transaction_with_the_same_actor_over_both_transports() -> Result<(), TestError> {
@@ -266,7 +402,7 @@ async fn verified_approvals_reach_the_transaction_with_the_same_actor_over_both_
     let token = std::env::var("CLAIMS_SPICEDB_TOKEN")
         .ok()
         .ok_or("missing fixture token")?;
-    spice::seed(&endpoint, &token).await?;
+    let mut writer = spice::seed(&endpoint, &token).await?;
     let permissions = SpiceDb::connect(SpiceDbConfig {
         endpoint: &endpoint,
         service_credential: &token,
@@ -282,7 +418,8 @@ async fn verified_approvals_reach_the_transaction_with_the_same_actor_over_both_
         "INSERT INTO documents (id, author_id) VALUES
         ('http','writer'),('rpc','writer'),('via-http','writer'),('via-rpc','writer'),
         ('chain-http','writer'),('chain-rpc','writer'),
-        ('self','alice'),('conditional','writer'),('protected','writer'),('other','writer')",
+        ('self','alice'),('conditional','writer'),('protected','writer'),('other','writer'),
+        ('revoked-direct','writer'),('revoked-delegated','writer'),('revoked-after-check','writer')",
     )
     .execute(&pool)
     .await?;
@@ -294,6 +431,7 @@ async fn verified_approvals_reach_the_transaction_with_the_same_actor_over_both_
     let task = tokio::spawn(async move { axum::serve(listener, router).await });
     let result = async {
         exercise(&clients, &issuer, &pool).await?;
+        check_revocations(&clients, &issuer, &pool, &mut writer).await?;
         pool.close().await;
         let alice = credential(&issuer, "account-a", None);
         clients

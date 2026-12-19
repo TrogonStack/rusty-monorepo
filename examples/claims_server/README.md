@@ -6,7 +6,10 @@ CloudEvent identifying who acted commit in one PostgreSQL transaction.
 
 ## Run the example
 
-From the workspace root, with Docker running and OpenSSL on your path, run
+For the [full approval pilot](PILOT.md), including revocation while a write
+waits for a lock and recovery after a rollback, run `mise run claims:pilot`.
+To run just the showcase, use Docker with Compose and OpenSSL from the
+workspace root.
 
 ```sh
 mise run claims:approval -- showcase
@@ -25,14 +28,15 @@ database or NATS account.
    Each client submits a direct and a delegated approval. Look for `alice` and
    the nested `workflow` actor in the committed CloudEvents.
 3. The [worker](src/bin/claims-events.rs) publishes those events to JetStream
-   and updates a PostgreSQL projection. The runner restarts the worker and
-   checks that each event still has its original actor and one approval.
+   and updates a PostgreSQL projection. The runner publishes another copy of
+   the `via-http` event, restarts the worker and checks that each event still
+   has its original actor and one approval.
 
 A fresh run prints these worker summaries.
 
 ```text
 JetStream published=4 applied=4 duplicates=0
-JetStream published=0 applied=0 duplicates=0
+JetStream published=0 applied=0 duplicates=1
 ```
 
 The runner stops the examples and removes its containers. Run
@@ -41,6 +45,7 @@ The runner stops the examples and removes its containers. Run
 | Command | What it exercises |
 | --- | --- |
 | `mise run claims:approval -- live` | The standalone server and clients without a broker |
+| `mise run claims:approval -- dpop` | An HTTPS approval, a rejected proof replay and a retry with a fresh proof |
 | `mise run claims:approval -- jetstream` | Duplicate publication, a failed consumer write, redelivery and one committed effect |
 | `mise run claims:approval -- approval` | Direct, delegated, chained and private requests through both clients |
 | `mise run claims:approval -- spice` | Grants, denials, revisions and caveats in SpiceDB |
@@ -49,6 +54,21 @@ The runner stops the examples and removes its containers. Run
 For a smaller example without Docker, see the [identity and document server](../../crates/trogon_claims_middleware/README.md#run-the-example).
 The example package has no default features. The `live` and `jetstream`
 features each enable `approval` and can be used independently.
+
+## Approve a document with DPoP
+
+Run `mise run claims:approval -- dpop` to send a signed request to
+`POST /documents/{id}/approve`. The [HTTPS test](tests/dpop.rs) mounts
+[a dedicated Axum router](src/approval/dpop.rs) with a shared
+[DPoP verifier](../../crates/trogon_claims_jwt/DPOP.md). It accepts direct
+callers only and uses the same directory, policy and transaction as the
+bearer example.
+
+Supply the public HTTPS authority from trusted configuration. The test uses
+the bound loopback address. The router combines that authority with the
+original request path and ignores host and forwarding headers. Serve it
+over TLS and keep the verifier alive across requests so a repeated proof
+receives `401` before the approval code runs.
 
 ## Keep the approval server running
 
@@ -67,6 +87,7 @@ Keep the service credential and database URL out of command lines and logs.
 | `CLAIMS_LISTEN` | Loopback IP and port, such as `127.0.0.1:8080`. Port zero chooses a free port. |
 | `CLAIMS_ISSUER`, `CLAIMS_AUDIENCE` | Trusted issuer and audience of the access tokens |
 | `CLAIMS_ALGORITHM` | `ES256` or `RS256` |
+| `CLAIMS_NAME_CLAIM`, `CLAIMS_ROLE_CLAIM` | Required exact claim names. Set to `sub` and `roles` for the example issuer. |
 | `CLAIMS_JWKS_URL` | Fixed HTTPS public key endpoint |
 | `CLAIMS_ROOT_DER` | Optional path to a DER certificate replacing system roots for this key endpoint |
 | `CLAIMS_DIRECTORY` | Path to a trusted mapping file such as [directory.json](directory.json) |
@@ -118,6 +139,7 @@ The test uses an ephemeral certificate and installs its root on the verifier.
 use std::time::Duration;
 use claims_server_example::approval::{routes_with_directory, InMemoryDirectory};
 use sqlx::PgPool;
+use trogon_claims::{NameClaimType, RoleClaimType, WellKnownClaim};
 use trogon_claims_jwt::{JwksConfig, JwksVerifier, SigningAlgorithm};
 use trogon_claims_middleware::BearerAuth;
 use trogon_claims_spicedb::{SpiceDb, SpiceDbConfig};
@@ -127,6 +149,8 @@ let verifier = JwksVerifier::builder(JwksConfig {
     audience: "documents",
     jwks_url,
     signing_algorithm: SigningAlgorithm::Es256,
+    name_claim_type: NameClaimType::new(WellKnownClaim::Sub.into()),
+    role_claim_type: RoleClaimType::new(WellKnownClaim::Roles.into()),
 })
 .build()?;
 let auth = BearerAuth::new(verifier);
@@ -208,9 +232,17 @@ and [relationships](tests/support/spice.rs) require two grants.
    `AtExactSnapshot(grant.checked_at().clone())` from the first check.
 
 Only `HasPermission` passes. A direct request needs just the first check.
-Both delegated grants must hold at one SpiceDB revision. This snapshot
-does not extend into PostgreSQL. A relationship can change between the
-permission check and the database commit.
+The [policy](../../crates/trogon_claims_authorization/README.md) requires
+both delegated grants at one SpiceDB revision. The service checks before
+looking up the document, then checks again at a fresh revision after
+acquiring the PostgreSQL row lock. A revocation while the request waits
+for the lock prevents both the approval and the event.
+
+The final check determines authorization for this write. A later revocation
+can still arrive before PostgreSQL commits. The two systems have separate
+transactions. The [pilot](PILOT.md) exercises revocation on both sides of
+the final check. The database limits lock waits to two seconds. A lock
+timeout rolls back the transaction and allows a fresh attempt.
 
 ## Follow a chain of services
 

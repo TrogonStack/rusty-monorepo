@@ -10,6 +10,7 @@ use claims_server_example::approval::{routes_with_directory, DirectoryError, InM
 use sqlx::PgPool;
 use thiserror::Error;
 use tokio::net::TcpListener;
+use trogon_claims::{ClaimType, NameClaimType, RoleClaimType, ValueObjectError};
 use trogon_claims_jwt::{ConfigurationError, JwksConfig, JwksVerifier, SigningAlgorithm};
 use trogon_claims_middleware::BearerAuth;
 use trogon_claims_spicedb::{SpiceDb, SpiceDbConfig, SpiceDbError};
@@ -22,6 +23,8 @@ enum ServerError {
     Listen,
     #[error("CLAIMS_ALGORITHM must be ES256 or RS256")]
     Algorithm,
+    #[error("invalid claim selector {0}")]
+    Selector(&'static str, #[source] ValueObjectError),
     #[error("cannot read CLAIMS_ROOT_DER")]
     Certificate(#[source] io::Error),
     #[error("check CLAIMS_JWKS_URL and CLAIMS_ROOT_DER")]
@@ -53,6 +56,10 @@ fn listener_address() -> Result<SocketAddr, ServerError> {
         .ok_or(ServerError::Listen)
 }
 
+fn selector(name: &'static str) -> Result<ClaimType, ServerError> {
+    ClaimType::try_new(required(name)?).map_err(|source| ServerError::Selector(name, source))
+}
+
 async fn verifier() -> Result<JwksVerifier, ServerError> {
     let signing_algorithm = match required("CLAIMS_ALGORITHM")?.as_str() {
         "ES256" => SigningAlgorithm::Es256,
@@ -64,6 +71,8 @@ async fn verifier() -> Result<JwksVerifier, ServerError> {
         audience: &required("CLAIMS_AUDIENCE")?,
         jwks_url: &required("CLAIMS_JWKS_URL")?,
         signing_algorithm,
+        name_claim_type: NameClaimType::new(selector("CLAIMS_NAME_CLAIM")?),
+        role_claim_type: RoleClaimType::new(selector("CLAIMS_ROLE_CLAIM")?),
     });
     if let Some(path) = env::var_os("CLAIMS_ROOT_DER") {
         let root = tokio::fs::read(path).await.map_err(ServerError::Certificate)?;
