@@ -42,6 +42,13 @@ active. Keep deliberate exceptions local and state their technical reason in
 `cfg_attr(dylint_lib = "trogon_dylint_lints", expect(rule, reason = "..."))`.
 CI runs the workspace checks alongside the lint library's UI tests.
 
+Preserve module boundaries when fixing layout lints. Never widen visibility
+to `pub(super)`, `pub(crate)` or `pub`, add a re-export, or expose a test hook
+just to move a test. Move a test to `tests/` only if it can exercise the same
+behavior through the existing public API. Keep tests that need internal
+access in the owning module's `#[cfg(test)] mod tests`. If a layout rule
+conflicts with that boundary, use a reasoned expectation on the affected item.
+
 During migration, `mise run lints:run` uses `--force-warn` for
 `multiple_types_per_file` alone. Rust reports these warnings even at sites
 with a local exception. Run `mise run lints:run --strict` to honor local

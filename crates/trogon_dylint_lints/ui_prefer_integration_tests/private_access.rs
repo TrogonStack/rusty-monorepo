@@ -15,6 +15,14 @@ pub struct Api {
 impl Api {
     pub fn from_value(value: u8) -> Self { Self { private: value, visible: value } }
     fn private_method(&self) -> u8 { self.private }
+
+    #[cfg(test)]
+    fn test_value(&self) -> u8 { self.visible }
+}
+
+#[cfg(test)]
+impl Api {
+    fn for_test() -> Self { Self::from_value(7) }
 }
 
 #[cfg(test)]
@@ -22,6 +30,7 @@ mod tests {
     fn helper() -> u8 { super::private_function() }
     fn second_helper() -> u8 { helper() }
     fn private_type_helper() -> Option<super::PrivateType> { None }
+    fn new_fixture() -> super::Api { super::Api::for_test() }
 
     #[test]
     fn private_function() { assert_eq!(super::private_function(), 7); }
@@ -40,6 +49,10 @@ mod tests {
     fn helper_signature() { assert!(private_type_helper().is_none()); }
     #[test]
     fn method() { assert_eq!(super::Api::from_value(7).private_method(), 7); }
+    #[test]
+    fn test_only_method() { assert_eq!(super::Api::from_value(7).test_value(), 7); }
+    #[test]
+    fn test_only_impl_via_helper() { assert_eq!(new_fixture().visible, 7); }
     #[test]
     fn field_read() { assert_eq!(super::Api::from_value(7).private, 7); }
     #[test]

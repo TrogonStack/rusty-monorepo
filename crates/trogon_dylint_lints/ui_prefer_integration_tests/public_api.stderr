@@ -1,10 +1,10 @@
-warning: test `public_api` does not require private implementation access
+warning: test `public_api` appears to use only the public API
   --> $DIR/public_api.rs:12:8
    |
 LL |     fn public_api() {
    |        ^^^^^^^^^^
    |
-   = help: move this test to the crate's `tests/` directory beside `src/`, and import the public API through the crate name
+   = help: move this test to `tests/` using the existing public API. If that would require wider visibility, keep it here with a reasoned `#[expect]`
    = note: `#[warn(prefer_integration_tests)]` on by default
 
 warning: 1 warning emitted

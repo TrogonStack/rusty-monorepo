@@ -1,10 +1,10 @@
-warning: test `public_contract` does not require private implementation access
+warning: test `public_contract` appears to use only the public API
   --> $DIR/custom_library.rs:11:8
    |
 LL |     fn public_contract() { assert!(super::exported()); }
    |        ^^^^^^^^^^^^^^^
    |
-   = help: move this test to the crate's `tests/` directory beside `src/`, and import the public API through the crate name
+   = help: move this test to `tests/` using the existing public API. If that would require wider visibility, keep it here with a reasoned `#[expect]`
    = note: `#[warn(prefer_integration_tests)]` on by default
 
 warning: 1 warning emitted

@@ -133,9 +133,10 @@ rustc_session::declare_lint! {
     /// Prefers Cargo integration tests for public API behavior. Each test is
     /// checked independently, including the test-only helpers it references.
     /// Non-exported production functions, types, methods, macros and fields justify
-    /// keeping a test in the owner's private test module. Public reexports and
-    /// public trait contracts remain public API even when their definitions
-    /// are reached through a private module or implementation item.
+    /// keeping a test in the owner's private test module. Test-only inherent
+    /// methods on production types also require an in-crate test. Public
+    /// reexports and public trait contracts remain public API even when their
+    /// definitions are reached through a private module or implementation item.
     /// Crate-only construction and exhaustive struct patterns for
     /// `#[non_exhaustive]` structs and variants also justify private tests.
     ///
@@ -143,7 +144,9 @@ rustc_session::declare_lint! {
     /// to verify. It does not inspect inactive cfg branches or unreferenced
     /// helpers, and it does not follow the implementation of public production
     /// functions or infer the exhaustiveness requirements of whole match
-    /// expressions. Other crate-only semantics can use a reasoned `expect`.
+    /// expressions. Preserve the existing API. If moving a test would require
+    /// wider visibility, keep it with its owner and explain the dependency
+    /// in a test-local `expect` when needed.
     /// Binary targets are exempt because they cannot expose a Rust
     /// library API to integration tests. Existing integration and benchmark
     /// targets and generated test declarations are exempt too.
@@ -816,8 +819,9 @@ rustc_session::declare_lint! {
     /// pub(crate) enum InvoiceState { Open, Paid }
     /// ```
     ///
-    /// Move `InvoiceState` to its own module and re-export it if needed to
-    /// preserve existing paths. For an intentional exception, put a reasoned
+    /// Move `InvoiceState` to its own module and preserve existing paths
+    /// and visibility. If splitting would expose private implementation
+    /// details to a wider scope, keep the types together and put a reasoned
     /// `#[expect(multiple_types_per_file, reason = "...")]` on the extra type.
     pub MULTIPLE_TYPES_PER_FILE,
     Warn,

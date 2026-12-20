@@ -1,27 +1,27 @@
-warning: test `public_factory_and_field_can_move` does not require private implementation access
+warning: test `public_factory_and_field_can_move` appears to use only the public API
   --> $DIR/non_exhaustive.rs:59:8
    |
 LL |     fn public_factory_and_field_can_move() {
    |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    |
-   = help: move this test to the crate's `tests/` directory beside `src/`, and import the public API through the crate name
+   = help: move this test to `tests/` using the existing public API. If that would require wider visibility, keep it here with a reasoned `#[expect]`
    = note: `#[warn(prefer_integration_tests)]` on by default
 
-warning: test `public_open_pattern_can_move` does not require private implementation access
+warning: test `public_open_pattern_can_move` appears to use only the public API
   --> $DIR/non_exhaustive.rs:64:8
    |
 LL |     fn public_open_pattern_can_move() {
    |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    |
-   = help: move this test to the crate's `tests/` directory beside `src/`, and import the public API through the crate name
+   = help: move this test to `tests/` using the existing public API. If that would require wider visibility, keep it here with a reasoned `#[expect]`
 
-warning: test `ordinary_variant_can_move` does not require private implementation access
+warning: test `ordinary_variant_can_move` appears to use only the public API
   --> $DIR/non_exhaustive.rs:70:8
    |
 LL |     fn ordinary_variant_can_move() {
    |        ^^^^^^^^^^^^^^^^^^^^^^^^^
    |
-   = help: move this test to the crate's `tests/` directory beside `src/`, and import the public API through the crate name
+   = help: move this test to `tests/` using the existing public API. If that would require wider visibility, keep it here with a reasoned `#[expect]`
 
 warning: 3 warnings emitted
 

@@ -128,14 +128,22 @@ fn accepts_empty_input() {
 }
 ```
 
+Move a test only when the existing public API supports the same assertions.
+Cargo compiles integration tests as separate crates, so they cannot access
+`pub(crate)` items. If a move would require wider visibility, a new getter
+or a re-export, keep the test with its owner. If the lint misses that
+dependency, name it in a test-local `expect(prefer_integration_tests, reason = "...")`
+guarded by `cfg_attr(dylint_lib = "trogon_dylint_lints", ...)`.
+
 `prefer_integration_tests` checks each in-crate test separately and follows
 its test-only helpers. A private helper or fixture does not by itself require
 private implementation access. References to non-exported production items,
-private fields, or private production macros justify keeping a test near its
-owner. Public reexports and trait contracts remain public API. The rule does
-not inspect production function bodies, so a public function's internal calls
-do not make its callers private tests. Binary targets are exempt because their
-Rust API cannot be imported from an integration test.
+private fields, private production macros, or test-only inherent methods on
+production types justify keeping a test near its owner. Public reexports and
+trait contracts remain public API. The rule skips production function bodies,
+so a public function's internal calls do not make its callers private tests.
+Binary targets are exempt because their Rust API cannot be imported from an
+integration test.
 
 Private unit tests for `parser.rs` live beside it in `parser_tests.rs`, while
 remaining logical children of the implementation module:

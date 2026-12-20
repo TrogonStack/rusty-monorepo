@@ -44,10 +44,11 @@ pub(crate) fn check_fn<'tcx>(cx: &LateContext<'tcx>, kind: FnKind<'tcx>, body: &
         PREFER_INTEGRATION_TESTS,
         cx.tcx.local_def_id_to_hir_id(def_id),
         ident.span,
-        format!("test `{ident}` does not require private implementation access"),
+        format!("test `{ident}` appears to use only the public API"),
         |diag| {
             diag.help(
-                "move this test to the crate's `tests/` directory beside `src/`, and import the public API through the crate name",
+                "move this test to `tests/` using the existing public API. If that would require wider visibility, \
+                 keep it here with a reasoned `#[expect]`",
             );
         },
     );
@@ -98,6 +99,14 @@ impl<'tcx> Dependencies<'_, 'tcx> {
 
         if self.is_test_only(def_id) {
             if !self.visited.insert(local) {
+                return;
+            }
+            // An integration test cannot add inherent items to the library's types.
+            if let Some(impl_id) = self.cx.tcx.inherent_impl_of_assoc(def_id)
+                && let ty::Adt(adt, _) = self.cx.tcx.type_of(impl_id).instantiate_identity().kind()
+                && !self.is_test_only(adt.did())
+            {
+                self.needs_private_access = true;
                 return;
             }
             match self.cx.tcx.hir_node_by_def_id(local) {
