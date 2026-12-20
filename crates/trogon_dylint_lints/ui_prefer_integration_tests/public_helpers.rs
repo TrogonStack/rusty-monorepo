@@ -57,4 +57,15 @@ mod tests {
         }
         assert_eq!(count(1), 7);
     }
+
+    trait Inspect {
+        fn inspect(&self) -> u8;
+    }
+    impl Inspect for super::Api {
+        fn inspect(&self) -> u8 { self.value }
+    }
+    #[test]
+    fn portable_extension_trait() {
+        assert_eq!(super::Api { value: 7 }.inspect(), 7);
+    }
 }

@@ -1,59 +1,67 @@
-warning: test `reexported_api` does not require private implementation access
+warning: test `reexported_api` appears to use only the public API
   --> $DIR/public_helpers.rs:34:8
    |
 LL |     fn reexported_api() { assert_eq!(super::hidden::exported(), 7); }
    |        ^^^^^^^^^^^^^^
    |
-   = help: move this test to the crate's `tests/` directory beside `src/`, and import the public API through the crate name
+   = help: move this test to `tests/` using the existing public API. If that would require wider visibility, keep it here with a reasoned `#[expect]`
    = note: `#[warn(prefer_integration_tests)]` on by default
 
-warning: test `helper_chain` does not require private implementation access
+warning: test `helper_chain` appears to use only the public API
   --> $DIR/public_helpers.rs:36:8
    |
 LL |     fn helper_chain() { assert_eq!(chained_helper(), 7); }
    |        ^^^^^^^^^^^^
    |
-   = help: move this test to the crate's `tests/` directory beside `src/`, and import the public API through the crate name
+   = help: move this test to `tests/` using the existing public API. If that would require wider visibility, keep it here with a reasoned `#[expect]`
 
-warning: test `trait_contract` does not require private implementation access
+warning: test `trait_contract` appears to use only the public API
   --> $DIR/public_helpers.rs:40:8
    |
 LL |     fn trait_contract() { assert_eq!(super::Api { value: 7 }.value(), 7); }
    |        ^^^^^^^^^^^^^^
    |
-   = help: move this test to the crate's `tests/` directory beside `src/`, and import the public API through the crate name
+   = help: move this test to `tests/` using the existing public API. If that would require wider visibility, keep it here with a reasoned `#[expect]`
 
-warning: test `public_field_pattern` does not require private implementation access
+warning: test `public_field_pattern` appears to use only the public API
   --> $DIR/public_helpers.rs:42:8
    |
 LL |     fn public_field_pattern() {
    |        ^^^^^^^^^^^^^^^^^^^^
    |
-   = help: move this test to the crate's `tests/` directory beside `src/`, and import the public API through the crate name
+   = help: move this test to `tests/` using the existing public API. If that would require wider visibility, keep it here with a reasoned `#[expect]`
 
-warning: test `test_fixture` does not require private implementation access
+warning: test `test_fixture` appears to use only the public API
   --> $DIR/public_helpers.rs:47:8
    |
 LL |     fn test_fixture() { assert_eq!(Fixture { value: 0 }.run(), 7); }
    |        ^^^^^^^^^^^^
    |
-   = help: move this test to the crate's `tests/` directory beside `src/`, and import the public API through the crate name
+   = help: move this test to `tests/` using the existing public API. If that would require wider visibility, keep it here with a reasoned `#[expect]`
 
-warning: test `closure_public_contract` does not require private implementation access
+warning: test `closure_public_contract` appears to use only the public API
   --> $DIR/public_helpers.rs:49:8
    |
 LL |     fn closure_public_contract() {
    |        ^^^^^^^^^^^^^^^^^^^^^^^
    |
-   = help: move this test to the crate's `tests/` directory beside `src/`, and import the public API through the crate name
+   = help: move this test to `tests/` using the existing public API. If that would require wider visibility, keep it here with a reasoned `#[expect]`
 
-warning: test `recursive_helper_without_private_dependency` does not require private implementation access
+warning: test `recursive_helper_without_private_dependency` appears to use only the public API
   --> $DIR/public_helpers.rs:54:8
    |
 LL |     fn recursive_helper_without_private_dependency() {
    |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    |
-   = help: move this test to the crate's `tests/` directory beside `src/`, and import the public API through the crate name
+   = help: move this test to `tests/` using the existing public API. If that would require wider visibility, keep it here with a reasoned `#[expect]`
 
-warning: 7 warnings emitted
+warning: test `portable_extension_trait` appears to use only the public API
+  --> $DIR/public_helpers.rs:68:8
+   |
+LL |     fn portable_extension_trait() {
+   |        ^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: move this test to `tests/` using the existing public API. If that would require wider visibility, keep it here with a reasoned `#[expect]`
+
+warning: 8 warnings emitted
 

@@ -1,5 +1,6 @@
 // edition:2024
-// compile-flags: --test
+// compile-flags: --test --crate-type=lib
+#![deny(test_module_naming, prefer_integration_tests)]
 
 #[path = "auxiliary/tmn_owner.rs"]
 mod owner;

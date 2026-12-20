@@ -1,2 +1,4 @@
 #[test]
-fn parse_group() {}
+fn reads_restricted_dependency() {
+    assert_eq!(super::super::parser::value(), 3);
+}
