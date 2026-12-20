@@ -11,4 +11,7 @@ pub enum LoopbackAddrError {
 
     #[error("`{0}` is not a loopback address: the gateway forwards with your credentials, so it only listens on 127.0.0.0/8 or [::1]")]
     NotLoopback(SocketAddr),
+
+    #[error("`{0}` has port 0, which asks the system for any free port: name the port hosts should connect to")]
+    PortZero(SocketAddr),
 }

@@ -57,3 +57,48 @@ fn logs_go_where_the_operator_can_find_them() {
         "{text}"
     );
 }
+
+#[test]
+fn a_job_that_was_not_loaded_is_not_a_failure_to_unload() {
+    assert!(is_not_loaded("Boot-out failed: 3: No such process"));
+    assert!(is_not_loaded(
+        "Could not find service \"com.trogonstack.trg-mcp-serve\" in domain for user gui: 501"
+    ));
+    assert!(!is_not_loaded("Boot-out failed: 5: Input/output error"));
+}
+
+#[test]
+fn only_path_and_telemetry_settings_are_inherited() {
+    let vars = [
+        ("PATH", "/opt/bin"),
+        ("OTEL_X", "1"),
+        ("HOME", "/h"),
+        ("TRG_GATEWAY_TOKEN", "t"),
+    ]
+    .into_iter()
+    .map(|(a, b)| (a.to_string(), b.to_string()));
+    let names: Vec<_> = inherited(vars).into_iter().map(|(name, _)| name).collect();
+    assert_eq!(names, ["PATH", "OTEL_X"]);
+}
+
+#[test]
+fn the_plist_is_readable_by_its_owner_only_even_when_it_already_existed() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("agent.plist");
+    std::fs::write(&path, "old").expect("seed");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).expect("loosen");
+
+    write_private(&path, "new").expect("write");
+
+    assert_eq!(std::fs::read_to_string(&path).expect("read"), "new");
+    assert_eq!(
+        std::fs::metadata(&path).expect("meta").permissions().mode() & 0o777,
+        0o600
+    );
+    let fresh = dir.path().join("fresh.plist");
+    write_private(&fresh, "x").expect("write");
+    assert_eq!(
+        std::fs::metadata(&fresh).expect("meta").permissions().mode() & 0o777,
+        0o600
+    );
+}

@@ -55,12 +55,27 @@ trg mcp serve uninstall
 `install` records the absolute path of the running `trg` and of the config
 file, and copies any `OTEL_*` variables from the shell that ran it. The token
 variable must be available to the agent: use a secrets backend for `token`
-rather than an environment variable when installing. Logs go to
+rather than an environment variable when installing. `PATH` is copied too, so
+secrets backends that call a CLI such as `op` or `gcloud` are found. The plist
+holds those values and is readable by its owner only. If loading the job fails
+after the file is written, the error says so; run `install` again or
+`trg mcp serve uninstall`. Logs go to
 `~/Library/Logs/trg/`. Run `install` again after upgrading `trg` or moving the
 config.
 
 `status` calls `GET /healthz`, which lists the configured servers and needs no
 token. Servers are fixed when the gateway starts; add one, then restart.
+
+## Credentials and the running gateway
+
+When a server's credentials fail (the refresh is refused, or the retried request
+is still rejected), the gateway forgets them, so the next request reads the
+credential store again. `trg mcp auth login --server <name>` therefore takes
+effect on the next request after a failure, without a restart.
+
+`trg mcp auth logout` does not revoke a token the running gateway already holds
+in memory. Restart the gateway after logging out, for example with
+`launchctl kickstart -k gui/$(id -u)/com.trogonstack.trg-mcp-serve`.
 
 ## 3. Point a host at it
 

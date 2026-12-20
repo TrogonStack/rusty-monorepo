@@ -93,3 +93,39 @@ fn the_serve_section_does_not_disturb_loading_a_server() {
     .expect("write config");
     crate::config::load_mcp_at(&path, "x").expect("server still loads");
 }
+
+#[test]
+fn a_token_whose_env_var_has_a_default_is_refused_like_a_literal() {
+    let error = load("[mcp.serve]\nlisten = \"127.0.0.1:7878\"\ntoken = { env = \"T\", default = \"hunter2\" }\n")
+        .expect_err("a default is a token in the file");
+    assert!(matches!(error, ConfigError::ServeTokenLiteral), "{error}");
+    assert!(!error.to_string().contains("hunter2"), "{error}");
+}
+
+#[test]
+fn a_token_with_surrounding_whitespace_is_refused_with_the_fix() {
+    let pending = load("[mcp.serve]\nlisten = \"127.0.0.1:7878\"\ntoken = { env = \"T\" }\n").expect("section");
+    let error = pending
+        .finish_with_env(&FetchedSecrets::new(), &|_| Some(" s3cret\n".to_string()))
+        .expect_err("whitespace");
+    assert!(matches!(error, ConfigError::ServeTokenWhitespace), "{error}");
+    assert!(error.to_string().contains("remove the whitespace"), "{error}");
+}
+
+/// Only the gateway reads `[mcp.serve]`, so a mistake there must not stop a
+/// proxy, an auth command or a listing from loading the same file.
+#[test]
+fn a_malformed_serve_table_does_not_stop_commands_that_do_not_use_the_gateway() {
+    let dir = tempdir().expect("tempdir");
+    let path = dir.path().join("config.toml");
+    fs::write(
+        &path,
+        "[mcp.serve]\nlisten = \"0.0.0.0:0\"\ntoken = 7\nsurprise = true\n[mcp.servers.x]\nurl = \"https://example.com/mcp\"\n",
+    )
+    .expect("write config");
+
+    crate::config::load_mcp_at(&path, "x").expect("proxy path loads");
+    crate::config::list_mcp_servers(&path).expect("list loads");
+    let error = load_serve_at(&path).expect_err("the gateway itself still refuses it");
+    assert!(!matches!(error, ConfigError::NoServeSection), "{error}");
+}

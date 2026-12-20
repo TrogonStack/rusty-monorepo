@@ -74,6 +74,18 @@ impl Upstreams {
         Some(resolved)
     }
 
+    /// Forgets `upstream` so the next request resolves the server again, unless
+    /// a newer resolution has already replaced it.
+    pub(super) async fn evict(&self, name: &str, upstream: &Arc<Upstream>) {
+        let Some(slot) = self.slots.get(name) else {
+            return;
+        };
+        let mut slot = slot.lock().await;
+        if slot.as_ref().is_some_and(|held| Arc::ptr_eq(held, upstream)) {
+            *slot = None;
+        }
+    }
+
     async fn resolve(&self, name: &str) -> Result<Upstream, UpstreamError> {
         let pending = config::load_mcp(&self.config_path, name).map_err(|e| Box::new(WireError::from(e)))?;
         let ctx = wire_server(name.to_owned(), pending, true).await?;

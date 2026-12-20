@@ -29,11 +29,13 @@ impl TryFrom<SocketAddr> for LoopbackAddr {
     type Error = LoopbackAddrError;
 
     fn try_from(addr: SocketAddr) -> Result<Self, Self::Error> {
-        if addr.ip().is_loopback() {
-            Ok(Self(addr))
-        } else {
-            Err(LoopbackAddrError::NotLoopback(addr))
+        if !addr.ip().is_loopback() {
+            return Err(LoopbackAddrError::NotLoopback(addr));
         }
+        if addr.port() == 0 {
+            return Err(LoopbackAddrError::PortZero(addr));
+        }
+        Ok(Self(addr))
     }
 }
 

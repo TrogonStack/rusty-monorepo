@@ -11,6 +11,7 @@ use std::sync::Arc;
 use axum::body::{to_bytes, Body};
 use axum::extract::{Path, Request, State};
 use axum::http::header::{HeaderMap, CONNECTION, CONTENT_LENGTH, HOST, ORIGIN};
+use axum::http::header::{PROXY_AUTHENTICATE, WWW_AUTHENTICATE};
 use axum::http::{HeaderName, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, on, MethodFilter};
@@ -88,7 +89,15 @@ async fn relay(State(gateway): State<Arc<Gateway>>, Path(server): Path<String>, 
             body,
         };
         let result = match upstream {
-            Ok(upstream) => upstream.forward(&outgoing).await,
+            Ok(upstream) => {
+                let result = upstream.forward(&outgoing).await;
+                if matches!(result, Err(UpstreamError::Credentials(_))) {
+                    // What this server holds no longer works, and a login
+                    // made since may have replaced it: resolve again next time.
+                    gateway.upstreams.evict(&server, &upstream).await;
+                }
+                result
+            }
             Err(failure) => Err(failure),
         };
         match result {
@@ -155,6 +164,10 @@ fn relayed(upstream: reqwest::Response) -> Response {
     for name in HOP_BY_HOP {
         headers.remove(name);
     }
+    // Whatever the status: a 403 `insufficient_scope` challenge would start an
+    // OAuth discovery from the host against this address just as a 401 would.
+    headers.remove(WWW_AUTHENTICATE);
+    headers.remove(PROXY_AUTHENTICATE);
     let mut response = Response::new(Body::from_stream(upstream.bytes_stream()));
     *response.status_mut() = status;
     *response.headers_mut() = headers;

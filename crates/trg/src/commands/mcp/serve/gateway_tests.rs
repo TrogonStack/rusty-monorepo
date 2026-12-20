@@ -125,6 +125,19 @@ async fn always_unauthorized(State(mock): State<Mock>, method: Method, headers: 
         .into_response()
 }
 
+async fn insufficient_scope(State(mock): State<Mock>, method: Method, headers: HeaderMap) -> Response {
+    record(&mock, method, "/scoped", &headers, String::new()).await;
+    (
+        StatusCode::FORBIDDEN,
+        [
+            (WWW_AUTHENTICATE.as_str(), "Bearer error=\"insufficient_scope\""),
+            ("proxy-authenticate", "Basic realm=\"p\""),
+        ],
+        "no",
+    )
+        .into_response()
+}
+
 async fn token_endpoint(State(mock): State<Mock>, method: Method, headers: HeaderMap, body: String) -> Response {
     record(&mock, method, "/token", &headers, body).await;
     (
@@ -159,6 +172,7 @@ async fn mock_upstream() -> (Mock, std::net::SocketAddr) {
         .route("/sse", any(sse_endpoint))
         .route("/guarded", any(expired_endpoint))
         .route("/closed", any(always_unauthorized))
+        .route("/scoped", any(insufficient_scope))
         .route("/token", post(token_endpoint))
         .with_state(mock.clone());
     let addr = serve_on_loopback(app).await;
@@ -215,6 +229,10 @@ impl Harness {
             (
                 "sessions".to_owned(),
                 Upstream::assembled("sessions", url("/session"), HeaderMap::new(), None),
+            ),
+            (
+                "scoped".to_owned(),
+                Upstream::assembled("scoped", url("/scoped"), HeaderMap::new(), None),
             ),
             (
                 "closed".to_owned(),
@@ -518,6 +536,75 @@ async fn healthz_lists_servers_without_a_token_and_without_secrets() {
         .iter()
         .map(|s| s["name"].as_str().expect("name").to_owned())
         .collect();
-    assert_eq!(names, ["closed", "guarded", "pending", "plain", "sessions", "stream"]);
+    assert_eq!(
+        names,
+        ["closed", "guarded", "pending", "plain", "scoped", "sessions", "stream"]
+    );
     assert!(!text.contains(TOKEN));
+}
+
+#[tokio::test]
+async fn a_server_whose_credentials_failed_is_resolved_again_on_the_next_request() {
+    let harness = Harness::start().await;
+    let resolved = |body: serde_json::Value| {
+        body["servers"]
+            .as_array()
+            .expect("servers")
+            .iter()
+            .find(|s| s["name"] == "closedoauth")
+            .map(|s| s["resolved"].as_bool().expect("bool"))
+    };
+    let (_, upstream) = mock_upstream().await;
+    let refused = Upstream::assembled(
+        "closedoauth",
+        reqwest::Url::parse(&format!("http://{upstream}/closed")).expect("url"),
+        HeaderMap::new(),
+        Some(oauth_client(upstream, "stale-token").await),
+    );
+    let gateway = Arc::new(Gateway {
+        token: LocalToken::new(&SecretString::from(TOKEN)),
+        upstreams: Upstreams::resolved([("closedoauth".to_owned(), refused)], &[]),
+    });
+    let addr = serve_on_loopback(router(gateway)).await;
+    drop(harness);
+    let http = reqwest::Client::new();
+    let health = || async {
+        let body: serde_json::Value = http
+            .get(format!("http://{addr}/healthz"))
+            .send()
+            .await
+            .expect("send")
+            .json()
+            .await
+            .expect("json");
+        resolved(body)
+    };
+    assert_eq!(health().await, Some(true));
+
+    let response = http
+        .post(format!("http://{addr}/mcp/closedoauth"))
+        .bearer_auth(TOKEN)
+        .body("{}")
+        .send()
+        .await
+        .expect("send");
+
+    assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+    assert_eq!(health().await, Some(false));
+}
+
+#[tokio::test]
+async fn a_challenge_on_any_status_is_kept_from_the_host() {
+    let harness = Harness::start().await;
+
+    let response = harness
+        .request(Method::POST, "/mcp/scoped")
+        .body("{}")
+        .send()
+        .await
+        .expect("send");
+
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert!(response.headers().get(WWW_AUTHENTICATE).is_none());
+    assert!(response.headers().get("proxy-authenticate").is_none());
 }

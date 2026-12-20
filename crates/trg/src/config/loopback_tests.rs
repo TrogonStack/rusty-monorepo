@@ -34,3 +34,9 @@ fn the_config_file_cannot_name_a_non_loopback_address() {
     let error = toml::from_str::<Probe>("listen = \"0.0.0.0:7878\"").expect_err("refused while parsing");
     assert!(error.to_string().contains("not a loopback address"), "{error}");
 }
+
+#[test]
+fn port_zero_is_refused_because_no_host_could_connect_to_it() {
+    let error = "127.0.0.1:0".parse::<LoopbackAddr>().expect_err("port 0");
+    assert!(matches!(error, LoopbackAddrError::PortZero(_)), "{error}");
+}

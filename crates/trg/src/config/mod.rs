@@ -110,6 +110,9 @@ pub enum ConfigError {
 
     #[error("`[mcp.serve].token` resolved to an empty value")]
     ServeTokenEmpty,
+
+    #[error("`[mcp.serve].token` resolved to a value with leading or trailing whitespace; a header value would be trimmed, so no host could ever present it: remove the whitespace from the stored secret")]
+    ServeTokenWhitespace,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -144,6 +147,7 @@ impl ConfigError {
             Self::ServeTokenMissing => "serve_token_missing",
             Self::ServeTokenLiteral => "serve_token_literal",
             Self::ServeTokenEmpty => "serve_token_empty",
+            Self::ServeTokenWhitespace => "serve_token_whitespace",
         }
     }
 }
@@ -178,8 +182,10 @@ struct FileRoot {
 struct McpSection {
     #[serde(default)]
     servers: HashMap<String, McpServerEntryRaw>,
+    /// Left untyped here: only `trg mcp serve` reads it, so a mistake in this
+    /// table must not stop `proxy`, `auth` or `list` from loading.
     #[serde(default)]
-    serve: Option<serve::ServeSectionRaw>,
+    serve: Option<toml::Value>,
 }
 
 /// One `[mcp.servers.<name>]` entry.

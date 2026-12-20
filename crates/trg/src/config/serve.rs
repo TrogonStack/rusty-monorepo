@@ -61,6 +61,9 @@ impl PendingServe {
         if token.trim().is_empty() {
             return Err(ConfigError::ServeTokenEmpty);
         }
+        if token.trim() != token {
+            return Err(ConfigError::ServeTokenWhitespace);
+        }
         Ok(SecretString::new(token.into_boxed_str()))
     }
 }
@@ -82,10 +85,12 @@ pub(super) fn load_serve_at(path: &Path) -> Result<PendingServe, ConfigError> {
     let Some(serve) = mcp.serve else {
         return Err(ConfigError::NoServeSection);
     };
+    let serve: ServeSectionRaw = serve.try_into()?;
     check_mcp_addresses_in(mcp.servers, &secrets)?;
 
     let token = serve.token.ok_or(ConfigError::ServeTokenMissing)?;
-    if matches!(token, VarSource::Literal(_)) {
+    // A default would put a token in the file by another route.
+    if matches!(token, VarSource::Literal(_) | VarSource::Env { default: Some(_), .. }) {
         return Err(ConfigError::ServeTokenLiteral);
     }
     let token = token.into_resolved(&secrets, VarSite::mcp_serve_token)?;

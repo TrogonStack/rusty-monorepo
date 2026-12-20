@@ -28,7 +28,7 @@ pub(super) const HOP_BY_HOP: [&str; 9] = [
     "upgrade",
 ];
 
-pub(super) const LAUNCHD_LABEL: &str = "dev.trogonstack.trg-mcp-serve";
+pub(super) const LAUNCHD_LABEL: &str = "com.trogonstack.trg-mcp-serve";
 
 /// The header MCP uses to tie requests to one session.
 pub(super) const SESSION_ID: &str = "mcp-session-id";

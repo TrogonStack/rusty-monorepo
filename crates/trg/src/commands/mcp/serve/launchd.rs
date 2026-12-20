@@ -7,6 +7,8 @@
 //! `OTEL_*` variables of the shell that installed it, so the daemon exports
 //! telemetry the way a command run by hand does.
 
+use std::io::Write as _;
+use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -38,6 +40,16 @@ pub(super) enum LaunchdError {
 
     #[error("`launchctl {action}` failed: {detail}")]
     Launchctl { action: &'static str, detail: String },
+
+    #[error(
+        "wrote {} but could not load it, so the gateway is NOT running: {cause}; fix that and run `trg mcp serve install` again, or run `trg mcp serve uninstall` to remove the file",
+        path.display()
+    )]
+    WrittenNotLoaded {
+        path: PathBuf,
+        #[source]
+        cause: Box<LaunchdError>,
+    },
 }
 
 struct Agent<'a> {
@@ -147,6 +159,49 @@ fn launchctl(action: &'static str, args: &[&str]) -> Result<(), LaunchdError> {
     })
 }
 
+/// What launchctl says when there was nothing loaded to boot out.
+fn is_not_loaded(detail: &str) -> bool {
+    let detail = detail.to_lowercase();
+    [
+        "no such process",
+        "could not find service",
+        "could not find specified service",
+    ]
+    .iter()
+    .any(|phrase| detail.contains(phrase))
+}
+
+/// Unloads the job, treating "it was not loaded" as done and anything else as
+/// a failure the operator has to hear about.
+fn boot_out(domain: &str) -> Result<(), LaunchdError> {
+    match launchctl("bootout", &[&format!("{domain}/{LAUNCHD_LABEL}")]) {
+        Err(LaunchdError::Launchctl { detail, .. }) if is_not_loaded(&detail) => Ok(()),
+        other => other,
+    }
+}
+
+/// What the daemon needs from the shell that installed it: the telemetry
+/// settings, and `PATH`, which the secrets backends that shell out to a CLI
+/// (`op`, `gcloud`) are found through.
+fn inherited(vars: impl Iterator<Item = (String, String)>) -> Vec<(String, String)> {
+    vars.filter(|(name, _)| name == "PATH" || name.starts_with("OTEL_"))
+        .collect()
+}
+
+/// Written readable by its owner only: the telemetry settings it carries can
+/// include authorization headers.
+fn write_private(path: &Path, contents: &str) -> std::io::Result<()> {
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(path)?;
+    // `mode` applies only to a file this call creates.
+    file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    file.write_all(contents.as_bytes())
+}
+
 /// Writes the agent and loads it, replacing a loaded one of the same label so
 /// that running it again picks up a new binary or config path.
 pub(super) fn install(config_path: &Path, listen: Option<LoopbackAddr>) -> Result<PathBuf, LaunchdError> {
@@ -157,7 +212,7 @@ pub(super) fn install(config_path: &Path, listen: Option<LoopbackAddr>) -> Resul
     std::fs::create_dir_all(&logs).map_err(io_error(&logs))?;
     let stdout = logs.join("mcp-serve.out.log");
     let stderr = logs.join("mcp-serve.err.log");
-    let environment: Vec<(String, String)> = std::env::vars().filter(|(name, _)| name.starts_with("OTEL_")).collect();
+    let environment = inherited(std::env::vars());
 
     let path = plist_path(&home);
     let directory = path.parent().unwrap_or(&home);
@@ -170,18 +225,22 @@ pub(super) fn install(config_path: &Path, listen: Option<LoopbackAddr>) -> Resul
         stderr: &stderr,
         environment: &environment,
     });
-    std::fs::write(&path, contents).map_err(io_error(&path))?;
+    write_private(&path, &contents).map_err(io_error(&path))?;
 
     let domain = domain()?;
-    // Not loaded yet is the usual case and not a failure.
-    let _ = launchctl("bootout", &[&format!("{domain}/{LAUNCHD_LABEL}")]);
-    launchctl("bootstrap", &[&domain, &path.display().to_string()])?;
-    Ok(path)
+    let loaded = boot_out(&domain).and_then(|()| launchctl("bootstrap", &[&domain, &path.display().to_string()]));
+    match loaded {
+        Ok(()) => Ok(path),
+        Err(cause) => Err(LaunchdError::WrittenNotLoaded {
+            path,
+            cause: Box::new(cause),
+        }),
+    }
 }
 
 pub(super) fn uninstall() -> Result<PathBuf, LaunchdError> {
     let path = plist_path(&home()?);
-    let _ = launchctl("bootout", &[&format!("{}/{LAUNCHD_LABEL}", domain()?)]);
+    boot_out(&domain()?)?;
     match std::fs::remove_file(&path) {
         Ok(()) => Ok(path),
         Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => Ok(path),
