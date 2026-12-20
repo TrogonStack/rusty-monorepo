@@ -3,3 +3,4 @@
 set -euo pipefail
 cd "${MISE_PROJECT_ROOT:?}"
 cargo audit
+cargo audit --no-fetch --file crates/trogon_dylint_lints/Cargo.lock
