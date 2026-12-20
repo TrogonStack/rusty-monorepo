@@ -17,6 +17,8 @@
 //! them concatenated in order. Inline `{ env = "..." }` and a secret table are
 //! both allowed inside that array.
 
+mod loopback;
+pub mod serve;
 pub mod signers;
 mod var;
 
@@ -24,8 +26,10 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use http::HeaderName;
+pub use loopback::{LoopbackAddr, LoopbackAddrError};
 pub use secrecy::SecretString;
 use serde::Deserialize;
+pub use serve::{load_serve, PendingServe};
 use tracing::field::Empty;
 pub(crate) use var::from_toml_value;
 pub use var::{
@@ -91,6 +95,21 @@ pub enum ConfigError {
 
     #[error("{0}")]
     Signer(#[from] SignerConfigError),
+
+    #[error("no `[mcp.serve]` section in config")]
+    NoServeSection,
+
+    #[error("`[mcp.serve]` needs a `listen` address, or pass `--listen`")]
+    ServeListenMissing,
+
+    #[error("`[mcp.serve]` needs a `token`, read from an environment variable or a secrets backend")]
+    ServeTokenMissing,
+
+    #[error("`[mcp.serve].token` must not be written into the config file: name an environment variable or a secrets backend entry instead")]
+    ServeTokenLiteral,
+
+    #[error("`[mcp.serve].token` resolved to an empty value")]
+    ServeTokenEmpty,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -120,6 +139,11 @@ impl ConfigError {
             Self::SecretVar(_) => "secret_var",
             Self::Mirror(_) => "mirror",
             Self::Signer(_) => "signer",
+            Self::NoServeSection => "no_serve_section",
+            Self::ServeListenMissing => "serve_listen_missing",
+            Self::ServeTokenMissing => "serve_token_missing",
+            Self::ServeTokenLiteral => "serve_token_literal",
+            Self::ServeTokenEmpty => "serve_token_empty",
         }
     }
 }
@@ -154,6 +178,8 @@ struct FileRoot {
 struct McpSection {
     #[serde(default)]
     servers: HashMap<String, McpServerEntryRaw>,
+    #[serde(default)]
+    serve: Option<serve::ServeSectionRaw>,
 }
 
 /// One `[mcp.servers.<name>]` entry.
@@ -576,6 +602,17 @@ fn read_error(path: &Path, e: std::io::Error) -> ConfigError {
 /// is the failure mode this whole phase exists to remove.
 fn check_mcp_addresses(mcp: Option<McpSection>, secrets: &SecretsSection) -> Result<(), SecretVarError> {
     for (name, entry) in mcp.map(|m| m.servers).unwrap_or_default() {
+        entry.into_resolved(&name, secrets)?;
+    }
+    Ok(())
+}
+
+/// [`check_mcp_addresses`] for servers already taken out of their section.
+fn check_mcp_addresses_in(
+    servers: HashMap<String, McpServerEntryRaw>,
+    secrets: &SecretsSection,
+) -> Result<(), SecretVarError> {
+    for (name, entry) in servers {
         entry.into_resolved(&name, secrets)?;
     }
     Ok(())

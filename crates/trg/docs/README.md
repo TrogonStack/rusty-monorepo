@@ -11,6 +11,7 @@
 ## How-to
 
 - [Add an OAuth-protected MCP server](how-to/add-oauth-protected-mcp-server.md)
+- [Serve MCP servers from one local gateway](how-to/serve-mcp-servers-from-one-gateway.md)
 - [Store MCP OAuth credentials in OpenBao](how-to/use-openbao-as-a-secrets-backend.md)
 - [Read a config value from a secrets backend](how-to/read-a-config-value-from-a-secrets-backend.md)
 - [Use Google Cloud Secret Manager as a secrets backend](how-to/use-secret-manager-as-a-secrets-backend.md)

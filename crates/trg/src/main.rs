@@ -124,7 +124,8 @@ async fn run(cli: Cli, command_identity: trg::telemetry::CommandIdentity) -> Exi
                 None => match command {
                     McpCommands::List(args) => trg::commands::mcp::list(config_path, &args).await,
                     McpCommands::Search(args) => args.run(config_path).await,
-                    _ => unreachable!("list and search operate on all servers"),
+                    McpCommands::Serve(args) => args.run(config_path).await,
+                    _ => unreachable!("only list, search and serve operate on all servers"),
                 },
             }),
             Commands::Secret { command } => Outcome::Exit(match wire_secrets(config_path) {

@@ -296,6 +296,13 @@ impl VarSite {
         }
     }
 
+    pub fn mcp_serve_token() -> Self {
+        Self::Table {
+            table: "[mcp.serve]".to_string(),
+            name: "token".to_string(),
+        }
+    }
+
     pub fn exec_env(entry: &str, name: &str) -> Self {
         Self::Table {
             table: format!("[exec.{entry}.env]"),

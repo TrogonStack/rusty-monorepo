@@ -1,0 +1,123 @@
+# Serve your MCP servers from one local gateway
+
+`trg mcp proxy` is started by the host, once per server per session. A host that
+keeps many threads loaded keeps many idle proxies, each one a process holding
+its own connection and token state. `trg mcp serve` replaces them with one
+process on `127.0.0.1`. Hosts reach each server at `/mcp/<server>` over plain
+HTTP, and the gateway relays the request to that server's `url` with its
+headers and OAuth token attached.
+
+`trg mcp proxy` is unchanged; use whichever fits the host.
+
+## 1. Configure the gateway
+
+```toml
+[mcp.serve]
+listen = "127.0.0.1:7878"
+token = { env = "TRG_GATEWAY_TOKEN" }
+
+[mcp.servers.linear]
+url = "https://mcp.linear.app/mcp"
+```
+
+- `listen` must be a loopback address. Anything else is refused when the config
+  is read. `--listen` on the command line overrides it.
+- `token` is what hosts present to the gateway. It is read from an environment
+  variable or a secrets backend, the same way a server's `vars` are. A token
+  written into the file is refused.
+
+Servers that use OAuth must already be signed in, because the gateway never
+opens a browser:
+
+```sh
+trg mcp auth login --server linear
+```
+
+A server that is signed out is answered with a 502 whose JSON-RPC error names
+that command.
+
+## 2. Run it
+
+```sh
+trg mcp serve
+```
+
+It stops on SIGINT or SIGTERM after letting in-flight requests finish.
+
+To keep it running as a macOS LaunchAgent:
+
+```sh
+trg mcp serve install
+trg mcp serve status
+trg mcp serve uninstall
+```
+
+`install` records the absolute path of the running `trg` and of the config
+file, and copies any `OTEL_*` variables from the shell that ran it. The token
+variable must be available to the agent: use a secrets backend for `token`
+rather than an environment variable when installing. Logs go to
+`~/Library/Logs/trg/`. Run `install` again after upgrading `trg` or moving the
+config.
+
+`status` calls `GET /healthz`, which lists the configured servers and needs no
+token. Servers are fixed when the gateway starts; add one, then restart.
+
+## 3. Point a host at it
+
+Codex, in `~/.codex/config.toml`:
+
+```toml trg-example=skip
+[mcp_servers.linear]
+url = "http://127.0.0.1:7878/mcp/linear"
+bearer_token_env_var = "TRG_GATEWAY_TOKEN"
+```
+
+Claude Code, in `.mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "linear": {
+      "type": "http",
+      "url": "http://127.0.0.1:7878/mcp/linear",
+      "headers": { "Authorization": "Bearer ${TRG_GATEWAY_TOKEN}" }
+    }
+  }
+}
+```
+
+When the token should not live in an environment variable, Claude Code can run
+a helper that prints the headers instead:
+
+```json
+{
+  "mcpServers": {
+    "linear": {
+      "type": "http",
+      "url": "http://127.0.0.1:7878/mcp/linear",
+      "headersHelper": "~/.config/trg/gateway-headers.sh"
+    }
+  }
+}
+```
+
+The helper is a script of yours that prints a JSON object of headers, such as
+`{"Authorization": "Bearer <token>"}`, with the token read from the same
+place the gateway reads it.
+
+## What the gateway checks
+
+- It binds to loopback only.
+- Every `/mcp` request needs `Authorization: Bearer <token>`. The token is
+  compared in constant time and is never forwarded upstream.
+- `Host` must be a loopback name, and `Origin`, when present, must be too. This
+  stops a web page from reaching the gateway through the browser, including by
+  DNS rebinding.
+- An unknown server is a 404.
+- An upstream 401 is refreshed once and retried once. If the server still
+  refuses, or has no OAuth to refresh, the host gets a 502 and never the
+  upstream's 401 or `WWW-Authenticate`, which would send it into an OAuth flow
+  against the gateway.
+
+Request bodies are held in memory (up to 16 MiB) so a rejected request can be
+retried. Responses, JSON or event streams, are passed along as they arrive.

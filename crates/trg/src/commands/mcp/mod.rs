@@ -4,11 +4,13 @@ mod client;
 mod list;
 mod proxy;
 mod search;
+mod serve;
 
 pub use call::CallArgs;
 pub use list::{list, ListArgs};
 pub use proxy::ProxyArgs;
 pub use search::SearchArgs;
+pub use serve::{ServeArgs, ServeCommand};
 
 use crate::wiring::WireError;
 
@@ -92,6 +94,10 @@ pub enum McpCommands {
     /// Find tools by name or description across configured MCP servers.
     Search(SearchArgs),
 
+    /// Run one local HTTP gateway for every configured MCP server, or manage it
+    /// as a LaunchAgent (`install`, `uninstall`, `status`).
+    Serve(ServeArgs),
+
     /// Call a tool with a JSON object on stdin and write its MCP result as JSON.
     Call(CallArgs),
 }
@@ -103,7 +109,7 @@ impl McpCommands {
             McpCommands::Proxy(args) => Some(args.server.trim()),
             McpCommands::Auth(cmd) => Some(cmd.server_name()),
             McpCommands::Call(args) => Some(args.server.trim()),
-            McpCommands::List(_) | McpCommands::Search(_) => None,
+            McpCommands::List(_) | McpCommands::Search(_) | McpCommands::Serve(_) => None,
         }
     }
 
@@ -115,7 +121,7 @@ impl McpCommands {
         match self {
             McpCommands::Proxy(_) | McpCommands::Call(_) => true,
             McpCommands::Auth(cmd) => cmd.needs_endpoint(),
-            McpCommands::List(_) | McpCommands::Search(_) => false,
+            McpCommands::List(_) | McpCommands::Search(_) | McpCommands::Serve(_) => false,
         }
     }
 
@@ -127,7 +133,9 @@ impl McpCommands {
             },
             McpCommands::Auth(cmd) => cmd.handle(ctx).await,
             McpCommands::Call(args) => args.run(ctx).await,
-            McpCommands::List(_) | McpCommands::Search(_) => unreachable!("list and search operate on all servers"),
+            McpCommands::List(_) | McpCommands::Search(_) | McpCommands::Serve(_) => {
+                unreachable!("list, search and serve operate on all servers")
+            }
         }
     }
 }
