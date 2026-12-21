@@ -108,19 +108,40 @@ fn a_failed_plist_write_keeps_the_previous_agent() {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("agent.plist");
     std::fs::write(&path, "old").expect("seed");
-    std::fs::create_dir(dir.path().join("agent.plist.tmp")).expect("block the staging file");
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o500)).expect("lock the directory");
 
-    assert!(write_private(&path, "new").is_err());
+    let result = write_private(&path, "new");
 
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).expect("unlock the directory");
+    assert!(result.is_err());
     assert_eq!(std::fs::read_to_string(&path).expect("read"), "old");
 }
 
 #[test]
-fn a_successful_plist_write_leaves_no_staging_file() {
+fn a_successful_plist_write_leaves_only_the_plist() {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("agent.plist");
 
     write_private(&path, "new").expect("write");
 
-    assert!(!dir.path().join("agent.plist.tmp").exists());
+    let entries: Vec<_> = std::fs::read_dir(dir.path())
+        .expect("list")
+        .map(|entry| entry.expect("entry").file_name())
+        .collect();
+    assert_eq!(entries, ["agent.plist"]);
+}
+
+#[test]
+fn a_link_at_the_plist_path_is_replaced_not_followed() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let target = dir.path().join("elsewhere");
+    std::fs::write(&target, "untouched").expect("seed");
+    let path = dir.path().join("agent.plist");
+    std::os::unix::fs::symlink(&target, &path).expect("link");
+
+    write_private(&path, "new").expect("write");
+
+    assert_eq!(std::fs::read_to_string(&target).expect("read"), "untouched");
+    assert!(!std::fs::symlink_metadata(&path).expect("meta").file_type().is_symlink());
+    assert_eq!(std::fs::read_to_string(&path).expect("read"), "new");
 }

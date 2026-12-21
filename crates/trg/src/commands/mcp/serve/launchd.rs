@@ -8,7 +8,7 @@
 //! telemetry the way a command run by hand does.
 
 use std::io::Write as _;
-use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -201,30 +201,22 @@ fn inherited(vars: impl Iterator<Item = (String, String)>) -> Vec<(String, Strin
 /// Written readable by its owner only: the telemetry settings it carries can
 /// include authorization headers.
 ///
-/// The contents go to a file beside `path` that is then renamed over it, so a
+/// The contents go to a new, uniquely named file beside `path` (created
+/// exclusively, so it never follows a link someone left there and never
+/// collides with a concurrent install), which is then renamed over `path`. A
 /// failed write leaves the previous agent intact instead of a truncated one
 /// that the next login would try to load.
 fn write_private(path: &Path, contents: &str) -> std::io::Result<()> {
-    let mut staging = path.as_os_str().to_owned();
-    staging.push(".tmp");
-    let staging = PathBuf::from(staging);
-    let written = (|| {
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(&staging)?;
-        // `mode` applies only to a file this call creates.
-        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
-        file.write_all(contents.as_bytes())?;
-        file.sync_all()?;
-        std::fs::rename(&staging, path)
-    })();
-    if written.is_err() {
-        let _ = std::fs::remove_file(&staging);
-    }
-    written
+    let directory = path.parent().unwrap_or_else(|| Path::new("."));
+    let mut staging = tempfile::Builder::new()
+        .prefix(".trg-mcp-serve.")
+        .suffix(".plist.tmp")
+        .permissions(std::fs::Permissions::from_mode(0o600))
+        .tempfile_in(directory)?;
+    staging.write_all(contents.as_bytes())?;
+    staging.as_file().sync_all()?;
+    staging.persist(path).map_err(|error| error.error)?;
+    Ok(())
 }
 
 /// Writes the agent and loads it, replacing a loaded one of the same label so
