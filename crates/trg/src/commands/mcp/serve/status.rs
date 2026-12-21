@@ -1,19 +1,45 @@
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use super::constants::HEALTH_TIMEOUT;
 use crate::config::LoopbackAddr;
 use crate::exit_code::ExitCode;
 use crate::output::{print_json, OutputFormat};
 
-#[derive(Deserialize, Serialize)]
-struct Health {
-    servers: Vec<HealthServer>,
+/// What `/-/readiness?verbose` said: ready or not, and each check behind it.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+struct Report {
+    ready: bool,
+    checks: Vec<Check>,
 }
 
-#[derive(Deserialize, Serialize)]
-struct HealthServer {
+#[derive(Debug, PartialEq, Eq, Serialize)]
+struct Check {
     name: String,
-    resolved: bool,
+    pass: bool,
+}
+
+impl Report {
+    /// Reads the verbose body: one `name pass|fail` line per check. Lines in
+    /// any other shape are skipped rather than guessed at, and a body with no
+    /// check at all is not the gateway's, whatever its status.
+    fn parse(ready: bool, body: &str) -> Option<Self> {
+        let checks = body
+            .lines()
+            .filter_map(|line| {
+                let (name, verdict) = line.trim().rsplit_once(' ')?;
+                let pass = match verdict {
+                    "pass" => true,
+                    "fail" => false,
+                    _ => return None,
+                };
+                Some(Check {
+                    name: name.trim().to_owned(),
+                    pass,
+                })
+            })
+            .collect::<Vec<_>>();
+        (!checks.is_empty()).then_some(Self { ready, checks })
+    }
 }
 
 #[cfg_attr(
@@ -25,14 +51,21 @@ struct HealthServer {
 )]
 pub(super) async fn status(listen: LoopbackAddr, format: OutputFormat) -> ExitCode {
     match fetch(listen).await {
-        Ok(health) if format.is_json() => print_json(&health, ExitCode::Success),
-        Ok(health) => {
-            println!("running on {listen}");
-            for server in health.servers {
-                let state = if server.resolved { "resolved" } else { "not used yet" };
-                println!("{}\t{state}", server.name);
+        Ok(readiness) => {
+            let code = if readiness.ready {
+                ExitCode::Success
+            } else {
+                ExitCode::Failed
+            };
+            if format.is_json() {
+                return print_json(&readiness, code);
             }
-            ExitCode::Success
+            let state = if readiness.ready { "ready" } else { "not ready" };
+            println!("{state} on {listen}");
+            for check in &readiness.checks {
+                println!("{}\t{}", check.name, if check.pass { "pass" } else { "fail" });
+            }
+            code
         }
         Err(error) => {
             eprintln!("not running on {listen}: {error}");
@@ -41,14 +74,26 @@ pub(super) async fn status(listen: LoopbackAddr, format: OutputFormat) -> ExitCo
     }
 }
 
-async fn fetch(listen: LoopbackAddr) -> Result<Health, reqwest::Error> {
-    reqwest::Client::builder()
+#[derive(Debug, thiserror::Error)]
+enum FetchError {
+    #[error(transparent)]
+    Http(#[from] reqwest::Error),
+    #[error("the answer to /-/readiness?verbose is not the gateway's")]
+    Unrecognized,
+}
+
+async fn fetch(listen: LoopbackAddr) -> Result<Report, FetchError> {
+    let response = reqwest::Client::builder()
         .timeout(HEALTH_TIMEOUT)
         .build()?
-        .get(format!("http://{listen}/healthz"))
+        .get(format!("http://{listen}/-/readiness?verbose"))
         .send()
-        .await?
-        .error_for_status()?
-        .json()
-        .await
+        .await?;
+    let ready = response.status().is_success();
+    let body = response.text().await?;
+    Report::parse(ready, &body).ok_or(FetchError::Unrecognized)
 }
+
+#[cfg(test)]
+#[path = "status_tests.rs"]
+mod tests;

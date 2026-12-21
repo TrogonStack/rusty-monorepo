@@ -40,13 +40,23 @@ impl LocalToken {
     }
 }
 
-/// `Host` and `Origin`, which every route checks, the health one included.
-pub(super) fn check_origin(headers: &HeaderMap) -> Result<(), Rejection> {
-    let host = headers
-        .get(HOST)
-        .and_then(|value| value.to_str().ok())
-        .ok_or(Rejection::Forbidden("missing Host header"))?;
-    if !is_local_authority(host) {
+/// The request's authority and `Origin`, which every relayed route checks.
+///
+/// HTTP/1.1 names the host in `Host`; HTTP/2 names it in `:authority`, which
+/// arrives as the URI's authority and may come without a `Host` header. At
+/// least one must be present, and every one present must be loopback.
+pub(super) fn check_origin(uri: &Uri, headers: &HeaderMap) -> Result<(), Rejection> {
+    // A `Host` that is not text cannot name a loopback address.
+    let host = headers.get(HOST).map(|value| value.to_str().ok());
+    let authority = uri.authority().map(|authority| Some(authority.as_str()));
+    if host.is_none() && authority.is_none() {
+        return Err(Rejection::Forbidden("missing Host header"));
+    }
+    if !host
+        .into_iter()
+        .chain(authority)
+        .all(|named| named.is_some_and(is_local_authority))
+    {
         return Err(Rejection::Forbidden("Host is not a loopback address"));
     }
     if let Some(origin) = headers.get(ORIGIN) {

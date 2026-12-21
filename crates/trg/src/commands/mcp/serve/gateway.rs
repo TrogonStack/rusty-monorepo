@@ -1,5 +1,5 @@
-//! The routes: `/mcp/<server>` relays to a configured server, `/healthz` says
-//! what is configured.
+//! The routes: `/mcp/<server>` relays to a configured server, and
+//! `/-/readiness` and `/-/liveness` answer the platform's probes.
 //!
 //! The gateway does not speak MCP. It relays HTTP, so a session belongs to the
 //! upstream that assigned it (`Mcp-Session-Id` crosses unchanged) and a stream
@@ -9,20 +9,21 @@
 use std::sync::Arc;
 
 use axum::body::{to_bytes, Body};
-use axum::extract::{Path, Request, State};
+use axum::extract::{Path, RawQuery, Request, State};
 use axum::http::header::{HeaderMap, CONNECTION, CONTENT_LENGTH, HOST, ORIGIN};
 use axum::http::header::{PROXY_AUTHENTICATE, WWW_AUTHENTICATE};
 use axum::http::{HeaderName, StatusCode};
-use axum::response::{IntoResponse, Response};
+use axum::response::Response;
 use axum::routing::{get, on, MethodFilter};
 use axum::Router;
-use serde::Serialize;
+use futures_util::StreamExt as _;
 use tracing::{warn, Instrument};
 
 use super::constants::{HOP_BY_HOP, MAX_REQUEST_BODY, SESSION_ID};
 use super::failure::UpstreamError;
 use super::guard::{check_bearer, check_origin, LocalToken, Rejection};
-use super::reply::{json_response, rpc_error};
+use super::readiness::{Open, Readiness};
+use super::reply::rpc_error;
 use super::telemetry::{record_failure, record_status, request_span};
 use super::upstream::Outgoing;
 use super::upstreams::Upstreams;
@@ -30,6 +31,17 @@ use super::upstreams::Upstreams;
 pub(super) struct Gateway {
     pub(super) token: LocalToken,
     pub(super) upstreams: Upstreams,
+    pub(super) readiness: Readiness,
+}
+
+impl Gateway {
+    pub(super) fn new(token: LocalToken, upstreams: Upstreams, readiness: Readiness) -> Self {
+        Self {
+            token,
+            upstreams,
+            readiness,
+        }
+    }
 }
 
 pub(super) fn router(gateway: Arc<Gateway>) -> Router {
@@ -38,7 +50,10 @@ pub(super) fn router(gateway: Arc<Gateway>) -> Router {
             "/mcp/{server}",
             on(MethodFilter::POST.or(MethodFilter::GET).or(MethodFilter::DELETE), relay),
         )
-        .route("/healthz", get(health))
+        // Operational paths: no token, no Host or Origin check, no span. They
+        // answer status only, and `?verbose` lists each check as `name pass|fail`.
+        .route("/-/readiness", get(readiness))
+        .route("/-/liveness", get(liveness))
         .with_state(gateway)
 }
 
@@ -57,9 +72,18 @@ fn refuse(rejection: Rejection) -> Response {
 
 async fn relay(State(gateway): State<Arc<Gateway>>, Path(server): Path<String>, request: Request) -> Response {
     let (parts, body) = request.into_parts();
-    if let Err(rejection) = check_origin(&parts.headers).and_then(|()| check_bearer(&parts.headers, &gateway.token)) {
+    if let Err(rejection) =
+        check_origin(&parts.uri, &parts.headers).and_then(|()| check_bearer(&parts.headers, &gateway.token))
+    {
         return refuse(rejection);
     }
+    let Some(open) = gateway.readiness.admit() else {
+        return rpc_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            &[],
+            "the local MCP gateway is shutting down",
+        );
+    };
     let Some(upstream) = gateway.upstreams.get(&server).await else {
         return rpc_error(
             StatusCode::NOT_FOUND,
@@ -103,7 +127,7 @@ async fn relay(State(gateway): State<Arc<Gateway>>, Path(server): Path<String>, 
         match result {
             Ok(response) => {
                 record_status(&tracing::Span::current(), response.status());
-                relayed(response)
+                relayed(response, open)
             }
             Err(failure) => {
                 record_failure(&tracing::Span::current(), failure.error_type());
@@ -155,7 +179,9 @@ fn connection_tokens(headers: &HeaderMap) -> Vec<HeaderName> {
 }
 
 /// The upstream's answer, passed on as the body arrives.
-fn relayed(upstream: reqwest::Response) -> Response {
+/// The body carries `open`, so shutdown waits for the stream, not just the
+/// headers.
+fn relayed(upstream: reqwest::Response, open: Open) -> Response {
     let status = upstream.status();
     let mut headers = upstream.headers().clone();
     for name in connection_tokens(&headers) {
@@ -168,36 +194,48 @@ fn relayed(upstream: reqwest::Response) -> Response {
     // OAuth discovery from the host against this address just as a 401 would.
     headers.remove(WWW_AUTHENTICATE);
     headers.remove(PROXY_AUTHENTICATE);
-    let mut response = Response::new(Body::from_stream(upstream.bytes_stream()));
+    let body = upstream.bytes_stream().map(move |chunk| {
+        let _held = &open;
+        chunk
+    });
+    let mut response = Response::new(Body::from_stream(body));
     *response.status_mut() = status;
     *response.headers_mut() = headers;
     response
 }
 
-#[derive(Serialize)]
-struct Health<'a> {
-    status: &'static str,
-    servers: Vec<HealthServer<'a>>,
+/// Not ready as soon as shutdown begins, so the platform stops sending traffic
+/// while open requests drain.
+async fn readiness(State(gateway): State<Arc<Gateway>>, RawQuery(query): RawQuery) -> (StatusCode, String) {
+    probe(&[("serving", gateway.readiness.is_ready())], query.as_deref())
 }
 
-#[derive(Serialize)]
-struct HealthServer<'a> {
-    name: &'a str,
-    /// Whether a request has already resolved this server's credentials.
-    resolved: bool,
+/// Passes while the process can answer at all, including during shutdown.
+async fn liveness(RawQuery(query): RawQuery) -> (StatusCode, String) {
+    probe(&[("process", true)], query.as_deref())
 }
 
-async fn health(State(gateway): State<Arc<Gateway>>, headers: HeaderMap) -> Response {
-    if let Err(rejection) = check_origin(&headers) {
-        return refuse(rejection);
-    }
-    let servers = gateway
-        .upstreams
-        .state()
-        .into_iter()
-        .map(|(name, resolved)| HealthServer { name, resolved })
-        .collect();
-    json_response(StatusCode::OK, &Health { status: "ok", servers }).into_response()
+/// 200 when every check passes, else 503. The body is `ok` or `not ready`, or
+/// with `?verbose` one `name pass|fail` line per check.
+fn probe(checks: &[(&str, bool)], query: Option<&str>) -> (StatusCode, String) {
+    let passed = checks.iter().all(|(_, pass)| *pass);
+    let status = if passed {
+        StatusCode::OK
+    } else {
+        StatusCode::SERVICE_UNAVAILABLE
+    };
+    let verbose = query.is_some_and(|query| query.split('&').any(|pair| pair.split('=').next() == Some("verbose")));
+    let body = if verbose {
+        checks
+            .iter()
+            .map(|(name, pass)| format!("{name} {}\n", if *pass { "pass" } else { "fail" }))
+            .collect()
+    } else if passed {
+        "ok".to_owned()
+    } else {
+        "not ready".to_owned()
+    };
+    (status, body)
 }
 
 #[cfg(test)]

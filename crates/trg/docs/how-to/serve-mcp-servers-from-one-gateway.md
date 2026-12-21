@@ -63,8 +63,23 @@ after the file is written, the error says so; run `install` again or
 `~/Library/Logs/trg/`. Run `install` again after upgrading `trg` or moving the
 config.
 
-`status` calls `GET /healthz`, which lists the configured servers and needs no
-token. Servers are fixed when the gateway starts; add one, then restart.
+`status` calls `GET /-/readiness?verbose`, prints each check, and fails when
+the gateway is not ready or something else answers on its port. The gateway
+answers the platform's probe paths on its one port, over HTTP/1.1 and HTTP/2
+without TLS, with no token and status only:
+
+- `/-/readiness` returns 200 `ok`, and 503 `not ready` as soon as shutdown
+  begins. It reads state held in the process and never calls a server.
+- `/-/liveness` returns 200 `ok` until the process exits.
+- Add `?verbose` to either path for one `name pass|fail` line per check:
+  `serving` for readiness, `process` for liveness.
+
+On SIGINT or SIGTERM the gateway keeps its port open: probes keep answering,
+new requests to `/mcp/<server>` get 503, and open streams have five seconds to
+finish before the gateway exits.
+
+Any other path under `/-/` is 404. Servers are fixed when the gateway starts;
+add one, then restart.
 
 ## Credentials and the running gateway
 

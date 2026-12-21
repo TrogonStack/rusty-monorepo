@@ -1,13 +1,15 @@
+use std::future::Future;
 use std::path::Path;
 use std::sync::Arc;
 
 use tokio::net::TcpListener;
 use tokio::signal::unix::{signal, SignalKind};
-use tracing::info;
+use tracing::{info, warn};
 
 use super::constants::{CONNECT_TIMEOUT, SHUTDOWN_GRACE};
 use super::gateway::{router, Gateway};
 use super::guard::LocalToken;
+use super::readiness::Readiness;
 use super::upstreams::Upstreams;
 use crate::config::{self, LoopbackAddr};
 use crate::secrets::{vars, Registry, VarFetchError};
@@ -51,30 +53,38 @@ pub(super) async fn run(config_path: &Path, flag: Option<LoopbackAddr>) -> Resul
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(RunError::Client)?;
-    let gateway = Arc::new(Gateway {
-        token: LocalToken::new(&token),
-        upstreams: Upstreams::new(config_path.to_path_buf(), client, names.clone()),
-    });
+    let readiness = Readiness::new();
+    let gateway = Arc::new(Gateway::new(
+        LocalToken::new(&token),
+        Upstreams::new(config_path.to_path_buf(), client, names.clone()),
+        readiness.clone(),
+    ));
 
     let listener = TcpListener::bind(listen.socket_addr())
         .await
         .map_err(|cause| RunError::Bind { addr: listen, cause })?;
     info!(listen = %listen, servers = names.len(), "mcp gateway listening");
-    serve(listener, router(gateway)).await
+    serve(listener, router(gateway), readiness, termination()).await
 }
 
-/// Serves until SIGINT or SIGTERM, then stops accepting and gives open streams
-/// [`SHUTDOWN_GRACE`] to finish before giving up on them.
-pub(super) async fn serve(listener: TcpListener, app: axum::Router) -> Result<(), RunError> {
-    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
-    let server = axum::serve(listener, app).with_graceful_shutdown(async {
-        let _ = stopped.await;
-    });
+/// Serves HTTP/1.1 and HTTP/2 prior-knowledge (h2c) on the one port until
+/// `shutdown` resolves. Readiness then fails and new relayed requests are
+/// refused, while the listener keeps answering probes and open streams get
+/// [`SHUTDOWN_GRACE`] to finish before the gateway gives up on them.
+pub(super) async fn serve(
+    listener: TcpListener,
+    app: axum::Router,
+    readiness: Readiness,
+    shutdown: impl Future<Output = ()>,
+) -> Result<(), RunError> {
+    let server = axum::serve(listener, app);
     let draining = async {
-        termination().await;
+        shutdown.await;
+        readiness.begin_shutdown();
         info!("mcp gateway shutting down");
-        let _ = stop.send(());
-        tokio::time::sleep(SHUTDOWN_GRACE).await;
+        if tokio::time::timeout(SHUTDOWN_GRACE, readiness.drained()).await.is_err() {
+            warn!("mcp gateway stopped with requests still open");
+        }
     };
     tokio::select! {
         result = server => result.map_err(RunError::Serve),
@@ -92,3 +102,7 @@ async fn termination() {
         _ = terminate.recv() => {}
     }
 }
+
+#[cfg(test)]
+#[path = "run_tests.rs"]
+mod tests;

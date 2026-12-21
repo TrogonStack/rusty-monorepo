@@ -47,6 +47,7 @@ impl Upstreams {
         }
     }
 
+    #[cfg(test)]
     /// Each configured name and whether it has been resolved yet, by name.
     pub(super) fn state(&self) -> Vec<(&str, bool)> {
         let mut state: Vec<_> = self
