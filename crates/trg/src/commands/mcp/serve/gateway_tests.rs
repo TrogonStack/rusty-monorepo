@@ -248,10 +248,11 @@ impl Harness {
                 ),
             ),
         ];
-        let gateway = Arc::new(Gateway {
-            token: LocalToken::new(&SecretString::from(TOKEN)),
-            upstreams: Upstreams::resolved(servers, &["pending"]),
-        });
+        let gateway = Arc::new(Gateway::new(
+            LocalToken::new(&SecretString::from(TOKEN)),
+            Upstreams::resolved(servers, &["pending"]),
+            Readiness::new(),
+        ));
         let gateway = serve_on_loopback(router(gateway)).await;
         let http = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
@@ -429,10 +430,11 @@ async fn an_oauth_server_that_keeps_refusing_names_the_login_command() {
         HeaderMap::new(),
         Some(oauth_client(upstream, "stale-token").await),
     );
-    let gateway = Arc::new(Gateway {
-        token: LocalToken::new(&SecretString::from(TOKEN)),
-        upstreams: Upstreams::resolved([("guarded".to_owned(), refused)], &[]),
-    });
+    let gateway = Arc::new(Gateway::new(
+        LocalToken::new(&SecretString::from(TOKEN)),
+        Upstreams::resolved([("guarded".to_owned(), refused)], &[]),
+        Readiness::new(),
+    ));
     let addr = serve_on_loopback(router(gateway)).await;
     drop(harness);
 
@@ -515,45 +517,135 @@ async fn an_unknown_server_is_not_found() {
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
 }
 
+async fn probe(harness: &Harness, path: &str) -> reqwest::Response {
+    // No token, and a Host that the guard would refuse on a relayed route.
+    harness
+        .http
+        .get(format!("http://{}{path}", harness.gateway))
+        .header("host", "gateway.example")
+        .header("origin", "https://example.com")
+        .send()
+        .await
+        .expect("send")
+}
+
 #[tokio::test]
-async fn healthz_lists_servers_without_a_token_and_without_secrets() {
+async fn readiness_and_liveness_answer_status_only_without_token_host_or_origin_checks() {
     let harness = Harness::start().await;
 
-    let response = harness
-        .http
-        .get(format!("http://{}/healthz", harness.gateway))
+    for (path, body) in [("/-/readiness", "ok"), ("/-/liveness", "ok")] {
+        let response = probe(&harness, path).await;
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+        assert_eq!(response.text().await.expect("body"), body, "{path}");
+    }
+    assert!(harness.mock.requests().is_empty(), "a probe must not reach an upstream");
+}
+
+#[tokio::test]
+async fn verbose_probes_list_each_check_as_pass_or_fail() {
+    let readiness = Readiness::new();
+    let gateway = Arc::new(Gateway::new(
+        LocalToken::new(&SecretString::from(TOKEN)),
+        Upstreams::resolved([], &["pending"]),
+        readiness.clone(),
+    ));
+    let addr = serve_on_loopback(router(gateway)).await;
+    let http = reqwest::Client::new();
+    let get = |path: &'static str| {
+        let http = http.clone();
+        async move {
+            let response = http.get(format!("http://{addr}{path}")).send().await.expect("send");
+            (response.status(), response.text().await.expect("body"))
+        }
+    };
+
+    assert_eq!(
+        get("/-/readiness?verbose").await,
+        (StatusCode::OK, "serving pass\n".to_owned())
+    );
+    assert_eq!(
+        get("/-/liveness?verbose").await,
+        (StatusCode::OK, "process pass\n".to_owned())
+    );
+
+    readiness.begin_shutdown();
+
+    assert_eq!(
+        get("/-/readiness?verbose").await,
+        (StatusCode::SERVICE_UNAVAILABLE, "serving fail\n".to_owned())
+    );
+    assert_eq!(
+        get("/-/readiness").await,
+        (StatusCode::SERVICE_UNAVAILABLE, "not ready".to_owned())
+    );
+}
+
+#[tokio::test]
+async fn unknown_operational_paths_are_not_found() {
+    let harness = Harness::start().await;
+
+    for path in ["/-/startup", "/-/metrics", "/-/healthz", "/healthz"] {
+        assert_eq!(probe(&harness, path).await.status(), StatusCode::NOT_FOUND, "{path}");
+    }
+}
+
+#[tokio::test]
+async fn readiness_fails_when_shutdown_begins_while_liveness_keeps_passing() {
+    let readiness = Readiness::new();
+    let gateway = Arc::new(Gateway::new(
+        LocalToken::new(&SecretString::from(TOKEN)),
+        Upstreams::resolved([], &["pending"]),
+        readiness.clone(),
+    ));
+    let addr = serve_on_loopback(router(gateway)).await;
+    let http = reqwest::Client::new();
+    let status = |path: &'static str| {
+        let http = http.clone();
+        async move {
+            http.get(format!("http://{addr}{path}"))
+                .send()
+                .await
+                .expect("send")
+                .status()
+        }
+    };
+    assert_eq!(status("/-/readiness").await, StatusCode::OK);
+
+    readiness.begin_shutdown();
+
+    assert_eq!(status("/-/readiness").await, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(status("/-/liveness").await, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn the_one_port_also_speaks_http2_without_tls() {
+    let harness = Harness::start().await;
+    let h2 = reqwest::Client::builder()
+        .http2_prior_knowledge()
+        .build()
+        .expect("client");
+
+    let response = h2
+        .get(format!("http://{}/-/readiness", harness.gateway))
         .send()
         .await
         .expect("send");
-
+    assert_eq!(response.version(), reqwest::Version::HTTP_2);
     assert_eq!(response.status(), StatusCode::OK);
-    let text = response.text().await.expect("body");
-    let body: serde_json::Value = serde_json::from_str(&text).expect("json");
-    assert_eq!(body["status"], "ok");
-    let names: Vec<_> = body["servers"]
-        .as_array()
-        .expect("servers")
-        .iter()
-        .map(|s| s["name"].as_str().expect("name").to_owned())
-        .collect();
-    assert_eq!(
-        names,
-        ["closed", "guarded", "pending", "plain", "scoped", "sessions", "stream"]
-    );
-    assert!(!text.contains(TOKEN));
+
+    let relayed = h2
+        .post(format!("http://{}/mcp/plain", harness.gateway))
+        .bearer_auth(TOKEN)
+        .body("{}")
+        .send()
+        .await
+        .expect("send");
+    assert_eq!(relayed.version(), reqwest::Version::HTTP_2);
+    assert_eq!(relayed.status(), StatusCode::OK);
 }
 
 #[tokio::test]
 async fn a_server_whose_credentials_failed_is_resolved_again_on_the_next_request() {
-    let harness = Harness::start().await;
-    let resolved = |body: serde_json::Value| {
-        body["servers"]
-            .as_array()
-            .expect("servers")
-            .iter()
-            .find(|s| s["name"] == "closedoauth")
-            .map(|s| s["resolved"].as_bool().expect("bool"))
-    };
     let (_, upstream) = mock_upstream().await;
     let refused = Upstream::assembled(
         "closedoauth",
@@ -561,27 +653,15 @@ async fn a_server_whose_credentials_failed_is_resolved_again_on_the_next_request
         HeaderMap::new(),
         Some(oauth_client(upstream, "stale-token").await),
     );
-    let gateway = Arc::new(Gateway {
-        token: LocalToken::new(&SecretString::from(TOKEN)),
-        upstreams: Upstreams::resolved([("closedoauth".to_owned(), refused)], &[]),
-    });
-    let addr = serve_on_loopback(router(gateway)).await;
-    drop(harness);
-    let http = reqwest::Client::new();
-    let health = || async {
-        let body: serde_json::Value = http
-            .get(format!("http://{addr}/healthz"))
-            .send()
-            .await
-            .expect("send")
-            .json()
-            .await
-            .expect("json");
-        resolved(body)
-    };
-    assert_eq!(health().await, Some(true));
+    let gateway = Arc::new(Gateway::new(
+        LocalToken::new(&SecretString::from(TOKEN)),
+        Upstreams::resolved([("closedoauth".to_owned(), refused)], &[]),
+        Readiness::new(),
+    ));
+    let addr = serve_on_loopback(router(Arc::clone(&gateway))).await;
+    assert_eq!(gateway.upstreams.state(), [("closedoauth", true)]);
 
-    let response = http
+    let response = reqwest::Client::new()
         .post(format!("http://{addr}/mcp/closedoauth"))
         .bearer_auth(TOKEN)
         .body("{}")
@@ -590,7 +670,7 @@ async fn a_server_whose_credentials_failed_is_resolved_again_on_the_next_request
         .expect("send");
 
     assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
-    assert_eq!(health().await, Some(false));
+    assert_eq!(gateway.upstreams.state(), [("closedoauth", false)]);
 }
 
 #[tokio::test]

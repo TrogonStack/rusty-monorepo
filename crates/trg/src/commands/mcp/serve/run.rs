@@ -8,6 +8,7 @@ use tracing::info;
 use super::constants::{CONNECT_TIMEOUT, SHUTDOWN_GRACE};
 use super::gateway::{router, Gateway};
 use super::guard::LocalToken;
+use super::readiness::Readiness;
 use super::upstreams::Upstreams;
 use crate::config::{self, LoopbackAddr};
 use crate::secrets::{vars, Registry, VarFetchError};
@@ -51,27 +52,31 @@ pub(super) async fn run(config_path: &Path, flag: Option<LoopbackAddr>) -> Resul
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(RunError::Client)?;
-    let gateway = Arc::new(Gateway {
-        token: LocalToken::new(&token),
-        upstreams: Upstreams::new(config_path.to_path_buf(), client, names.clone()),
-    });
+    let readiness = Readiness::new();
+    let gateway = Arc::new(Gateway::new(
+        LocalToken::new(&token),
+        Upstreams::new(config_path.to_path_buf(), client, names.clone()),
+        readiness.clone(),
+    ));
 
     let listener = TcpListener::bind(listen.socket_addr())
         .await
         .map_err(|cause| RunError::Bind { addr: listen, cause })?;
     info!(listen = %listen, servers = names.len(), "mcp gateway listening");
-    serve(listener, router(gateway)).await
+    serve(listener, router(gateway), readiness).await
 }
 
-/// Serves until SIGINT or SIGTERM, then stops accepting and gives open streams
-/// [`SHUTDOWN_GRACE`] to finish before giving up on them.
-pub(super) async fn serve(listener: TcpListener, app: axum::Router) -> Result<(), RunError> {
+/// Serves HTTP/1.1 and HTTP/2 prior-knowledge (h2c) on the one port, until
+/// SIGINT or SIGTERM. Readiness fails first, then the gateway stops accepting
+/// and gives open streams [`SHUTDOWN_GRACE`] to finish before giving up on them.
+pub(super) async fn serve(listener: TcpListener, app: axum::Router, readiness: Readiness) -> Result<(), RunError> {
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
     let server = axum::serve(listener, app).with_graceful_shutdown(async {
         let _ = stopped.await;
     });
     let draining = async {
         termination().await;
+        readiness.begin_shutdown();
         info!("mcp gateway shutting down");
         let _ = stop.send(());
         tokio::time::sleep(SHUTDOWN_GRACE).await;
