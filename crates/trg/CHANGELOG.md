@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.20.0](https://github.com/TrogonStack/rusty-monorepo/compare/trg@v0.19.1...trg@v0.20.0) (2026-12-21)
+
+
+### Features
+
+* **trg:** Serve MCP servers from one local HTTP gateway ([#447](https://github.com/TrogonStack/rusty-monorepo/issues/447)) ([af1c99c](https://github.com/TrogonStack/rusty-monorepo/commit/af1c99cbef98cdbc23609dd2d22d9c93f020c3bc))
+
 ## [0.19.1](https://github.com/TrogonStack/rusty-monorepo/compare/trg@v0.19.0...trg@v0.19.1) (2026-12-18)
 
 
