@@ -55,7 +55,7 @@ pub(super) async fn run(config_path: &Path, flag: Option<LoopbackAddr>) -> Resul
         .map_err(RunError::Client)?;
     let readiness = Readiness::new();
     let gateway = Arc::new(Gateway::new(
-        LocalToken::new(&token),
+        token.as_ref().map(LocalToken::new),
         Upstreams::new(config_path.to_path_buf(), client, names.clone()),
         readiness.clone(),
     ));
@@ -63,7 +63,12 @@ pub(super) async fn run(config_path: &Path, flag: Option<LoopbackAddr>) -> Resul
     let listener = TcpListener::bind(listen.socket_addr())
         .await
         .map_err(|cause| RunError::Bind { addr: listen, cause })?;
-    info!(listen = %listen, servers = names.len(), "mcp gateway listening");
+    info!(
+        listen = %listen,
+        servers = names.len(),
+        token_required = token.is_some(),
+        "mcp gateway listening"
+    );
     serve(listener, router(gateway), readiness, termination()).await
 }
 

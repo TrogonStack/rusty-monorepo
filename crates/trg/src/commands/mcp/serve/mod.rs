@@ -4,7 +4,7 @@
 //! A host owns the lifetime of the proxies it starts, so a host that keeps
 //! many threads loaded keeps many idle proxies. The gateway is a single
 //! process that outlives them: a host reaches `http://127.0.0.1:<port>/mcp/<server>`
-//! with a bearer token, and the request is relayed to that server's configured
+//! (with a bearer token when one is configured), and the request is relayed to that server's configured
 //! URL with its headers and OAuth token attached.
 
 mod cli;

@@ -29,13 +29,15 @@ use super::upstream::Outgoing;
 use super::upstreams::Upstreams;
 
 pub(super) struct Gateway {
-    pub(super) token: LocalToken,
+    /// `None` when `[mcp.serve]` names no token: loopback and the `Host` and
+    /// `Origin` checks are then the only gate.
+    pub(super) token: Option<LocalToken>,
     pub(super) upstreams: Upstreams,
     pub(super) readiness: Readiness,
 }
 
 impl Gateway {
-    pub(super) fn new(token: LocalToken, upstreams: Upstreams, readiness: Readiness) -> Self {
+    pub(super) fn new(token: Option<LocalToken>, upstreams: Upstreams, readiness: Readiness) -> Self {
         Self {
             token,
             upstreams,
@@ -72,9 +74,10 @@ fn refuse(rejection: Rejection) -> Response {
 
 async fn relay(State(gateway): State<Arc<Gateway>>, Path(server): Path<String>, request: Request) -> Response {
     let (parts, body) = request.into_parts();
-    if let Err(rejection) =
-        check_origin(&parts.uri, &parts.headers).and_then(|()| check_bearer(&parts.headers, &gateway.token))
-    {
+    if let Err(rejection) = check_origin(&parts.uri, &parts.headers).and_then(|()| match &gateway.token {
+        Some(token) => check_bearer(&parts.headers, token),
+        None => Ok(()),
+    }) {
         return refuse(rejection);
     }
     let Some(open) = gateway.readiness.admit() else {

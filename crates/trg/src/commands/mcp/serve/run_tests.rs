@@ -79,7 +79,7 @@ async fn shutdown_keeps_answering_probes_and_waits_for_open_streams() {
     let url = reqwest::Url::parse(&format!("http://{upstream}/sse")).expect("url");
     let readiness = Readiness::new();
     let gateway = Arc::new(Gateway::new(
-        LocalToken::new(&SecretString::from(TOKEN)),
+        Some(LocalToken::new(&SecretString::from(TOKEN))),
         Upstreams::resolved(
             [(
                 "stream".to_owned(),

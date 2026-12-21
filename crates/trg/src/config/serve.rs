@@ -1,9 +1,12 @@
-//! `[mcp.serve]`: where `trg mcp serve` listens and the token it asks for.
+//! `[mcp.serve]`: where `trg mcp serve` listens and, optionally, the token it
+//! asks for.
 //!
-//! The token is a var like any other in the config, so it is read from the
-//! same places a server's secrets are, an environment variable or a secrets
-//! backend. A token written into the file as a plain string is refused: the
-//! point of the token is that nothing on disk holds it.
+//! Without a token the gateway relies on its loopback bind and its `Host` and
+//! `Origin` checks, which is enough on a machine with one user. A token keeps
+//! other accounts on a shared machine out, since loopback is shared between
+//! them. It is a var like any other in the config, read from an environment
+//! variable or a secrets backend. A token written into the file as a plain
+//! string is refused: the point of the token is that nothing on disk holds it.
 
 use std::path::Path;
 
@@ -33,7 +36,7 @@ pub(super) struct ServeSectionRaw {
 #[derive(Debug)]
 pub struct PendingServe {
     listen: Option<LoopbackAddr>,
-    token: VarSource,
+    token: Option<VarSource>,
     pub secrets: SecretsSection,
 }
 
@@ -45,10 +48,11 @@ impl PendingServe {
 
     /// The secret the token names, if it reads one.
     pub fn secret_vars(&self) -> Vec<SecretRead> {
-        self.token.secret_read().into_iter().collect()
+        self.token.iter().filter_map(VarSource::secret_read).collect()
     }
 
-    pub fn finish(self, fetched: &FetchedSecrets) -> Result<SecretString, ConfigError> {
+    /// The token hosts must present, or `None` when the gateway asks for none.
+    pub fn finish(self, fetched: &FetchedSecrets) -> Result<Option<SecretString>, ConfigError> {
         self.finish_with_env(fetched, &|name| std::env::var(name).ok())
     }
 
@@ -56,15 +60,18 @@ impl PendingServe {
         self,
         fetched: &FetchedSecrets,
         environment: &impl Fn(&str) -> Option<String>,
-    ) -> Result<SecretString, ConfigError> {
-        let token = self.token.resolve_with_env(fetched, environment)?;
+    ) -> Result<Option<SecretString>, ConfigError> {
+        let Some(token) = self.token else {
+            return Ok(None);
+        };
+        let token = token.resolve_with_env(fetched, environment)?;
         if token.trim().is_empty() {
             return Err(ConfigError::ServeTokenEmpty);
         }
         if token.trim() != token {
             return Err(ConfigError::ServeTokenWhitespace);
         }
-        Ok(SecretString::new(token.into_boxed_str()))
+        Ok(Some(SecretString::new(token.into_boxed_str())))
     }
 }
 
@@ -88,12 +95,16 @@ pub(super) fn load_serve_at(path: &Path) -> Result<PendingServe, ConfigError> {
     let serve: ServeSectionRaw = serve.try_into()?;
     check_mcp_addresses_in(mcp.servers, &secrets)?;
 
-    let token = serve.token.ok_or(ConfigError::ServeTokenMissing)?;
-    // A default would put a token in the file by another route.
-    if matches!(token, VarSource::Literal(_) | VarSource::Env { default: Some(_), .. }) {
-        return Err(ConfigError::ServeTokenLiteral);
-    }
-    let token = token.into_resolved(&secrets, VarSite::mcp_serve_token)?;
+    let token = serve
+        .token
+        .map(|token| {
+            // A default would put a token in the file by another route.
+            if matches!(token, VarSource::Literal(_) | VarSource::Env { default: Some(_), .. }) {
+                return Err(ConfigError::ServeTokenLiteral);
+            }
+            Ok(token.into_resolved(&secrets, VarSite::mcp_serve_token)?)
+        })
+        .transpose()?;
 
     Ok(PendingServe {
         listen: serve.listen,

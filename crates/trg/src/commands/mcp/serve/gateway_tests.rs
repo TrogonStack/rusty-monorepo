@@ -211,6 +211,10 @@ struct Harness {
 
 impl Harness {
     async fn start() -> Self {
+        Self::start_with(Some(LocalToken::new(&SecretString::from(TOKEN)))).await
+    }
+
+    async fn start_with(token: Option<LocalToken>) -> Self {
         let (mock, upstream) = mock_upstream().await;
         let url = |path: &str| reqwest::Url::parse(&format!("http://{upstream}{path}")).expect("url");
 
@@ -249,7 +253,7 @@ impl Harness {
             ),
         ];
         let gateway = Arc::new(Gateway::new(
-            LocalToken::new(&SecretString::from(TOKEN)),
+            token,
             Upstreams::resolved(servers, &["pending"]),
             Readiness::new(),
         ));
@@ -431,7 +435,7 @@ async fn an_oauth_server_that_keeps_refusing_names_the_login_command() {
         Some(oauth_client(upstream, "stale-token").await),
     );
     let gateway = Arc::new(Gateway::new(
-        LocalToken::new(&SecretString::from(TOKEN)),
+        Some(LocalToken::new(&SecretString::from(TOKEN))),
         Upstreams::resolved([("guarded".to_owned(), refused)], &[]),
         Readiness::new(),
     ));
@@ -469,6 +473,39 @@ async fn a_missing_or_wrong_local_token_is_refused_before_anything_is_forwarded(
 
     assert_eq!(missing.status(), StatusCode::UNAUTHORIZED);
     assert_eq!(wrong.status(), StatusCode::UNAUTHORIZED);
+    assert!(harness.mock.requests().is_empty());
+}
+
+#[tokio::test]
+async fn without_a_configured_token_a_host_reaches_the_server_with_no_credentials() {
+    let harness = Harness::start_with(None).await;
+
+    let response = harness
+        .http
+        .post(format!("http://{}/mcp/plain", harness.gateway))
+        .body("{}")
+        .send()
+        .await
+        .expect("send");
+
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(harness.mock.requests().len(), 1);
+}
+
+#[tokio::test]
+async fn without_a_configured_token_a_request_from_a_web_page_is_still_refused() {
+    let harness = Harness::start_with(None).await;
+
+    let response = harness
+        .http
+        .post(format!("http://{}/mcp/plain", harness.gateway))
+        .header("origin", "https://evil.example")
+        .body("{}")
+        .send()
+        .await
+        .expect("send");
+
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
     assert!(harness.mock.requests().is_empty());
 }
 
@@ -545,7 +582,7 @@ async fn readiness_and_liveness_answer_status_only_without_token_host_or_origin_
 async fn verbose_probes_list_each_check_as_pass_or_fail() {
     let readiness = Readiness::new();
     let gateway = Arc::new(Gateway::new(
-        LocalToken::new(&SecretString::from(TOKEN)),
+        Some(LocalToken::new(&SecretString::from(TOKEN))),
         Upstreams::resolved([], &["pending"]),
         readiness.clone(),
     ));
@@ -593,7 +630,7 @@ async fn unknown_operational_paths_are_not_found() {
 async fn readiness_fails_when_shutdown_begins_while_liveness_keeps_passing() {
     let readiness = Readiness::new();
     let gateway = Arc::new(Gateway::new(
-        LocalToken::new(&SecretString::from(TOKEN)),
+        Some(LocalToken::new(&SecretString::from(TOKEN))),
         Upstreams::resolved([], &["pending"]),
         readiness.clone(),
     ));
@@ -654,7 +691,7 @@ async fn a_server_whose_credentials_failed_is_resolved_again_on_the_next_request
         Some(oauth_client(upstream, "stale-token").await),
     );
     let gateway = Arc::new(Gateway::new(
-        LocalToken::new(&SecretString::from(TOKEN)),
+        Some(LocalToken::new(&SecretString::from(TOKEN))),
         Upstreams::resolved([("closedoauth".to_owned(), refused)], &[]),
         Readiness::new(),
     ));

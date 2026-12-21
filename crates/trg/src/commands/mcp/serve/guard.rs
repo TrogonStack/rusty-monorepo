@@ -4,8 +4,9 @@
 //! A browser tab can be made to send requests to `127.0.0.1`, and a hostile
 //! page can point its own name at it (DNS rebinding). The `Host` and `Origin`
 //! checks are what turn those away, as the MCP transport specification asks of
-//! a local server. The token is what turns away every other local process that
-//! was not handed it.
+//! a local server. A token, when one is configured, turns away every other
+//! local process that was not handed it, including other accounts on a shared
+//! machine, since loopback is shared between them.
 
 use axum::http::header::{AUTHORIZATION, HOST, ORIGIN};
 use axum::http::{HeaderMap, Uri};

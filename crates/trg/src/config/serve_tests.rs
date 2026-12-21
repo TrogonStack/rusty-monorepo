@@ -23,7 +23,8 @@ fn a_token_read_from_the_environment_resolves() {
         .finish_with_env(&FetchedSecrets::new(), &|name| {
             (name == "TRG_SERVE_TOKEN").then(|| "s3cret".to_string())
         })
-        .expect("token");
+        .expect("token")
+        .expect("configured");
     assert_eq!(token.expose_secret(), "s3cret");
 }
 
@@ -44,9 +45,13 @@ fn a_token_written_into_the_file_is_refused() {
 }
 
 #[test]
-fn a_missing_token_is_refused() {
-    let error = load("[mcp.serve]\nlisten = \"127.0.0.1:7878\"\n").expect_err("no token");
-    assert!(matches!(error, ConfigError::ServeTokenMissing), "{error}");
+fn without_a_token_the_gateway_asks_for_none() {
+    let pending = load("[mcp.serve]\nlisten = \"127.0.0.1:7878\"\n").expect("no token is valid");
+    assert!(pending.secret_vars().is_empty());
+    let token = pending
+        .finish_with_env(&FetchedSecrets::new(), &|_| None)
+        .expect("nothing to resolve");
+    assert!(token.is_none());
 }
 
 #[test]
