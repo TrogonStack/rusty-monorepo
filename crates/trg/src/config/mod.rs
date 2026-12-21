@@ -102,9 +102,6 @@ pub enum ConfigError {
     #[error("`[mcp.serve]` needs a `listen` address, or pass `--listen`")]
     ServeListenMissing,
 
-    #[error("`[mcp.serve]` needs a `token`, read from an environment variable or a secrets backend")]
-    ServeTokenMissing,
-
     #[error("`[mcp.serve].token` must not be written into the config file: name an environment variable or a secrets backend entry instead")]
     ServeTokenLiteral,
 
@@ -144,7 +141,6 @@ impl ConfigError {
             Self::Signer(_) => "signer",
             Self::NoServeSection => "no_serve_section",
             Self::ServeListenMissing => "serve_listen_missing",
-            Self::ServeTokenMissing => "serve_token_missing",
             Self::ServeTokenLiteral => "serve_token_literal",
             Self::ServeTokenEmpty => "serve_token_empty",
             Self::ServeTokenWhitespace => "serve_token_whitespace",

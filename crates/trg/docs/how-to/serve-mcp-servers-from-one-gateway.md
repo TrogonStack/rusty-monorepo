@@ -14,7 +14,6 @@ headers and OAuth token attached.
 ```toml
 [mcp.serve]
 listen = "127.0.0.1:7878"
-token = { env = "TRG_GATEWAY_TOKEN" }
 
 [mcp.servers.linear]
 url = "https://mcp.linear.app/mcp"
@@ -22,9 +21,21 @@ url = "https://mcp.linear.app/mcp"
 
 - `listen` must be a loopback address. Anything else is refused when the config
   is read. `--listen` on the command line overrides it.
-- `token` is what hosts present to the gateway. It is read from an environment
-  variable or a secrets backend, the same way a server's `vars` are. A token
-  written into the file is refused.
+
+A gateway with no `token` relays for any local process that passes the `Host`
+and `Origin` checks. Those processes already run as you and can read the same
+credentials the gateway holds, so on a machine with one user the loopback bind
+is the boundary. Loopback is shared by every account on the machine, so when
+other people log in to it, set a `token` that hosts must present:
+
+```toml
+[mcp.serve]
+listen = "127.0.0.1:7878"
+token = { env = "TRG_GATEWAY_TOKEN" }
+```
+
+`token` is read from an environment variable or a secrets backend, the same way
+a server's `vars` are. A token written into the file is refused.
 
 Servers that use OAuth must already be signed in, because the gateway never
 opens a browser:
@@ -53,9 +64,10 @@ trg mcp serve uninstall
 ```
 
 `install` records the absolute path of the running `trg` and of the config
-file, and copies any `OTEL_*` variables from the shell that ran it. The token
-variable must be available to the agent: use a secrets backend for `token`
-rather than an environment variable when installing. `PATH` is copied too, so
+file, and copies any `OTEL_*` variables from the shell that ran it. When a
+`token` is configured, the agent must be able to read it: use a secrets backend
+for `token` rather than an environment variable when installing. `PATH` is
+copied too, so
 secrets backends that call a CLI such as `op` or `gcloud` are found. The plist
 holds those values and is readable by its owner only. If loading the job fails
 after the file is written, the error says so; run `install` again or
@@ -99,7 +111,6 @@ Codex, in `~/.codex/config.toml`:
 ```toml trg-example=skip
 [mcp_servers.linear]
 url = "http://127.0.0.1:7878/mcp/linear"
-bearer_token_env_var = "TRG_GATEWAY_TOKEN"
 ```
 
 Claude Code, in `.mcp.json`:
@@ -109,15 +120,17 @@ Claude Code, in `.mcp.json`:
   "mcpServers": {
     "linear": {
       "type": "http",
-      "url": "http://127.0.0.1:7878/mcp/linear",
-      "headers": { "Authorization": "Bearer ${TRG_GATEWAY_TOKEN}" }
+      "url": "http://127.0.0.1:7878/mcp/linear"
     }
   }
 }
 ```
 
-When the token should not live in an environment variable, Claude Code can run
-a helper that prints the headers instead:
+When the gateway has a `token`, each host must send it. Codex reads it from an
+environment variable with `bearer_token_env_var = "TRG_GATEWAY_TOKEN"`. Claude
+Code takes `"headers": { "Authorization": "Bearer ${TRG_GATEWAY_TOKEN}" }`, or,
+when the token should not live in an environment variable, a helper that prints
+the headers:
 
 ```json
 {
@@ -138,8 +151,9 @@ place the gateway reads it.
 ## What the gateway checks
 
 - It binds to loopback only.
-- Every `/mcp` request needs `Authorization: Bearer <token>`. The token is
-  compared in constant time and is never forwarded upstream.
+- When a `token` is configured, every `/mcp` request needs
+  `Authorization: Bearer <token>`. The token is compared in constant time. A
+  host's `Authorization` header is never forwarded upstream.
 - `Host` must be a loopback name, and `Origin`, when present, must be too. This
   stops a web page from reaching the gateway through the browser, including by
   DNS rebinding.
