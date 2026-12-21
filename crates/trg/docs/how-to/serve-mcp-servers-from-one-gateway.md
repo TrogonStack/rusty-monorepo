@@ -75,7 +75,7 @@ effect on the next request after a failure, without a restart.
 
 `trg mcp auth logout` does not revoke a token the running gateway already holds
 in memory. Restart the gateway after logging out, for example with
-`launchctl kickstart -k gui/$(id -u)/com.trogonstack.trg-mcp-serve`.
+`launchctl kickstart -k gui/$(id -u)/com.trogonstack.trg.mcp-serve`.
 
 ## 3. Point a host at it
 

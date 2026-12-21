@@ -62,7 +62,7 @@ fn logs_go_where_the_operator_can_find_them() {
 fn a_job_that_was_not_loaded_is_not_a_failure_to_unload() {
     assert!(is_not_loaded("Boot-out failed: 3: No such process"));
     assert!(is_not_loaded(
-        "Could not find service \"com.trogonstack.trg-mcp-serve\" in domain for user gui: 501"
+        "Could not find service \"com.trogonstack.trg.mcp-serve\" in domain for user gui: 501"
     ));
     assert!(!is_not_loaded("Boot-out failed: 5: Input/output error"));
 }
