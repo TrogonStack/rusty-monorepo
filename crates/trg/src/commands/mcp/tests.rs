@@ -70,3 +70,27 @@ fn list_names_no_server_and_needs_no_endpoint() {
     assert!(!command.needs_endpoint());
     assert_eq!(parse(&["proxy", "--server", " x "]).server_name(), Some("x"));
 }
+
+/// The gateway serves every server, so it names none and wires none at
+/// startup, whatever it is asked to do.
+#[test]
+fn serve_names_no_server_and_needs_no_endpoint() {
+    for args in [
+        &["serve"][..],
+        &["serve", "--listen", "127.0.0.1:7878"],
+        &["serve", "install"],
+        &["serve", "status", "--output-format", "json"],
+        &["serve", "uninstall"],
+    ] {
+        let command = parse(args);
+        assert_eq!(command.server_name(), None, "{args:?}");
+        assert!(!command.needs_endpoint(), "{args:?}");
+    }
+}
+
+#[test]
+fn serve_refuses_a_listen_address_that_is_not_loopback() {
+    let refused = TestCli::try_parse_from(["trg", "serve", "--listen", "0.0.0.0:7878"]);
+
+    assert!(refused.is_err());
+}

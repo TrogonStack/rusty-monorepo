@@ -1,0 +1,94 @@
+use std::path::Path;
+use std::sync::Arc;
+
+use tokio::net::TcpListener;
+use tokio::signal::unix::{signal, SignalKind};
+use tracing::info;
+
+use super::constants::{CONNECT_TIMEOUT, SHUTDOWN_GRACE};
+use super::gateway::{router, Gateway};
+use super::guard::LocalToken;
+use super::upstreams::Upstreams;
+use crate::config::{self, LoopbackAddr};
+use crate::secrets::{vars, Registry, VarFetchError};
+
+#[derive(Debug, thiserror::Error)]
+pub(super) enum RunError {
+    #[error("{0}")]
+    Config(#[from] config::ConfigError),
+
+    #[error("{0}")]
+    Token(#[from] VarFetchError),
+
+    #[error("could not bind {addr}: {cause}")]
+    Bind {
+        addr: LoopbackAddr,
+        #[source]
+        cause: std::io::Error,
+    },
+
+    #[error("HTTP client: {0}")]
+    Client(#[source] reqwest::Error),
+
+    #[error("gateway stopped: {0}")]
+    Serve(#[source] std::io::Error),
+}
+
+pub(super) async fn run(config_path: &Path, flag: Option<LoopbackAddr>) -> Result<(), RunError> {
+    let pending = config::load_serve(config_path)?;
+    let listen = pending.listen(flag)?;
+    let registry = Registry::new(pending.secrets.clone());
+    let fetched = vars::fetch(&registry, &pending.secret_vars()).await?;
+    let token = pending.finish(&fetched)?;
+
+    let (servers, _) = config::list_mcp_servers(config_path)?;
+    let names = servers.into_iter().map(|server| server.name).collect::<Vec<_>>();
+
+    // Pooled and long-lived, unlike the proxy's: one process serves every host.
+    // No overall timeout, because a response may be an event stream.
+    let client = reqwest::Client::builder()
+        .connect_timeout(CONNECT_TIMEOUT)
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(RunError::Client)?;
+    let gateway = Arc::new(Gateway {
+        token: LocalToken::new(&token),
+        upstreams: Upstreams::new(config_path.to_path_buf(), client, names.clone()),
+    });
+
+    let listener = TcpListener::bind(listen.socket_addr())
+        .await
+        .map_err(|cause| RunError::Bind { addr: listen, cause })?;
+    info!(listen = %listen, servers = names.len(), "mcp gateway listening");
+    serve(listener, router(gateway)).await
+}
+
+/// Serves until SIGINT or SIGTERM, then stops accepting and gives open streams
+/// [`SHUTDOWN_GRACE`] to finish before giving up on them.
+pub(super) async fn serve(listener: TcpListener, app: axum::Router) -> Result<(), RunError> {
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let server = axum::serve(listener, app).with_graceful_shutdown(async {
+        let _ = stopped.await;
+    });
+    let draining = async {
+        termination().await;
+        info!("mcp gateway shutting down");
+        let _ = stop.send(());
+        tokio::time::sleep(SHUTDOWN_GRACE).await;
+    };
+    tokio::select! {
+        result = server => result.map_err(RunError::Serve),
+        () = draining => Ok(()),
+    }
+}
+
+async fn termination() {
+    let Ok(mut terminate) = signal(SignalKind::terminate()) else {
+        let _ = tokio::signal::ctrl_c().await;
+        return;
+    };
+    tokio::select! {
+        _ = tokio::signal::ctrl_c() => {}
+        _ = terminate.recv() => {}
+    }
+}

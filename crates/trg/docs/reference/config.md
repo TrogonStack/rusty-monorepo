@@ -974,6 +974,30 @@ status if there is no matching item; scripts should account for that.
   the same server start at the same instant with an empty Keychain entry,
   two browser tabs may open. Subsequent invocations are silent.
 
+## `[mcp.serve]`
+
+Settings for `trg mcp serve`, the local gateway that relays to every
+`[mcp.servers.<name>]`. See
+[Serve your MCP servers from one local gateway](../how-to/serve-mcp-servers-from-one-gateway.md).
+
+```toml
+[mcp.serve]
+listen = "127.0.0.1:7878"
+token = { env = "TRG_GATEWAY_TOKEN" }
+
+[mcp.servers.linear]
+url = "https://mcp.linear.app/mcp"
+```
+
+| Field    | Meaning                                                                                              |
+| -------- | ---------------------------------------------------------------------------------------------------- |
+| `listen` | Loopback socket address to bind. A non-loopback address, or port 0, is refused. `--listen` overrides it. |
+| `token`  | What hosts present as `Authorization: Bearer`. An `{ env = ... }` or secrets backend var. A literal, or an env var with a `default`, is refused, and so is a value with leading or trailing whitespace. |
+
+The section is optional for every other command, and a malformed one stops
+`trg mcp serve` only: `proxy`, `auth`, `list` and the secrets commands still
+load. Unknown fields in it are rejected when `serve` reads it.
+
 ## `[exec.<name>]`
 
 An entry names a command `trg exec run --name <name>` execs into, with its own `env`
@@ -1178,6 +1202,12 @@ trg exec run --name claude -- --resume
 
 | Error                                             | Meaning                                                         |
 | ------------------------------------------------- | --------------------------------------------------------------- |
+| `` no `[mcp.serve]` section in config `` | `trg mcp serve` ran with no `[mcp.serve]` table. |
+| `` `[mcp.serve]` needs a `listen` address, or pass `--listen` `` | Neither the config nor the command line gave an address. |
+| `` `[mcp.serve]` needs a `token`, ... `` | `token` is missing. |
+| `` `[mcp.serve].token` must not be written into the config file ... `` | `token` was a literal string, or an env var with a `default`. |
+| `` `[mcp.serve].token` resolved to an empty value `` | The variable or secret named by `token` is empty. |
+| `` `[mcp.serve].token` has leading or trailing whitespace ... `` | The resolved token is padded with whitespace; remove it from the stored secret. |
 | `config file not found at <path>`                 | No file at the resolved config path.                            |
 | `no [mcp.servers] section in config`              | `[mcp]` missing, or `[mcp.servers]` is empty.                   |
 | `unknown MCP server <name> — known: ...`          | `--server` does not match any `[mcp.servers.<name>]` key.       |
