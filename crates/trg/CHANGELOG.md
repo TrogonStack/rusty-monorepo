@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.21.0](https://github.com/TrogonStack/rusty-monorepo/compare/trg@v0.20.0...trg@v0.21.0) (2026-12-21)
+
+
+### Features
+
+* **trg:** Let the MCP gateway run without a local token ([#450](https://github.com/TrogonStack/rusty-monorepo/issues/450)) ([df34836](https://github.com/TrogonStack/rusty-monorepo/commit/df348361903303648fa4fd009055fffc44a893dc))
+
 ## [0.20.0](https://github.com/TrogonStack/rusty-monorepo/compare/trg@v0.19.1...trg@v0.20.0) (2026-12-21)
 
 
