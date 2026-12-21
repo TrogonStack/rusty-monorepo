@@ -16,12 +16,13 @@ use axum::http::{HeaderName, StatusCode};
 use axum::response::Response;
 use axum::routing::{get, on, MethodFilter};
 use axum::Router;
+use futures_util::StreamExt as _;
 use tracing::{warn, Instrument};
 
 use super::constants::{HOP_BY_HOP, MAX_REQUEST_BODY, SESSION_ID};
 use super::failure::UpstreamError;
 use super::guard::{check_bearer, check_origin, LocalToken, Rejection};
-use super::readiness::Readiness;
+use super::readiness::{Open, Readiness};
 use super::reply::rpc_error;
 use super::telemetry::{record_failure, record_status, request_span};
 use super::upstream::Outgoing;
@@ -76,6 +77,13 @@ async fn relay(State(gateway): State<Arc<Gateway>>, Path(server): Path<String>, 
     {
         return refuse(rejection);
     }
+    let Some(open) = gateway.readiness.admit() else {
+        return rpc_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            &[],
+            "the local MCP gateway is shutting down",
+        );
+    };
     let Some(upstream) = gateway.upstreams.get(&server).await else {
         return rpc_error(
             StatusCode::NOT_FOUND,
@@ -119,7 +127,7 @@ async fn relay(State(gateway): State<Arc<Gateway>>, Path(server): Path<String>, 
         match result {
             Ok(response) => {
                 record_status(&tracing::Span::current(), response.status());
-                relayed(response)
+                relayed(response, open)
             }
             Err(failure) => {
                 record_failure(&tracing::Span::current(), failure.error_type());
@@ -171,7 +179,9 @@ fn connection_tokens(headers: &HeaderMap) -> Vec<HeaderName> {
 }
 
 /// The upstream's answer, passed on as the body arrives.
-fn relayed(upstream: reqwest::Response) -> Response {
+/// The body carries `open`, so shutdown waits for the stream, not just the
+/// headers.
+fn relayed(upstream: reqwest::Response, open: Open) -> Response {
     let status = upstream.status();
     let mut headers = upstream.headers().clone();
     for name in connection_tokens(&headers) {
@@ -184,7 +194,11 @@ fn relayed(upstream: reqwest::Response) -> Response {
     // OAuth discovery from the host against this address just as a 401 would.
     headers.remove(WWW_AUTHENTICATE);
     headers.remove(PROXY_AUTHENTICATE);
-    let mut response = Response::new(Body::from_stream(upstream.bytes_stream()));
+    let body = upstream.bytes_stream().map(move |chunk| {
+        let _held = &open;
+        chunk
+    });
+    let mut response = Response::new(Body::from_stream(body));
     *response.status_mut() = status;
     *response.headers_mut() = headers;
     response

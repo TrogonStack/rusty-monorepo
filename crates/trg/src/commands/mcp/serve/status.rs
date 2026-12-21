@@ -20,8 +20,9 @@ struct Check {
 
 impl Report {
     /// Reads the verbose body: one `name pass|fail` line per check. Lines in
-    /// any other shape are skipped rather than guessed at.
-    fn parse(ready: bool, body: &str) -> Self {
+    /// any other shape are skipped rather than guessed at, and a body with no
+    /// check at all is not the gateway's, whatever its status.
+    fn parse(ready: bool, body: &str) -> Option<Self> {
         let checks = body
             .lines()
             .filter_map(|line| {
@@ -36,8 +37,8 @@ impl Report {
                     pass,
                 })
             })
-            .collect();
-        Self { ready, checks }
+            .collect::<Vec<_>>();
+        (!checks.is_empty()).then_some(Self { ready, checks })
     }
 }
 
@@ -73,7 +74,15 @@ pub(super) async fn status(listen: LoopbackAddr, format: OutputFormat) -> ExitCo
     }
 }
 
-async fn fetch(listen: LoopbackAddr) -> Result<Report, reqwest::Error> {
+#[derive(Debug, thiserror::Error)]
+enum FetchError {
+    #[error(transparent)]
+    Http(#[from] reqwest::Error),
+    #[error("the answer to /-/readiness?verbose is not the gateway's")]
+    Unrecognized,
+}
+
+async fn fetch(listen: LoopbackAddr) -> Result<Report, FetchError> {
     let response = reqwest::Client::builder()
         .timeout(HEALTH_TIMEOUT)
         .build()?
@@ -82,7 +91,7 @@ async fn fetch(listen: LoopbackAddr) -> Result<Report, reqwest::Error> {
         .await?;
     let ready = response.status().is_success();
     let body = response.text().await?;
-    Ok(Report::parse(ready, &body))
+    Report::parse(ready, &body).ok_or(FetchError::Unrecognized)
 }
 
 #[cfg(test)]
