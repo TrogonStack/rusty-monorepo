@@ -15,6 +15,7 @@ mod format;
 mod gateway;
 mod guard;
 mod launchd;
+mod readiness;
 mod reply;
 mod run;
 mod status;
