@@ -102,3 +102,25 @@ fn the_plist_is_readable_by_its_owner_only_even_when_it_already_existed() {
         0o600
     );
 }
+
+#[test]
+fn a_failed_plist_write_keeps_the_previous_agent() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("agent.plist");
+    std::fs::write(&path, "old").expect("seed");
+    std::fs::create_dir(dir.path().join("agent.plist.tmp")).expect("block the staging file");
+
+    assert!(write_private(&path, "new").is_err());
+
+    assert_eq!(std::fs::read_to_string(&path).expect("read"), "old");
+}
+
+#[test]
+fn a_successful_plist_write_leaves_no_staging_file() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("agent.plist");
+
+    write_private(&path, "new").expect("write");
+
+    assert!(!dir.path().join("agent.plist.tmp").exists());
+}

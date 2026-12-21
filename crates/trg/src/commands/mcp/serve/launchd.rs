@@ -42,6 +42,16 @@ pub(super) enum LaunchdError {
     Launchctl { action: &'static str, detail: String },
 
     #[error(
+        "wrote {} but could not unload the gateway already running, so it keeps its old settings until it is replaced: {cause}; fix that and run `trg mcp serve install` again",
+        path.display()
+    )]
+    WrittenNotReplaced {
+        path: PathBuf,
+        #[source]
+        cause: Box<LaunchdError>,
+    },
+
+    #[error(
         "wrote {} but could not load it, so the gateway is NOT running: {cause}; fix that and run `trg mcp serve install` again, or run `trg mcp serve uninstall` to remove the file",
         path.display()
     )]
@@ -190,16 +200,31 @@ fn inherited(vars: impl Iterator<Item = (String, String)>) -> Vec<(String, Strin
 
 /// Written readable by its owner only: the telemetry settings it carries can
 /// include authorization headers.
+///
+/// The contents go to a file beside `path` that is then renamed over it, so a
+/// failed write leaves the previous agent intact instead of a truncated one
+/// that the next login would try to load.
 fn write_private(path: &Path, contents: &str) -> std::io::Result<()> {
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(path)?;
-    // `mode` applies only to a file this call creates.
-    file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
-    file.write_all(contents.as_bytes())
+    let mut staging = path.as_os_str().to_owned();
+    staging.push(".tmp");
+    let staging = PathBuf::from(staging);
+    let written = (|| {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&staging)?;
+        // `mode` applies only to a file this call creates.
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        file.write_all(contents.as_bytes())?;
+        file.sync_all()?;
+        std::fs::rename(&staging, path)
+    })();
+    if written.is_err() {
+        let _ = std::fs::remove_file(&staging);
+    }
+    written
 }
 
 /// Writes the agent and loads it, replacing a loaded one of the same label so
@@ -228,8 +253,13 @@ pub(super) fn install(config_path: &Path, listen: Option<LoopbackAddr>) -> Resul
     write_private(&path, &contents).map_err(io_error(&path))?;
 
     let domain = domain()?;
-    let loaded = boot_out(&domain).and_then(|()| launchctl("bootstrap", &[&domain, &path.display().to_string()]));
-    match loaded {
+    if let Err(cause) = boot_out(&domain) {
+        return Err(LaunchdError::WrittenNotReplaced {
+            path,
+            cause: Box::new(cause),
+        });
+    }
+    match launchctl("bootstrap", &[&domain, &path.display().to_string()]) {
         Ok(()) => Ok(path),
         Err(cause) => Err(LaunchdError::WrittenNotLoaded {
             path,
