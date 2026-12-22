@@ -6,13 +6,13 @@ use crate::constants::{
 };
 use crate::credential_value::SettingError;
 use crate::crypto::ensure_default_provider;
-use crate::env::{ReadEnv, SystemEnv};
 use crate::identity::NatsIdentity;
 use crate::tls::{NatsTls, TlsMisconfiguration};
 use crate::unsupported::UnsupportedVariable;
 use async_nats::{Client, ConnectOptions, Event};
 use std::time::Duration;
 use tracing::{info, instrument, warn};
+use trogon_std::env::{ReadEnv, SystemEnv};
 
 mod signed;
 

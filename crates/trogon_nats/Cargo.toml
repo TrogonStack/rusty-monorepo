@@ -38,6 +38,7 @@ test-support-docker = ["test-support", "dep:testcontainers-modules"]
 
 [dependencies]
 async-nats = { version = "0.53", default-features = false }
+trogon-std = { workspace = true }
 # The three below are already dependencies of async-nats, so they add no new crates to the tree.
 bytes = "1"
 futures-core = "0.3"

@@ -9,11 +9,11 @@ use crate::constants::{
     ENV_NATS_URL, ENV_NATS_USER, TLS_DISABLED_VALUES,
 };
 use crate::credential_value::{CredentialValue, Location};
-use crate::env::ReadEnv;
 use crate::identity::NatsIdentity;
 use crate::tls::{ClientCertificate, IncompleteClientCertificate, NatsTls, TlsMisconfiguration};
 use crate::token::NatsToken;
 use crate::unsupported::UnsupportedVariable;
+use trogon_std::env::ReadEnv;
 
 /// Raw, unparsed connection inputs. Every source (environment, CLI flags,
 /// config files) fills this in, and [`resolve`](Self::resolve) is the single

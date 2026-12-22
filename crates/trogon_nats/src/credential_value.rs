@@ -1,10 +1,10 @@
 use crate::constants::SEED_PREFIXES;
-use crate::env::ReadEnv;
 use secrecy::{ExposeSecret, SecretString};
 use std::env::VarError;
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
+use trogon_std::env::ReadEnv;
 
 /// A setting that cannot be used as written.
 #[derive(Debug, thiserror::Error)]

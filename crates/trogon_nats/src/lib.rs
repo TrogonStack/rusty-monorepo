@@ -2,8 +2,9 @@
 //!
 //! # Connecting
 //!
-//! The [`env`], [`auth`], [`tls`], [`settings`] and [`connect`] modules wire a
-//! connection from environment variables, authentication, TLS and mutual TLS.
+//! The [`trogon_std::env`], [`auth`], [`tls`], [`settings`] and [`connect`]
+//! modules wire a connection from environment variables, authentication, TLS
+//! and mutual TLS.
 //! The resolver implements NATS ADR-64 (NATS Client Connection Environment
 //! Variables) and reads `NATS_URL`, `NATS_USER`, `NATS_PASSWORD`, `NATS_TOKEN`,
 //! `NATS_CREDS`, `NATS_NKEY`, `NATS_JWT`, `NATS_SEED`, `NATS_CERT`, `NATS_KEY`
@@ -29,7 +30,6 @@ pub mod connect;
 mod constants;
 mod credential_value;
 mod crypto;
-pub mod env;
 mod identity;
 #[cfg(feature = "jetstream")]
 pub mod jetstream;
@@ -54,10 +54,10 @@ pub use connect::{
 };
 pub use constants::*;
 pub use credential_value::{CredentialValue, Location, SettingError};
-pub use env::{ReadEnv, SystemEnv};
 pub use identity::NatsIdentity;
 pub use settings::NatsSettings;
 pub use tls::{ClientCertificate, IncompleteClientCertificate, NatsTls, TlsMisconfiguration};
 pub use token::NatsToken;
+pub use trogon_std::env::{ReadEnv, SystemEnv};
 pub use unsupported::UnsupportedVariable;
 pub use url::ConflictingUrlCredentials;
