@@ -1,0 +1,61 @@
+name: cd / attach crate
+
+# Release please calls this for each crate released to the TrogonStack registry. Dispatch it on a
+# release tag to recover a release whose run failed, then dispatch the registry's publish workflow for that tag.
+on:
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+jobs:
+  attach-crate:
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - name: Require a release tag
+        if: github.event_name == 'workflow_dispatch' && github.ref_type != 'tag'
+        run: |
+          echo "::error::Dispatch this workflow on a release tag, not $GITHUB_REF"
+          exit 1
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.TAG }}
+          persist-credentials: false
+
+      # Provenance records this run's commit, so it must be the tagged one, or the registry rejects the crate.
+      - name: Require the run to be on the tagged commit
+        run: |
+          tagged=$(git rev-parse HEAD)
+          if [ "$tagged" != "$GITHUB_SHA" ]; then
+            echo "::error::$TAG points to $tagged but this run is for $GITHUB_SHA; run: gh workflow run attach-crate.yml --ref $TAG"
+            exit 1
+          fi
+
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+
+      # Verifies the archive builds on its own before anyone can depend on it.
+      - name: Package
+        run: cargo package -p "${TAG%@v*}"
+
+      # The registry refuses a crate without provenance from this repository at the tagged commit.
+      - name: Attest the crate
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: target/package/*.crate
+
+      - name: Attach the crate to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" target/package/*.crate --clobber
