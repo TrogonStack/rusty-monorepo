@@ -21,20 +21,18 @@
 
 use std::error::Error as StdError;
 
-use async_nats::jetstream::{
-    context::{
-        ConsumerInfoError, ConsumerInfoErrorKind, CreateKeyValueError, CreateKeyValueErrorKind, CreateStreamError,
-        CreateStreamErrorKind, GetStreamError, GetStreamErrorKind, KeyValueError, KeyValueErrorKind, ObjectStoreError,
-        ObjectStoreErrorKind, PublishError, PublishErrorKind,
-    },
-    kv::{CreateError, CreateErrorKind, UpdateError, UpdateErrorKind},
-    stream::{ConsumerError, ConsumerErrorKind, ConsumerUpdateError, ConsumerUpdateErrorKind},
-    Error as JetStreamError, ErrorCode,
+use async_nats::jetstream::context::{
+    ConsumerInfoError, ConsumerInfoErrorKind, CreateKeyValueError, CreateKeyValueErrorKind, CreateStreamError,
+    CreateStreamErrorKind, GetStreamError, GetStreamErrorKind, KeyValueError, KeyValueErrorKind, ObjectStoreError,
+    ObjectStoreErrorKind, PublishError, PublishErrorKind,
 };
+use async_nats::jetstream::kv::{CreateError, CreateErrorKind, UpdateError, UpdateErrorKind};
+use async_nats::jetstream::stream::{ConsumerError, ConsumerErrorKind, ConsumerUpdateError, ConsumerUpdateErrorKind};
+use async_nats::jetstream::{Error as JetStreamError, ErrorCode};
 
-mod sealed {
-    pub trait Sealed {}
-}
+use super::constants::{CONSUMER_EXISTS, CONSUMER_NOT_FOUND, STREAM_EXISTS, STREAM_NOT_FOUND, WRONG_LAST_SEQUENCE};
+
+mod sealed;
 
 /// The server answered that the stream, bucket, or consumer is not there.
 ///
@@ -75,15 +73,6 @@ fn jetstream_error_in_chain<'a>(error: &'a (dyn StdError + 'static)) -> Option<&
     }
     None
 }
-
-const STREAM_NOT_FOUND: &[ErrorCode] = &[ErrorCode::STREAM_NOT_FOUND];
-const STREAM_EXISTS: &[ErrorCode] = &[ErrorCode::STREAM_NAME_EXIST];
-const CONSUMER_NOT_FOUND: &[ErrorCode] = &[ErrorCode::CONSUMER_NOT_FOUND];
-const CONSUMER_EXISTS: &[ErrorCode] = &[ErrorCode::CONSUMER_NAME_EXIST, ErrorCode::CONSUMER_ALREADY_EXISTS];
-const WRONG_LAST_SEQUENCE: &[ErrorCode] = &[
-    ErrorCode::STREAM_WRONG_LAST_SEQUENCE,
-    ErrorCode::STREAM_WRONG_LAST_SEQUENCE_CONSTANT,
-];
 
 impl sealed::Sealed for GetStreamError {}
 impl NotFound for GetStreamError {
@@ -209,6 +198,3 @@ impl WrongLastSequence for PublishError {
             || jetstream_error_in_chain(self).is_some_and(|source| has_code(source, WRONG_LAST_SEQUENCE))
     }
 }
-
-#[cfg(test)]
-mod tests;

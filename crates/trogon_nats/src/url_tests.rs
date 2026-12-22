@@ -46,5 +46,5 @@ fn strip_userinfo_lets_servers_without_userinfo_share_the_others() {
     let (servers, auth) = strip_userinfo(vec!["x@a:1".into(), "b:1".into()]);
 
     assert_eq!(servers, vec!["a:1", "b:1"]);
-    assert!(matches!(auth, Ok(Some(NatsAuth::Token(_)))));
+    assert_eq!(auth, Ok(Some("x".to_owned())));
 }

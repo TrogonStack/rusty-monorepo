@@ -11,6 +11,8 @@ use async_nats::{Client, ConnectOptions, Event};
 use std::time::Duration;
 use tracing::{info, instrument, warn};
 
+mod signed;
+
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum ConnectError {
@@ -83,26 +85,6 @@ async fn apply_auth(opts: ConnectOptions, auth: &NatsAuth, env: &impl ReadEnv) -
         }
         NatsAuth::None => Ok(opts),
         NatsAuth::Credentials(_) | NatsAuth::NKey(_) | NatsAuth::Jwt { .. } => signed::apply(opts, auth, env).await,
-    }
-}
-
-/// NKey signing is not available yet, so connecting with one of these methods
-/// fails rather than going out unauthenticated.
-mod signed {
-    use super::{invalid_setting, ConnectError, ConnectOptions, NatsAuth, ReadEnv, SettingError};
-    use crate::constants::{ENV_NATS_CREDS, ENV_NATS_JWT, ENV_NATS_NKEY};
-
-    pub(super) async fn apply(
-        _opts: ConnectOptions,
-        auth: &NatsAuth,
-        _env: &impl ReadEnv,
-    ) -> Result<ConnectOptions, ConnectError> {
-        let setting = match auth {
-            NatsAuth::Credentials(_) => ENV_NATS_CREDS,
-            NatsAuth::NKey(_) => ENV_NATS_NKEY,
-            _ => ENV_NATS_JWT,
-        };
-        Err(invalid_setting(setting)(SettingError::SigningUnsupported))
     }
 }
 
@@ -362,4 +344,5 @@ pub async fn connect_once_with(
 }
 
 #[cfg(test)]
+#[path = "connect_tests.rs"]
 mod tests;

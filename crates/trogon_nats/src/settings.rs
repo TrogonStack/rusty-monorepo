@@ -149,10 +149,18 @@ impl NatsSettings {
     /// silent, since the server will reject the connection.
     fn warn_ignored(&self, auth: &NatsAuth) {
         if self.password.is_some() && non_empty(&self.user).is_none() {
-            tracing::warn!("{ENV_NATS_PASSWORD} is set without {ENV_NATS_USER}, so it is ignored");
+            tracing::warn!(
+                setting = ENV_NATS_PASSWORD,
+                requires = ENV_NATS_USER,
+                "setting is set without the one it needs, so it is ignored"
+            );
         }
         if self.seed.is_some() && !matches!(auth, NatsAuth::Jwt { .. }) {
-            tracing::warn!("{ENV_NATS_SEED} is set without {ENV_NATS_JWT} taking effect, so it is ignored");
+            tracing::warn!(
+                setting = ENV_NATS_SEED,
+                requires = ENV_NATS_JWT,
+                "setting is set without the one it needs, so it is ignored"
+            );
         }
     }
 
@@ -214,6 +222,3 @@ impl NatsConfig {
         NatsSettings::from_env(env).resolve(env)
     }
 }
-
-#[cfg(test)]
-mod tests;

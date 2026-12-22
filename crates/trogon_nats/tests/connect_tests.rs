@@ -1,8 +1,12 @@
-use super::*;
-use crate::credential_value::{CredentialValue, Location, NKeySeed};
-use crate::tls::ClientCertificate;
-use async_nats::{ClientError, ServerError};
+#![allow(clippy::unwrap_used)]
+
 use std::collections::HashMap;
+use std::time::Duration;
+
+use trogon_nats::{
+    connect, connect_once_with, connect_options, connect_or_fail, connect_with, redact_server_userinfo,
+    ClientCertificate, ConnectError, CredentialValue, Location, NKeySeed, NatsAuth, NatsConfig, NatsTls, SettingError,
+};
 
 const TEST_SEED: &str = "SUAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 
@@ -30,34 +34,6 @@ fn client_cert(cert: &str, key: &str) -> Option<ClientCertificate> {
 async fn options_error(pairs: &[(&str, &str)]) -> ConnectError {
     let env = env_with(pairs);
     connect_options(&NatsConfig::from_env(&env), &env).await.unwrap_err()
-}
-
-#[test]
-fn reconnect_delay_skips_the_wait_before_the_first_attempt() {
-    assert_eq!(reconnect_delay(0), Duration::ZERO);
-    assert_eq!(reconnect_delay(1), Duration::ZERO);
-}
-
-#[test]
-fn reconnect_delay_backs_off_exponentially_up_to_the_cap() {
-    assert_eq!(reconnect_delay(2).as_secs(), 4);
-    assert_eq!(reconnect_delay(3).as_secs(), 8);
-    assert_eq!(reconnect_delay(4).as_secs(), 16);
-    assert_eq!(reconnect_delay(5).as_secs(), 30);
-    assert_eq!(reconnect_delay(100).as_secs(), 30);
-    assert_eq!(reconnect_delay(usize::MAX).as_secs(), 30);
-}
-
-#[test]
-fn log_event_handles_every_variant() {
-    log_event(&Event::Connected);
-    log_event(&Event::Disconnected);
-    log_event(&Event::ServerError(ServerError::Other("test".to_string())));
-    log_event(&Event::ClientError(ClientError::Other("test".to_string())));
-    log_event(&Event::SlowConsumer(42));
-    log_event(&Event::LameDuckMode);
-    log_event(&Event::Closed);
-    log_event(&Event::Draining);
 }
 
 #[test]
@@ -152,7 +128,7 @@ async fn options_resolve_references_against_the_given_env() {
         err,
         ConnectError::InvalidSetting {
             setting: "NATS_TOKEN",
-            error: SettingError::EnvUnset(_)
+            error: SettingError::EnvUnset { .. }
         }
     ));
 }
@@ -356,7 +332,7 @@ fn redact_server_userinfo_hides_credentials() {
 async fn options_reject_unreadable_tls_files_before_dialing() {
     let dir = tempfile::tempdir().unwrap();
     let present = dir.path().join("present.pem");
-    std::fs::write(&present, "pem").unwrap();
+    tokio::fs::write(&present, "pem").await.unwrap();
     let present = present.display().to_string();
     let missing = dir.path().join("missing.pem").display().to_string();
     let cases = [

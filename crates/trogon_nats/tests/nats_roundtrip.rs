@@ -66,7 +66,7 @@ async fn request_gets_the_responders_reply() {
     let mut requests = responder.subscribe("roundtrip.request").await.expect("subscribe");
     confirm_subscribed(&responder).await.expect("confirm subscription");
     let replier = responder.clone();
-    tokio::spawn(async move {
+    let responder_task = tokio::spawn(async move {
         while let Some(request) = requests.next().await {
             if let Some(reply) = request.reply {
                 replier
@@ -87,6 +87,7 @@ async fn request_gets_the_responders_reply() {
     .await
     .expect("reply");
     assert_eq!(reply.payload, Bytes::from_static(b"pong"));
+    responder_task.abort();
 }
 
 #[tokio::test]

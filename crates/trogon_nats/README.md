@@ -93,7 +93,7 @@ and `HashMap<String, String>` works for tests.
 | --- | --- | --- |
 | `aws-lc-rs` | yes | TLS with the aws-lc-rs crypto backend. |
 | `ring` | no | TLS with the ring crypto backend. |
-| `jetstream` | no | `jetstream`: error classifiers, `ensure_stream`/`ensure_kv`/`ensure_object_store`, `with_timeout`. |
+| `jetstream` | no | `jetstream`: error classifiers, `with_timeout`. |
 | `opentelemetry` | no | `trace::inject` and `trace::extract`: W3C trace context over message headers. |
 | `tracing-opentelemetry` | no | `trace::inject_current` follows the current `tracing` span. |
 | `test-support` | no | `mocks` and `test_support`: client doubles and a real server fixture. |
@@ -170,31 +170,4 @@ if error.is_wrong_last_revision() { /* re-read and retry */ }
 those answers (stream, KV bucket, object store, consumer, KV update/delete, and
 publish). A timeout or a denied request is never reported as "not found".
 
-Provision resources idempotently with `ensure_stream`, `ensure_kv` and
-`ensure_object_store`. Each reads the resource, creates it when JetStream says
-it is absent, re-reads it when it loses a create race, and then compares the
-configuration with the one you declared:
-
-```rust
-use trogon_nats::jetstream::{ensure_kv, DriftPolicy, EnsureOptions};
-
-let ensured = ensure_kv(&js, config, &EnsureOptions::new(DriftPolicy::Fail)).await?;
-let bucket = ensured.handle;
-```
-
-- `DriftPolicy::Fail` returns the drifted fields with expected and actual values.
-- `DriftPolicy::Update` writes only the drifted fields onto the live configuration
-  and refuses, writing nothing, when a field the server cannot change (storage,
-  retention, mirror) drifted.
-- `DriftPolicy::Ignore` logs the drift and reports it in `Ensured::drift`.
-
-By default only fields you set to something other than the default are compared,
-so settings an operator chose (replicas, retention limits) are left alone. Name
-the fields to enforce, defaults included, with `Fields::Only(..)`.
-
-`kv_stream_name("b")` and `object_store_stream_name("b")` give the `KV_b` and
-`OBJ_b` stream names. `with_timeout(op, limit, fut)` bounds a call with a typed
-error. The `ensure_*` functions work against the `StreamProvisioner`,
-`KeyValueProvisioner` and `ObjectStoreProvisioner` traits, which
-`async_nats::jetstream::Context` implements; `jetstream::mocks::MockJetStream`
-(with `test-support`) implements them in memory.
+`with_timeout(op, limit, fut)` bounds a call with a typed `TimedOutError`.

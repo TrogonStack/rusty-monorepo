@@ -1,4 +1,9 @@
-use super::*;
+#![allow(clippy::unwrap_used)]
+
+use std::collections::HashMap;
+use std::env::VarError;
+
+use trogon_nats::{ReadEnv, SystemEnv};
 
 #[test]
 fn hash_map_reads_present_and_missing_names() {

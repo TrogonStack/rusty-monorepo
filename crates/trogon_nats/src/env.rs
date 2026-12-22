@@ -30,6 +30,3 @@ impl<T: ReadEnv + ?Sized> ReadEnv for &T {
         (**self).var(name)
     }
 }
-
-#[cfg(test)]
-mod tests;

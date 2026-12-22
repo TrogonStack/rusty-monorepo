@@ -1,7 +1,18 @@
-use super::*;
-use opentelemetry::trace::{SpanContext, SpanId, TraceContextExt, TraceFlags, TraceId, TraceState};
-use opentelemetry_sdk::propagation::TraceContextPropagator;
+#![cfg(feature = "opentelemetry")]
+#![allow(clippy::unwrap_used)]
+
+#[cfg(feature = "tracing-opentelemetry")]
+use opentelemetry::trace::TracerProvider as _;
 use std::sync::Mutex;
+#[cfg(feature = "tracing-opentelemetry")]
+use tracing_subscriber::layer::SubscriberExt;
+
+use async_nats::HeaderMap;
+use opentelemetry::propagation::{Extractor, Injector};
+use opentelemetry::trace::{SpanContext, SpanId, TraceContextExt, TraceFlags, TraceId, TraceState};
+use opentelemetry::Context;
+use opentelemetry_sdk::propagation::TraceContextPropagator;
+use trogon_nats::trace::{extract, inject, inject_current, HeaderExtractor, HeaderInjector};
 
 /// The global propagator is process-wide, so tests that use it run one at a time.
 static PROPAGATOR: Mutex<()> = Mutex::new(());
@@ -124,9 +135,6 @@ fn injector_ignores_an_invalid_header_name() {
 #[cfg(feature = "tracing-opentelemetry")]
 #[test]
 fn inject_current_follows_the_tracing_span() {
-    use opentelemetry::trace::TracerProvider as _;
-    use tracing_subscriber::layer::SubscriberExt;
-
     with_w3c_propagator(|| {
         let provider = opentelemetry_sdk::trace::SdkTracerProvider::builder().build();
         let tracer = provider.tracer("trogon_nats_test");

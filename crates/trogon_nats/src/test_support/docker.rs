@@ -4,7 +4,7 @@ use std::process::{Command, Stdio};
 
 use testcontainers_modules::nats::Nats;
 use testcontainers_modules::testcontainers::runners::SyncRunner;
-use testcontainers_modules::testcontainers::{Container, ImageExt};
+use testcontainers_modules::testcontainers::{Container, ImageExt, TestcontainersError};
 
 #[cfg(unix)]
 use super::lifeline::Lifeline;
@@ -14,6 +14,23 @@ use super::lifeline::Lifeline;
 const REMOVER: &str = r#"cat >/dev/null; docker rm -f "$1" >/dev/null 2>&1"#;
 
 const CLIENT_PORT: u16 = 4222;
+
+/// Why a container could not be started.
+#[derive(Debug, thiserror::Error)]
+pub(super) enum DockerStartError {
+    #[error("the container runtime failed")]
+    Container(#[source] TestcontainersError),
+    #[error("the container start panicked: {message}")]
+    Panicked { message: String },
+}
+
+fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
+    payload
+        .downcast_ref::<&str>()
+        .map(|message| (*message).to_owned())
+        .or_else(|| payload.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "non-string panic payload".to_owned())
+}
 
 pub(super) struct DockerServer {
     container: Option<Container<Nats>>,
@@ -35,22 +52,24 @@ pub(super) fn is_available() -> bool {
 }
 
 impl DockerServer {
-    pub(super) fn start() -> Result<Self, String> {
+    pub(super) fn start() -> Result<Self, DockerStartError> {
         // The blocking runner drives its own runtime, which cannot be entered from inside one.
         std::thread::spawn(Self::start_blocking)
             .join()
-            .map_err(|_| "the container start panicked".to_owned())?
+            .map_err(|payload| DockerStartError::Panicked {
+                message: panic_message(payload.as_ref()),
+            })?
     }
 
-    fn start_blocking() -> Result<Self, String> {
+    fn start_blocking() -> Result<Self, DockerStartError> {
         let container = Nats::default()
             .with_cmd(["--jetstream"])
             .start()
-            .map_err(|error| error.to_string())?;
+            .map_err(DockerStartError::Container)?;
         let port = container
             .get_host_port_ipv4(CLIENT_PORT)
-            .map_err(|error| error.to_string())?;
-        let host = container.get_host().map_err(|error| error.to_string())?.to_string();
+            .map_err(DockerStartError::Container)?;
+        let host = container.get_host().map_err(DockerStartError::Container)?.to_string();
         #[cfg(unix)]
         let lifeline = Lifeline::spawn(REMOVER, [container.id()]).ok();
         Ok(Self {

@@ -1,6 +1,9 @@
-use super::*;
+#![allow(clippy::unwrap_used)]
+
 use std::collections::HashMap;
 use std::path::PathBuf;
+
+use trogon_nats::{CredentialValue, Location, NKeySeed, NatsAuth, NatsConfig, NatsTls};
 
 const TEST_SEED: &str = "SUAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 

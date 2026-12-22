@@ -1,4 +1,8 @@
-use super::*;
+#![allow(clippy::unwrap_used)]
+
+use async_nats::HeaderMap;
+use bytes::Bytes;
+use trogon_nats::client::{FlushClient, PublishClient, QueueSubscribeClient, RequestClient, SubscribeClient};
 
 fn assert_clone_send_sync<T: Send + Sync + Clone + 'static>() {}
 

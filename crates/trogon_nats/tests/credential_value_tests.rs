@@ -1,5 +1,10 @@
-use super::*;
+#![allow(clippy::unwrap_used)]
+
 use std::collections::HashMap;
+use std::path::Path;
+
+use secrecy::ExposeSecret;
+use trogon_nats::{CredentialValue, Location, NKeySeed, SettingError};
 
 const TEST_SEED: &str = "SUAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 
@@ -111,7 +116,7 @@ async fn resolve_literal_returns_value() {
 #[tokio::test]
 async fn resolve_file_trims_trailing_newlines_only() {
     let file = tempfile::NamedTempFile::new().unwrap();
-    std::fs::write(file.path(), " secret \r\n\n").unwrap();
+    tokio::fs::write(file.path(), " secret \r\n\n").await.unwrap();
     let value = CredentialValue::parse(&format!("file://{}", file.path().display())).unwrap();
 
     assert_eq!(value.resolve(&HashMap::new()).await.unwrap(), " secret ");
@@ -138,7 +143,7 @@ async fn resolve_unset_env_fails() {
     let value = CredentialValue::parse("env://MISSING").unwrap();
     let err = value.resolve(&HashMap::new()).await.unwrap_err();
 
-    assert!(matches!(err, SettingError::EnvUnset(ref name) if name == "MISSING"));
+    assert!(matches!(err, SettingError::EnvUnset { ref name, .. } if name == "MISSING"));
 }
 
 #[tokio::test]
@@ -276,7 +281,7 @@ async fn nkey_seed_resolve_unset_env_fails() {
         .await
         .unwrap_err();
 
-    assert!(matches!(err, SettingError::EnvUnset(ref name) if name == "MISSING"));
+    assert!(matches!(err, SettingError::EnvUnset { ref name, .. } if name == "MISSING"));
 }
 
 #[tokio::test]

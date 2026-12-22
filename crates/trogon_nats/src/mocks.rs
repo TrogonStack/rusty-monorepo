@@ -460,6 +460,3 @@ impl FlushClient for AdvancedMockNatsClient {
         self.base.flush().await
     }
 }
-
-#[cfg(test)]
-mod tests;

@@ -1,6 +1,7 @@
 use crate::constants::SEED_PREFIXES;
 use crate::env::ReadEnv;
 use secrecy::{ExposeSecret, SecretString};
+use std::env::VarError;
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -17,8 +18,12 @@ pub enum SettingError {
         #[source]
         source: io::Error,
     },
-    #[error("environment variable `{0}` is not set")]
-    EnvUnset(String),
+    #[error("environment variable `{name}` is not set")]
+    EnvUnset {
+        name: String,
+        #[source]
+        source: VarError,
+    },
     #[error("invalid NKey seed: {0}")]
     InvalidSeed(String),
     #[error("cannot read the NKey seed file: {0}")]
@@ -149,7 +154,10 @@ impl NKeySeed {
             Self::Inline(seed) => Ok(seed.expose_secret().to_owned()),
             Self::File(location) => location.read_seed().await,
             Self::Env(name) => {
-                let value = env.var(name).map_err(|_| SettingError::EnvUnset(name.clone()))?;
+                let value = env.var(name).map_err(|source| SettingError::EnvUnset {
+                    name: name.clone(),
+                    source,
+                })?;
                 let seed = value.trim();
                 validate_seed(seed)?;
                 Ok(seed.to_owned())
@@ -201,7 +209,10 @@ impl CredentialValue {
             Self::File(path) => read_file(path)
                 .await
                 .map(|contents| contents.trim_end_matches(['\r', '\n']).to_owned()),
-            Self::Env(name) => env.var(name).map_err(|_| SettingError::EnvUnset(name.clone())),
+            Self::Env(name) => env.var(name).map_err(|source| SettingError::EnvUnset {
+                name: name.clone(),
+                source,
+            }),
             Self::Unsupported(scheme) => Err(SettingError::UnsupportedScheme(scheme.clone())),
         }
     }
@@ -226,6 +237,3 @@ async fn read_file(path: &Path) -> Result<String, SettingError> {
             source,
         })
 }
-
-#[cfg(test)]
-mod tests;

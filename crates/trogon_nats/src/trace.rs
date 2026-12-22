@@ -21,6 +21,8 @@
 use async_nats::{HeaderMap, HeaderName};
 use opentelemetry::propagation::{Extractor, Injector};
 use opentelemetry::Context;
+#[cfg(feature = "tracing-opentelemetry")]
+use tracing_opentelemetry::OpenTelemetrySpanExt;
 
 /// Writes the propagator's headers for `cx` into `headers`, replacing any value already there.
 pub fn inject(headers: &mut HeaderMap, cx: &Context) {
@@ -52,7 +54,6 @@ pub fn inject_current(headers: &mut HeaderMap) {
 /// context and nothing is written.
 #[cfg(feature = "tracing-opentelemetry")]
 pub fn inject_current(headers: &mut HeaderMap) {
-    use tracing_opentelemetry::OpenTelemetrySpanExt;
     inject(headers, &tracing::Span::current().context());
 }
 
@@ -110,6 +111,3 @@ fn existing_name(headers: &HeaderMap, key: &str) -> Option<HeaderName> {
         .find(|(name, _)| name_matches(name, key))
         .map(|(name, _)| name.clone())
 }
-
-#[cfg(test)]
-mod tests;

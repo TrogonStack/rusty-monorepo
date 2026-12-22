@@ -6,7 +6,7 @@ use std::time::Duration;
 /// An operation did not finish within its deadline.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{operation} timed out after {limit:?}")]
-pub struct TimedOut {
+pub struct TimedOutError {
     pub operation: &'static str,
     pub limit: Duration,
 }
@@ -19,36 +19,20 @@ pub struct TimedOut {
 ///
 /// # Errors
 ///
-/// [`TimedOut`] when `limit` elapses first.
+/// [`TimedOutError`] when `limit` elapses first.
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    expect(
+        discarded_error_source,
+        reason = "tokio's Elapsed is a unit marker with no data; the operation and limit that TimedOutError records are the whole cause."
+    )
+)]
 pub async fn with_timeout<T>(
     operation: &'static str,
     limit: Duration,
     future: impl Future<Output = T>,
-) -> Result<T, TimedOut> {
+) -> Result<T, TimedOutError> {
     tokio::time::timeout(limit, future)
         .await
-        .map_err(|_| TimedOut { operation, limit })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test(start_paused = true)]
-    async fn returns_the_value_when_in_time() {
-        let value = with_timeout("op", Duration::from_secs(1), async { 7 }).await;
-        assert_eq!(value, Ok(7));
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn reports_the_operation_when_late() {
-        let value = with_timeout("kv.get", Duration::from_secs(1), std::future::pending::<()>()).await;
-        assert_eq!(
-            value,
-            Err(TimedOut {
-                operation: "kv.get",
-                limit: Duration::from_secs(1)
-            })
-        );
-    }
+        .map_err(|_| TimedOutError { operation, limit })
 }

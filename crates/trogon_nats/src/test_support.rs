@@ -62,6 +62,16 @@ pub enum StartError {
     Failed { backend: &'static str, reason: String },
 }
 
+impl StartError {
+    #[cfg(feature = "test-support-docker")]
+    fn from_docker(error: docker::DockerStartError) -> Self {
+        Self::Failed {
+            backend: "docker",
+            reason: error.to_string(),
+        }
+    }
+}
+
 enum Backend {
     External,
     Local(#[allow(dead_code)] local::LocalServer),
@@ -110,10 +120,7 @@ impl NatsTestServer {
         }
         #[cfg(feature = "test-support-docker")]
         if docker::is_available() {
-            let server = docker::DockerServer::start().map_err(|reason| StartError::Failed {
-                backend: "docker",
-                reason,
-            })?;
+            let server = docker::DockerServer::start().map_err(StartError::from_docker)?;
             return Ok(Self {
                 url: server.url(),
                 backend: Backend::Docker(Box::new(server)),
@@ -141,7 +148,7 @@ impl NatsTestServer {
         match Self::shared() {
             Ok(server) => Some(server),
             Err(StartError::NoBackend) if skip_requested() => {
-                eprintln!("skipping: {} ({SKIP_ENV}=1)", StartError::NoBackend);
+                tracing::warn!(skip_env = SKIP_ENV, "skipping: no NATS backend is available");
                 None
             }
             Err(error) => panic!("{error}"),
@@ -184,4 +191,5 @@ fn skip_requested() -> bool {
 }
 
 #[cfg(test)]
+#[path = "test_support_tests.rs"]
 mod tests;

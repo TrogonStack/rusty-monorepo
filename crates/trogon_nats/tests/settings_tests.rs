@@ -1,6 +1,12 @@
-use super::*;
-use crate::credential_value::{CredentialValue, NKeySeed};
+#![allow(clippy::unwrap_used)]
+
 use std::collections::HashMap;
+
+use secrecy::ExposeSecret;
+use trogon_nats::{
+    ClientCertificate, ConflictingUrlCredentials, CredentialValue, IncompleteClientCertificate, Location, NKeySeed,
+    NatsAuth, NatsConfig, NatsSettings, NatsTls, TlsMisconfiguration, ENV_NATS_CA, ENV_NATS_CERT, ENV_NATS_KEY,
+};
 
 const TEST_SEED: &str = "SUAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 
@@ -426,7 +432,7 @@ fn different_userinfo_across_servers_is_a_misconfiguration() {
 
     assert_eq!(config.servers, vec!["nats://h1:4222", "nats://h2:4222"]);
     assert!(matches!(config.auth, NatsAuth::None));
-    assert_eq!(config.url_credentials, Err(crate::ConflictingUrlCredentials));
+    assert_eq!(config.url_credentials, Err(ConflictingUrlCredentials));
 }
 
 #[test]

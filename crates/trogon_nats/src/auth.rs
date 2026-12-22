@@ -1,8 +1,10 @@
 use std::fmt;
 
+use secrecy::SecretString;
+
 use crate::credential_value::{CredentialValue, Location, NKeySeed};
 use crate::tls::{NatsTls, TlsMisconfiguration};
-use crate::url::{strip_userinfo, ConflictingUrlCredentials};
+use crate::url::{decode, strip_userinfo, ConflictingUrlCredentials};
 
 /// NATS authentication method, chosen exclusively; see
 /// [`NatsSettings`](crate::settings::NatsSettings) for the precedence.
@@ -83,7 +85,7 @@ impl NatsConfig {
     pub fn new(servers: Vec<String>, auth: NatsAuth) -> Self {
         let (servers, from_url) = strip_userinfo(servers);
         let (auth, url_credentials) = match (auth, from_url) {
-            (NatsAuth::None, Ok(Some(url_auth))) => (url_auth, Ok(())),
+            (NatsAuth::None, Ok(Some(userinfo))) => (auth_from_userinfo(&userinfo).unwrap_or(NatsAuth::None), Ok(())),
             (NatsAuth::None, Err(conflict)) => (NatsAuth::None, Err(conflict)),
             (auth, _) => (auth, Ok(())),
         };
@@ -105,5 +107,22 @@ impl NatsConfig {
     }
 }
 
-#[cfg(test)]
-mod tests;
+/// A user and password become [`NatsAuth::UserPassword`]; a user alone is a
+/// token, as the `nats` CLI reads `NATS_USER`. An empty user or password counts
+/// as unset. Both are percent-decoded and kept as literals, never as references.
+fn auth_from_userinfo(userinfo: &str) -> Option<NatsAuth> {
+    let (user, password) = userinfo.split_once(':').unwrap_or((userinfo, ""));
+    let user = decode(user);
+    if user.is_empty() {
+        return None;
+    }
+    let password = decode(password);
+    Some(if password.is_empty() {
+        NatsAuth::Token(CredentialValue::Literal(SecretString::from(user)))
+    } else {
+        NatsAuth::UserPassword {
+            user,
+            password: CredentialValue::Literal(SecretString::from(password)),
+        }
+    })
+}

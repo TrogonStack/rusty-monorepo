@@ -1,5 +1,11 @@
-use super::*;
+#![cfg(feature = "test-support")]
+#![allow(clippy::unwrap_used)]
+
+use async_nats::{HeaderMap, Message};
+use bytes::Bytes;
 use futures_util::StreamExt;
+use trogon_nats::client::{FlushClient, PublishClient, QueueSubscribeClient, RequestClient, SubscribeClient};
+use trogon_nats::mocks::{AdvancedMockNatsClient, MockError, MockNatsClient};
 
 fn message(subject: &str, payload: &'static [u8]) -> Message {
     Message {

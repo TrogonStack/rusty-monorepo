@@ -1,15 +1,16 @@
-use async_nats::jetstream::{
-    context::{
-        ConsumerInfoError, ConsumerInfoErrorKind, CreateKeyValueError, CreateKeyValueErrorKind, CreateStreamError,
-        CreateStreamErrorKind, GetStreamError, GetStreamErrorKind, KeyValueError, KeyValueErrorKind, ObjectStoreError,
-        ObjectStoreErrorKind, PublishError, PublishErrorKind,
-    },
-    kv::{CreateError, CreateErrorKind, UpdateError, UpdateErrorKind},
-    stream::{ConsumerError, ConsumerErrorKind, ConsumerUpdateError, ConsumerUpdateErrorKind},
-    Error as JetStreamError,
-};
+#![cfg(feature = "jetstream")]
+#![allow(clippy::unwrap_used)]
 
-use super::{AlreadyExists, NotFound, WrongLastRevision, WrongLastSequence};
+use async_nats::jetstream::context::{
+    ConsumerInfoError, ConsumerInfoErrorKind, CreateKeyValueError, CreateKeyValueErrorKind, CreateStreamError,
+    CreateStreamErrorKind, GetStreamError, GetStreamErrorKind, KeyValueError, KeyValueErrorKind, ObjectStoreError,
+    ObjectStoreErrorKind, PublishError, PublishErrorKind,
+};
+use async_nats::jetstream::kv::{CreateError, CreateErrorKind, UpdateError, UpdateErrorKind};
+use async_nats::jetstream::stream::{ConsumerError, ConsumerErrorKind, ConsumerUpdateError, ConsumerUpdateErrorKind};
+use async_nats::jetstream::Error as JetStreamError;
+
+use trogon_nats::jetstream::errors::{AlreadyExists, NotFound, WrongLastRevision, WrongLastSequence};
 
 fn api_error(err_code: u64) -> JetStreamError {
     serde_json::from_value(serde_json::json!({

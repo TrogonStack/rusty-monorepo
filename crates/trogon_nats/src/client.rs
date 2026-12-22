@@ -155,6 +155,3 @@ impl FlushClient for async_nats::Client {
         async_nats::Client::flush(self).await
     }
 }
-
-#[cfg(test)]
-mod tests;

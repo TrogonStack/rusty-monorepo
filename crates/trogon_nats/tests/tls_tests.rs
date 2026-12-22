@@ -1,4 +1,6 @@
-use super::*;
+#![allow(clippy::unwrap_used)]
+
+use trogon_nats::{ClientCertificate, IncompleteClientCertificate, Location, NatsTls};
 
 fn client_cert() -> ClientCertificate {
     ClientCertificate {

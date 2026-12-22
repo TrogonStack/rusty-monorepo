@@ -72,6 +72,3 @@ pub enum TlsMisconfiguration {
     UnrecognizedDisabledValue(String),
     DisabledAlongside(&'static str),
 }
-
-#[cfg(test)]
-mod tests;

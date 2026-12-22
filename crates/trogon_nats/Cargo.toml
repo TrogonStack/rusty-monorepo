@@ -20,8 +20,7 @@ ring = ["async-nats/ring", "dep:rustls", "rustls/ring"]
 opentelemetry = ["dep:opentelemetry"]
 # Adds `trace::inject_current`, which injects the current `tracing` span.
 tracing-opentelemetry = ["opentelemetry", "dep:tracing-opentelemetry"]
-# JetStream, KV and object store helpers: `trogon_nats::jetstream` (error
-# classifiers, `ensure_stream`/`ensure_kv`/`ensure_object_store`, timeouts).
+# JetStream helpers: `trogon_nats::jetstream` (error classifiers, timeouts).
 jetstream = ["async-nats/jetstream", "async-nats/kv", "async-nats/object-store", "tokio/time"]
 # Mocks of the client traits (`trogon_nats::mocks`) and a real NATS server fixture
 # (`trogon_nats::test_support`). Not for production builds.
