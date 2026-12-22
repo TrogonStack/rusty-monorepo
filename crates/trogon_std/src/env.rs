@@ -15,18 +15,21 @@ pub trait ReadEnv {
 pub struct SystemEnv;
 
 impl ReadEnv for SystemEnv {
+    #[inline]
     fn var(&self, name: &str) -> Result<String, VarError> {
         std::env::var(name)
     }
 }
 
 impl<S: BuildHasher> ReadEnv for HashMap<String, String, S> {
+    #[inline]
     fn var(&self, name: &str) -> Result<String, VarError> {
         self.get(name).cloned().ok_or(VarError::NotPresent)
     }
 }
 
 impl<T: ReadEnv + ?Sized> ReadEnv for &T {
+    #[inline]
     fn var(&self, name: &str) -> Result<String, VarError> {
         (**self).var(name)
     }
@@ -42,16 +45,19 @@ pub struct InMemoryEnv {
 #[cfg(feature = "test-support")]
 impl InMemoryEnv {
     /// Creates an empty environment.
+    #[inline]
     pub fn new() -> Self {
         Self::default()
     }
 
     /// Sets an environment value.
+    #[inline]
     pub fn set(&mut self, name: impl Into<String>, value: impl Into<String>) {
         self.values.insert(name.into(), value.into());
     }
 
     /// Removes an environment value and returns the previous value, if any.
+    #[inline]
     pub fn remove(&mut self, name: &str) -> Option<String> {
         self.values.remove(name)
     }
@@ -59,6 +65,7 @@ impl InMemoryEnv {
 
 #[cfg(feature = "test-support")]
 impl ReadEnv for InMemoryEnv {
+    #[inline]
     fn var(&self, name: &str) -> Result<String, VarError> {
         self.values.get(name).cloned().ok_or(VarError::NotPresent)
     }
