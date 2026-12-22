@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use secrecy::ExposeSecret;
-use trogon_nats::{CredentialValue, Location, NKeySeed, SettingError};
+use trogon_nats::{CredentialValue, Location, SettingError};
 
 const TEST_SEED: &str = "SUAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 
@@ -220,90 +220,11 @@ fn debug_shows_references_by_name() {
 }
 
 #[test]
-fn nkey_seed_debug_redacts_inline_seeds_and_paths() {
-    let seed = TEST_SEED.to_owned();
-    let mistyped = format!("{seed}X");
-    let inline = format!("{:?}", NKeySeed::parse(&seed).unwrap());
-    let file = format!("{:?}", NKeySeed::parse(&mistyped).unwrap());
-
-    assert!(!inline.contains(&seed));
-    assert!(inline.contains("<redacted>"));
-    assert!(!file.contains(&seed));
-    assert!(file.contains("<redacted>"));
-}
-
-#[test]
 fn missing_companion_names_the_other_setting() {
     assert_eq!(
         SettingError::MissingCompanion("NATS_KEY").to_string(),
         "must be set together with NATS_KEY"
     );
-}
-
-#[test]
-fn nkey_seed_path_ignores_surrounding_whitespace() {
-    let seed = NKeySeed::parse(" /run/user.nk\n").unwrap();
-
-    assert!(matches!(seed, NKeySeed::File(Location::Path(ref path)) if path == Path::new("/run/user.nk")));
-}
-
-#[test]
-fn nkey_seed_env_scheme_names_a_variable() {
-    assert!(matches!(
-        NKeySeed::parse("env://NATS_NKEY_SEED"),
-        Some(NKeySeed::Env(ref name)) if name == "NATS_NKEY_SEED"
-    ));
-}
-
-#[test]
-fn nkey_seed_debug_shows_env_references_by_name() {
-    assert_eq!(
-        format!("{:?}", NKeySeed::parse("env://NATS_NKEY_SEED").unwrap()),
-        r#"Env("NATS_NKEY_SEED")"#
-    );
-}
-
-#[tokio::test]
-async fn nkey_seed_resolve_env_reads_the_named_variable() {
-    let seed = TEST_SEED.to_owned();
-    let env = env_with(&[("NATS_NKEY_SEED", &format!(" {seed}\n"))]);
-
-    let resolved = NKeySeed::parse("env://NATS_NKEY_SEED").unwrap().resolve(&env).await;
-
-    assert_eq!(resolved.unwrap(), seed);
-}
-
-#[tokio::test]
-async fn nkey_seed_resolve_unset_env_fails() {
-    let err = NKeySeed::parse("env://MISSING")
-        .unwrap()
-        .resolve(&HashMap::new())
-        .await
-        .unwrap_err();
-
-    assert!(matches!(err, SettingError::EnvUnset { ref name, .. } if name == "MISSING"));
-}
-
-#[tokio::test]
-async fn nkey_seed_resolve_env_rejects_a_malformed_seed() {
-    let env = env_with(&[("NATS_NKEY_SEED", "SUNOTAVALIDSEED")]);
-
-    let err = NKeySeed::parse("env://NATS_NKEY_SEED")
-        .unwrap()
-        .resolve(&env)
-        .await
-        .unwrap_err();
-
-    assert!(matches!(err, SettingError::InvalidSeed(_)));
-}
-
-#[test]
-fn nkey_seed_shaped_values_are_inline_and_others_are_paths() {
-    let seed = TEST_SEED.to_owned();
-
-    assert!(matches!(NKeySeed::parse(&seed), Some(NKeySeed::Inline(_))));
-    assert!(matches!(NKeySeed::parse("SUNOTAVALIDSEED"), Some(NKeySeed::File(_))));
-    assert!(NKeySeed::parse("").is_none());
 }
 
 #[test]

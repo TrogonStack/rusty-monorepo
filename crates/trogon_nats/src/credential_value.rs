@@ -46,6 +46,13 @@ pub enum SettingError {
     SigningUnsupported,
     #[error("the servers carry different credentials, so none can be chosen")]
     ConflictingUserinfo,
+    /// A second token: the other one is already in use as a token.
+    #[error("is a second token, because {0} without a password is already used as one")]
+    SecondToken(&'static str),
+    /// A standard connection variable this crate cannot honor. Connecting fails
+    /// instead of ignoring it and reaching a different server than intended.
+    #[error("is not supported by this client; unset it")]
+    UnsupportedVariable,
 }
 
 fn split_scheme(raw: &str) -> Option<(&str, &str)> {
@@ -121,58 +128,6 @@ impl Location {
             .ok_or(SettingError::NoSeedFound)?;
         validate_seed(seed)?;
         Ok(seed.to_owned())
-    }
-}
-
-/// An NKey seed given inline, as a seed file location, or as an `env://NAME`
-/// reference to the variable holding it. A value that parses as a seed is used
-/// inline; any other value that is not an `env://` reference is a bare or
-/// `file://` path, which is how the `nats` CLI reads `NATS_NKEY`.
-#[derive(Clone)]
-pub enum NKeySeed {
-    Inline(SecretString),
-    File(Location),
-    Env(String),
-}
-
-impl NKeySeed {
-    /// Returns `None` for an empty value. Whether a value counts as an inline
-    /// seed is decided by [`validate_seed`]'s rules for the enabled features.
-    pub fn parse(raw: &str) -> Option<Self> {
-        let trimmed = raw.trim();
-        if validate_seed(trimmed).is_ok() {
-            return Some(Self::Inline(SecretString::from(trimmed)));
-        }
-        match split_scheme(trimmed) {
-            Some((scheme, name)) if scheme.eq_ignore_ascii_case("env") => Some(Self::Env(name.to_owned())),
-            _ => Location::parse(trimmed).map(Self::File),
-        }
-    }
-
-    pub async fn resolve(&self, env: &impl ReadEnv) -> Result<String, SettingError> {
-        match self {
-            Self::Inline(seed) => Ok(seed.expose_secret().to_owned()),
-            Self::File(location) => location.read_seed().await,
-            Self::Env(name) => {
-                let value = env.var(name).map_err(|source| SettingError::EnvUnset {
-                    name: name.clone(),
-                    source,
-                })?;
-                let seed = value.trim();
-                validate_seed(seed)?;
-                Ok(seed.to_owned())
-            }
-        }
-    }
-}
-
-impl fmt::Debug for NKeySeed {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Inline(_) => f.debug_tuple("Inline").field(&"<redacted>").finish(),
-            Self::File(_) => f.debug_tuple("File").field(&"<redacted>").finish(),
-            Self::Env(name) => f.debug_tuple("Env").field(name).finish(),
-        }
     }
 }
 

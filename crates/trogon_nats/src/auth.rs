@@ -1,69 +1,68 @@
-use std::fmt;
-
 use secrecy::SecretString;
 
-use crate::credential_value::{CredentialValue, Location, NKeySeed};
+use crate::auth_misconfiguration::AuthMisconfiguration;
+use crate::constants::{ENV_NATS_TOKEN, ENV_NATS_USER};
+use crate::credential_value::CredentialValue;
+use crate::identity::NatsIdentity;
 use crate::tls::{NatsTls, TlsMisconfiguration};
+use crate::token::NatsToken;
+use crate::unsupported::UnsupportedVariable;
 use crate::url::{decode, strip_userinfo, ConflictingUrlCredentials};
 
-/// NATS authentication method, chosen exclusively; see
-/// [`NatsSettings`](crate::settings::NatsSettings) for the precedence.
-///
-/// `Credentials`, `NKey`, and `Jwt` resolve from settings, but connecting with
-/// them fails with [`SettingError::SigningUnsupported`](crate::SettingError::SigningUnsupported)
-/// until NKey signing is supported.
-#[derive(Clone)]
-pub enum NatsAuth {
-    Credentials(Location),
-    NKey(NKeySeed),
-    UserPassword {
-        user: String,
-        password: CredentialValue,
-    },
-    Jwt {
-        jwt: CredentialValue,
-        seed: Option<CredentialValue>,
-    },
-    Token(CredentialValue),
-    None,
-}
-
-/// Secret-bearing values are redacted by their own `Debug`.
-impl fmt::Debug for NatsAuth {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Credentials(location) => f.debug_tuple("Credentials").field(location).finish(),
-            Self::NKey(location) => f.debug_tuple("NKey").field(location).finish(),
-            Self::UserPassword { user, password } => f
-                .debug_struct("UserPassword")
-                .field("user", user)
-                .field("password", password)
-                .finish(),
-            Self::Jwt { jwt, seed } => f.debug_struct("Jwt").field("jwt", jwt).field("seed", seed).finish(),
-            Self::Token(token) => f.debug_tuple("Token").field(token).finish(),
-            Self::None => f.write_str("None"),
-        }
-    }
+/// NATS authentication: one identity, plus a token that may accompany any of
+/// them or stand alone. There is at most one token, so two tokens cannot be
+/// represented.
+#[derive(Debug, Clone, Default)]
+pub struct NatsAuth {
+    pub identity: NatsIdentity,
+    pub token: Option<NatsToken>,
 }
 
 impl NatsAuth {
+    /// No identity and no token.
+    pub fn none() -> Self {
+        Self::default()
+    }
+
+    /// A token by itself. Give a caller's token as
+    /// [`CredentialValue::Literal`] so it is never read as a reference.
+    pub fn token(value: CredentialValue) -> Self {
+        Self::none().with_token(value)
+    }
+
+    /// Adds `value` as the token sent with the identity.
+    pub fn with_token(mut self, value: CredentialValue) -> Self {
+        self.token = Some(NatsToken {
+            value,
+            setting: ENV_NATS_TOKEN,
+        });
+        self
+    }
+
+    pub fn is_none(&self) -> bool {
+        matches!(self.identity, NatsIdentity::None) && self.token.is_none()
+    }
+
     /// A short name for logs and spans. It never contains a secret.
-    pub fn description(&self) -> &'static str {
-        match self {
-            Self::Credentials(_) => "credentials file",
-            Self::NKey(_) => "NKey",
-            Self::UserPassword { .. } => "user/password",
-            Self::Jwt { seed: Some(_), .. } => "JWT",
-            Self::Jwt { seed: None, .. } => "JWT without signature",
-            Self::Token(_) => "token",
-            Self::None => "none",
+    pub fn description(&self) -> String {
+        match (&self.identity, &self.token) {
+            (NatsIdentity::None, None) => "none".to_owned(),
+            (NatsIdentity::None, Some(_)) => "token".to_owned(),
+            (identity, None) => identity.description().to_owned(),
+            (identity, Some(_)) => format!("{} and token", identity.description()),
         }
     }
 }
 
-/// Everything needed to connect. `tls` and `url_credentials` keep a
-/// misconfiguration as it was read, so [`connect`](crate::connect()),
-/// [`connect_once`](crate::connect_once()) and
+impl From<NatsIdentity> for NatsAuth {
+    fn from(identity: NatsIdentity) -> Self {
+        Self { identity, token: None }
+    }
+}
+
+/// Everything needed to connect. `auth`, `tls`, `url_credentials` and
+/// `unsupported` keep a misconfiguration as it was read, so
+/// [`connect`](crate::connect()), [`connect_once`](crate::connect_once()) and
 /// [`connect_options`](crate::connect_options()) report it instead of
 /// connecting some other way.
 #[derive(Debug, Clone)]
@@ -71,22 +70,32 @@ pub struct NatsConfig {
     /// Server addresses. Constructors strip `user:password@` userinfo from
     /// them, because async-nats would ignore it.
     pub servers: Vec<String>,
-    pub auth: NatsAuth,
+    pub auth: Result<NatsAuth, AuthMisconfiguration>,
     pub tls: Result<NatsTls, TlsMisconfiguration>,
     /// An error when `auth` came from server URLs that carry different userinfo.
     pub url_credentials: Result<(), ConflictingUrlCredentials>,
+    /// An error when a variable this crate cannot honor was set.
+    pub unsupported: Result<(), UnsupportedVariable>,
 }
 
 impl NatsConfig {
     /// Builds a config from `servers` and `auth`. Userinfo in a server URL
     /// (`nats://user:pass@host`, `nats://token@host`) is removed from the
     /// address and used as authentication only when `auth` is
-    /// [`NatsAuth::None`]; an explicit `auth` always wins.
+    /// [`NatsAuth::none`]; an explicit `auth` always wins.
     pub fn new(servers: Vec<String>, auth: NatsAuth) -> Self {
+        Self::resolved(servers, Ok(auth))
+    }
+
+    /// Like [`new`](Self::new), but a failed `auth` is kept as the error and
+    /// never replaced by URL userinfo.
+    pub(crate) fn resolved(servers: Vec<String>, auth: Result<NatsAuth, AuthMisconfiguration>) -> Self {
         let (servers, from_url) = strip_userinfo(servers);
         let (auth, url_credentials) = match (auth, from_url) {
-            (NatsAuth::None, Ok(Some(userinfo))) => (auth_from_userinfo(&userinfo).unwrap_or(NatsAuth::None), Ok(())),
-            (NatsAuth::None, Err(conflict)) => (NatsAuth::None, Err(conflict)),
+            (Ok(auth), Ok(Some(userinfo))) if auth.is_none() => {
+                (Ok(auth_from_userinfo(&userinfo).unwrap_or(auth)), Ok(()))
+            }
+            (Ok(auth), Err(conflict)) if auth.is_none() => (Ok(auth), Err(conflict)),
             (auth, _) => (auth, Ok(())),
         };
         Self {
@@ -94,20 +103,28 @@ impl NatsConfig {
             auth,
             tls: Ok(NatsTls::default()),
             url_credentials,
+            unsupported: Ok(()),
         }
     }
 
     pub fn from_url(url: impl Into<String>) -> Self {
-        Self::new(vec![url.into()], NatsAuth::None)
+        Self::new(vec![url.into()], NatsAuth::none())
     }
 
     pub fn with_tls(mut self, tls: NatsTls) -> Self {
         self.tls = Ok(tls);
         self
     }
+
+    /// A short name for logs and spans, never containing a secret.
+    pub fn auth_description(&self) -> String {
+        self.auth
+            .as_ref()
+            .map_or_else(|_| "invalid".to_owned(), NatsAuth::description)
+    }
 }
 
-/// A user and password become [`NatsAuth::UserPassword`]; a user alone is a
+/// A user and password become [`NatsIdentity::UserPassword`]; a user alone is a
 /// token, as the `nats` CLI reads `NATS_USER`. An empty user or password counts
 /// as unset. Both are percent-decoded and kept as literals, never as references.
 fn auth_from_userinfo(userinfo: &str) -> Option<NatsAuth> {
@@ -118,11 +135,17 @@ fn auth_from_userinfo(userinfo: &str) -> Option<NatsAuth> {
     }
     let password = decode(password);
     Some(if password.is_empty() {
-        NatsAuth::Token(CredentialValue::Literal(SecretString::from(user)))
+        NatsAuth {
+            identity: NatsIdentity::None,
+            token: Some(NatsToken {
+                value: CredentialValue::Literal(SecretString::from(user)),
+                setting: ENV_NATS_USER,
+            }),
+        }
     } else {
-        NatsAuth::UserPassword {
+        NatsAuth::from(NatsIdentity::UserPassword {
             user,
             password: CredentialValue::Literal(SecretString::from(password)),
-        }
+        })
     })
 }

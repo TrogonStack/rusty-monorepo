@@ -5,10 +5,9 @@ use std::time::Duration;
 
 use trogon_nats::{
     connect, connect_once_with, connect_options, connect_or_fail, connect_with, redact_server_userinfo,
-    ClientCertificate, ConnectError, CredentialValue, Location, NKeySeed, NatsAuth, NatsConfig, NatsTls, SettingError,
+    ClientCertificate, ConnectError, CredentialValue, Location, NatsAuth, NatsConfig, NatsIdentity, NatsTls,
+    SettingError,
 };
-
-const TEST_SEED: &str = "SUAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 
 const REFUSING_SERVER: &str = "127.0.0.1:1";
 
@@ -16,8 +15,8 @@ fn env_with(pairs: &[(&str, &str)]) -> HashMap<String, String> {
     pairs.iter().map(|&(k, v)| (k.to_owned(), v.to_owned())).collect()
 }
 
-fn config_with(auth: NatsAuth) -> NatsConfig {
-    NatsConfig::new(vec!["nats://127.0.0.1:4222".to_string()], auth)
+fn config_with(auth: impl Into<NatsAuth>) -> NatsConfig {
+    NatsConfig::new(vec!["nats://127.0.0.1:4222".to_string()], auth.into())
 }
 
 fn value(raw: &str) -> CredentialValue {
@@ -46,13 +45,15 @@ fn connect_error_display_invalid_credentials() {
 #[tokio::test]
 async fn options_accept_plain_auth_methods() {
     let env = HashMap::new();
+    let user_password = NatsIdentity::UserPassword {
+        user: "u".into(),
+        password: value("p"),
+    };
     for auth in [
-        NatsAuth::None,
-        NatsAuth::UserPassword {
-            user: "u".into(),
-            password: value("p"),
-        },
-        NatsAuth::Token(value("tok")),
+        NatsAuth::none(),
+        NatsAuth::from(user_password.clone()),
+        NatsAuth::token(value("tok")),
+        NatsAuth::from(user_password).with_token(value("tok")),
     ] {
         connect_options(&config_with(auth), &env).await.unwrap();
     }
@@ -60,19 +61,21 @@ async fn options_accept_plain_auth_methods() {
 
 #[tokio::test]
 async fn signed_auth_fails_instead_of_connecting_unauthenticated() {
-    let seed = TEST_SEED.to_owned();
     let cases = [
-        (NatsAuth::Credentials(Location::Path("/c.creds".into())), "NATS_CREDS"),
-        (NatsAuth::NKey(NKeySeed::parse(&seed).unwrap()), "NATS_NKEY"),
         (
-            NatsAuth::Jwt {
+            NatsIdentity::Credentials(Location::Path("/c.creds".into())),
+            "NATS_CREDS",
+        ),
+        (NatsIdentity::NKey(Location::Path("/n.seed".into())), "NATS_NKEY"),
+        (
+            NatsIdentity::Jwt {
                 jwt: value("jwt"),
                 seed: Some(value("seed")),
             },
             "NATS_JWT",
         ),
         (
-            NatsAuth::Jwt {
+            NatsIdentity::Jwt {
                 jwt: value("jwt"),
                 seed: None,
             },
@@ -80,8 +83,8 @@ async fn signed_auth_fails_instead_of_connecting_unauthenticated() {
         ),
     ];
 
-    for (auth, expected) in cases {
-        let config = config_with(auth);
+    for (identity, expected) in cases {
+        let config = config_with(identity);
         let options = connect_options(&config, &HashMap::new()).await.unwrap_err();
         let connecting = connect(&config, Duration::from_millis(100)).await.unwrap_err();
 
@@ -100,7 +103,7 @@ async fn signed_auth_fails_instead_of_connecting_unauthenticated() {
 
 #[tokio::test]
 async fn options_reject_unsupported_secret_scheme() {
-    let config = config_with(NatsAuth::Token(value("op://vault/item/field")));
+    let config = config_with(NatsAuth::token(value("op://vault/item/field")));
 
     let err = connect_options(&config, &HashMap::new()).await.unwrap_err();
 
@@ -114,13 +117,26 @@ async fn options_reject_unsupported_secret_scheme() {
 }
 
 #[tokio::test]
+async fn a_user_as_a_token_names_nats_user_when_it_cannot_resolve() {
+    let err = options_error(&[("NATS_USER", "env://MISSING")]).await;
+
+    assert!(matches!(
+        err,
+        ConnectError::InvalidSetting {
+            setting: "NATS_USER",
+            error: SettingError::EnvUnset { .. }
+        }
+    ));
+}
+
+#[tokio::test]
 async fn options_resolve_references_against_the_given_env() {
     let env = env_with(&[("TOKEN", "from-map")]);
 
-    connect_options(&config_with(NatsAuth::Token(value("env://TOKEN"))), &env)
+    connect_options(&config_with(NatsAuth::token(value("env://TOKEN"))), &env)
         .await
         .unwrap();
-    let err = connect_options(&config_with(NatsAuth::Token(value("env://MISSING"))), &env)
+    let err = connect_options(&config_with(NatsAuth::token(value("env://MISSING"))), &env)
         .await
         .unwrap_err();
 
@@ -153,7 +169,7 @@ async fn options_apply_tls_settings() {
     };
 
     for tls in [with_ca, cert_only, NatsTls::Disabled] {
-        connect_options(&config_with(NatsAuth::None).with_tls(tls), &env)
+        connect_options(&config_with(NatsAuth::none()).with_tls(tls), &env)
             .await
             .unwrap();
     }
@@ -176,7 +192,7 @@ async fn options_reject_unsupported_tls_schemes() {
     };
 
     for (tls, expected) in [(ca, "NATS_CA"), (cert, "NATS_CERT"), (key, "NATS_KEY")] {
-        let err = connect_options(&config_with(NatsAuth::None).with_tls(tls), &env)
+        let err = connect_options(&config_with(NatsAuth::none()).with_tls(tls), &env)
             .await
             .unwrap_err();
         assert!(
@@ -246,7 +262,7 @@ async fn connect_reports_conflicting_url_credentials() {
 
 #[tokio::test]
 async fn no_servers_is_reported() {
-    let config = NatsConfig::new(Vec::new(), NatsAuth::None);
+    let config = NatsConfig::new(Vec::new(), NatsAuth::none());
 
     assert!(matches!(
         connect_options(&config, &HashMap::new()).await.unwrap_err(),
@@ -262,7 +278,7 @@ async fn no_servers_is_reported() {
 async fn an_unreachable_server_fails_connect_or_fail_without_naming_it() {
     let config = NatsConfig::new(
         vec![format!("nats://user:redaction-test-secret@{REFUSING_SERVER}")],
-        NatsAuth::None,
+        NatsAuth::none(),
     )
     .with_tls(NatsTls::Disabled);
 
@@ -277,10 +293,11 @@ async fn an_unreachable_server_fails_connect_or_fail_without_naming_it() {
 
 #[tokio::test]
 async fn connect_once_fails_with_the_given_auth_and_customizer_runs() {
-    let config = NatsConfig::new(vec![format!("nats://{REFUSING_SERVER}")], NatsAuth::None).with_tls(NatsTls::Disabled);
+    let config =
+        NatsConfig::new(vec![format!("nats://{REFUSING_SERVER}")], NatsAuth::none()).with_tls(NatsTls::Disabled);
     let called = std::sync::atomic::AtomicBool::new(false);
 
-    let err = connect_once_with(&config, NatsAuth::Token(value("tok")), Duration::from_secs(1), |opts| {
+    let err = connect_once_with(&config, NatsAuth::token(value("tok")), Duration::from_secs(1), |opts| {
         called.store(true, std::sync::atomic::Ordering::SeqCst);
         opts.name("test-client")
     })
@@ -296,7 +313,8 @@ async fn connect_once_fails_with_the_given_auth_and_customizer_runs() {
 
 #[tokio::test]
 async fn connect_with_applies_the_customizer_after_the_defaults() {
-    let config = NatsConfig::new(vec![format!("nats://{REFUSING_SERVER}")], NatsAuth::None).with_tls(NatsTls::Disabled);
+    let config =
+        NatsConfig::new(vec![format!("nats://{REFUSING_SERVER}")], NatsAuth::none()).with_tls(NatsTls::Disabled);
     let called = std::sync::atomic::AtomicBool::new(false);
 
     // Returns before any server answers, so an unreachable server still yields a client.
@@ -360,7 +378,7 @@ async fn options_reject_unreadable_tls_files_before_dialing() {
     ];
 
     for (tls, expected) in cases {
-        let err = connect_options(&config_with(NatsAuth::None).with_tls(tls), &HashMap::new())
+        let err = connect_options(&config_with(NatsAuth::none()).with_tls(tls), &HashMap::new())
             .await
             .unwrap_err();
         assert!(
@@ -372,7 +390,7 @@ async fn options_reject_unreadable_tls_files_before_dialing() {
 
 #[tokio::test]
 async fn connection_failed_redacts_server_credentials() {
-    let config = NatsConfig::new(vec!["nats://user:hunter2@127.0.0.1:1".to_string()], NatsAuth::None)
+    let config = NatsConfig::new(vec!["nats://user:hunter2@127.0.0.1:1".to_string()], NatsAuth::none())
         .with_tls(NatsTls::Disabled);
 
     let err = connect_or_fail(&config, Duration::from_millis(200)).await.unwrap_err();

@@ -3,9 +3,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use trogon_nats::{CredentialValue, Location, NKeySeed, NatsAuth, NatsConfig, NatsTls};
-
-const TEST_SEED: &str = "SUAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+use trogon_nats::{CredentialValue, Location, NatsAuth, NatsConfig, NatsIdentity, NatsTls};
 
 fn env_with(pairs: &[(&str, &str)]) -> HashMap<String, String> {
     pairs.iter().map(|&(k, v)| (k.to_owned(), v.to_owned())).collect()
@@ -24,9 +22,11 @@ fn from_env_delegates_to_settings() {
     ]);
 
     let config = NatsConfig::from_env(&env);
+    let auth = config.auth.unwrap();
 
     assert_eq!(config.servers, vec!["a:4222", "b:4222"]);
-    assert!(matches!(config.auth, NatsAuth::Credentials(_)));
+    assert!(matches!(auth.identity, NatsIdentity::Credentials(_)));
+    assert!(auth.token.is_some());
 }
 
 #[test]
@@ -34,7 +34,7 @@ fn from_url_convenience() {
     let config = NatsConfig::from_url("nats://custom:4222");
 
     assert_eq!(config.servers, vec!["nats://custom:4222"]);
-    assert!(matches!(config.auth, NatsAuth::None));
+    assert!(config.auth.unwrap().is_none());
     assert_eq!(config.tls, Ok(NatsTls::default()));
 }
 
@@ -54,50 +54,64 @@ fn with_tls_attaches_tls() {
 
 #[test]
 fn description_matches_variant() {
+    let described = |identity: NatsIdentity| NatsAuth::from(identity).description();
+
     assert_eq!(
-        NatsAuth::Credentials(Location::Path("/a".into())).description(),
+        described(NatsIdentity::Credentials(Location::Path("/a".into()))),
         "credentials file"
     );
+    assert_eq!(described(NatsIdentity::NKey(Location::Path("/k".into()))), "NKey");
+    assert_eq!(NatsAuth::token(value("t")).description(), "token");
     assert_eq!(
-        NatsAuth::NKey(NKeySeed::File(Location::Path("/k".into()))).description(),
-        "NKey"
-    );
-    assert_eq!(NatsAuth::Token(value("t")).description(), "token");
-    assert_eq!(
-        NatsAuth::UserPassword {
+        described(NatsIdentity::UserPassword {
             user: "u".into(),
             password: value("p")
-        }
-        .description(),
+        }),
         "user/password"
     );
     assert_eq!(
-        NatsAuth::Jwt {
+        described(NatsIdentity::Jwt {
             jwt: value("j"),
             seed: Some(value("s"))
-        }
-        .description(),
+        }),
         "JWT"
     );
     assert_eq!(
-        NatsAuth::Jwt {
+        described(NatsIdentity::Jwt {
             jwt: value("j"),
             seed: None
-        }
-        .description(),
+        }),
         "JWT without signature"
     );
-    assert_eq!(NatsAuth::None.description(), "none");
+    assert_eq!(NatsAuth::none().description(), "none");
+}
+
+#[test]
+fn description_names_a_token_next_to_an_identity() {
+    let auth = NatsAuth::from(NatsIdentity::UserPassword {
+        user: "u".into(),
+        password: value("p"),
+    })
+    .with_token(value("t"));
+
+    assert_eq!(auth.description(), "user/password and token");
+}
+
+#[test]
+fn config_describes_a_failed_auth_without_naming_a_value() {
+    let config = NatsConfig::from_env(&env_with(&[("NATS_SEED", "the-seed")]));
+
+    assert_eq!(config.auth_description(), "invalid");
 }
 
 #[test]
 fn debug_redacts_secrets() {
     let user_password = format!(
         "{:?}",
-        NatsAuth::UserPassword {
+        NatsAuth::from(NatsIdentity::UserPassword {
             user: "alice".into(),
             password: value("super-secret-password"),
-        }
+        })
     );
     assert!(user_password.contains("alice"));
     assert!(!user_password.contains("super-secret-password"));
@@ -105,38 +119,34 @@ fn debug_redacts_secrets() {
 
     let jwt = format!(
         "{:?}",
-        NatsAuth::Jwt {
+        NatsAuth::from(NatsIdentity::Jwt {
             jwt: value("super-secret-jwt"),
             seed: Some(value("super-secret-seed")),
-        }
+        })
     );
     assert!(!jwt.contains("super-secret-jwt"));
     assert!(!jwt.contains("super-secret-seed"));
 
-    let token = format!("{:?}", NatsAuth::Token(value("super-secret-token")));
+    let token = format!("{:?}", NatsAuth::token(value("super-secret-token")));
     assert!(!token.contains("super-secret-token"));
-
-    let seed = TEST_SEED.to_owned();
-    let nkey = format!("{:?}", NatsAuth::NKey(NKeySeed::parse(&seed).unwrap()));
-    assert!(!nkey.contains(&seed));
 }
 
 #[test]
 fn debug_shows_non_secret_variants() {
     let creds = format!(
         "{:?}",
-        NatsAuth::Credentials(Location::Path(PathBuf::from("/etc/nats/app.creds")))
+        NatsIdentity::Credentials(Location::Path(PathBuf::from("/etc/nats/app.creds")))
     );
     assert!(creds.contains("/etc/nats/app.creds"));
-    assert_eq!(format!("{:?}", NatsAuth::None), "None");
+    assert_eq!(format!("{:?}", NatsIdentity::None), "None");
 }
 
 #[test]
 fn explicit_auth_wins_over_url_userinfo() {
-    let config = NatsConfig::new(vec!["nats://alice:pw@host:4222".into()], NatsAuth::Token(value("tok")));
+    let config = NatsConfig::new(vec!["nats://alice:pw@host:4222".into()], NatsAuth::token(value("tok")));
 
     assert_eq!(config.servers, vec!["nats://host:4222"]);
-    assert!(matches!(config.auth, NatsAuth::Token(_)));
+    assert!(config.auth.unwrap().token.is_some());
     assert_eq!(config.url_credentials, Ok(()));
 }
 
@@ -144,7 +154,7 @@ fn explicit_auth_wins_over_url_userinfo() {
 fn explicit_auth_ignores_conflicting_url_userinfo() {
     let config = NatsConfig::new(
         vec!["nats://a:1@h1:4222".into(), "nats://b:2@h2:4222".into()],
-        NatsAuth::Token(value("tok")),
+        NatsAuth::token(value("tok")),
     );
 
     assert_eq!(config.url_credentials, Ok(()));
@@ -155,5 +165,5 @@ fn from_url_uses_userinfo() {
     let config = NatsConfig::from_url("nats://alice:pw@host:4222");
 
     assert_eq!(config.servers, vec!["nats://host:4222"]);
-    assert!(matches!(config.auth, NatsAuth::UserPassword { ref user, .. } if user == "alice"));
+    assert!(matches!(config.auth.unwrap().identity, NatsIdentity::UserPassword { ref user, .. } if user == "alice"));
 }

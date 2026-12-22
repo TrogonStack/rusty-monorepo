@@ -1,34 +1,52 @@
 use secrecy::{ExposeSecret, SecretString};
 
 use crate::auth::{NatsAuth, NatsConfig};
+use crate::auth_misconfiguration::AuthMisconfiguration;
 use crate::connect::redact_server_userinfo;
 use crate::constants::{
-    DEFAULT_NATS_URL, ENV_NATS_CA, ENV_NATS_CERT, ENV_NATS_CREDS, ENV_NATS_JWT, ENV_NATS_KEY, ENV_NATS_NKEY,
-    ENV_NATS_PASSWORD, ENV_NATS_SEED, ENV_NATS_TLS_DISABLED, ENV_NATS_TOKEN, ENV_NATS_URL, ENV_NATS_USER,
-    TLS_DISABLED_VALUES,
+    DEFAULT_NATS_URL, ENV_NATS_CA, ENV_NATS_CERT, ENV_NATS_CONTEXT, ENV_NATS_CREDS, ENV_NATS_JWT, ENV_NATS_KEY,
+    ENV_NATS_NKEY, ENV_NATS_PASSWORD, ENV_NATS_SEED, ENV_NATS_SOCKS_PROXY, ENV_NATS_TLS_DISABLED, ENV_NATS_TOKEN,
+    ENV_NATS_URL, ENV_NATS_USER, TLS_DISABLED_VALUES,
 };
-use crate::credential_value::{CredentialValue, Location, NKeySeed};
+use crate::credential_value::{CredentialValue, Location};
 use crate::env::ReadEnv;
+use crate::identity::NatsIdentity;
 use crate::tls::{ClientCertificate, IncompleteClientCertificate, NatsTls, TlsMisconfiguration};
+use crate::token::NatsToken;
+use crate::unsupported::UnsupportedVariable;
 
 /// Raw, unparsed connection inputs. Every source (environment, CLI flags,
 /// config files) fills this in, and [`resolve`](Self::resolve) is the single
 /// place that decides which authentication method wins.
 ///
-/// Values are read the way the `nats` CLI reads them, and the precedence is:
-/// 1. `creds`
-/// 2. `nkey`
-/// 3. `user` + `password`
-/// 4. `token`, or `user` when it is set without a `password`
-/// 5. `jwt` (signed with `seed` when present)
-/// 6. userinfo in the server URLs (`user:password@host` or `token@host`)
+/// This implements the resolver of NATS ADR-64 (NATS Client Connection
+/// Environment Variables). [`from_env`](Self::from_env) is the explicit opt-in
+/// step, and values an application sets on a field itself are used as given,
+/// ahead of anything read from the environment.
 ///
-/// TLS is always on. Only `NATS_TLS_DISABLED` turns it off, and
-/// [`resolve`](Self::resolve) reads that variable from the environment it is
-/// given rather than from a field, so no CLI flag or config file can disable
-/// TLS.
+/// One identity is selected, the first present of:
+/// 1. `user` with `password`, or `user` alone as a token
+/// 2. `creds`
+/// 3. `nkey` (a seed file location, never an inline seed)
+/// 4. `jwt` with `seed`
+/// 5. `jwt` alone, as a bearer JWT
 ///
-/// Empty values count as unset.
+/// `token` accompanies whichever identity is selected, or is used by itself
+/// when there is none. `user` alone is already a token, so `token` next to it
+/// is two tokens and an error. `seed` without `jwt` is an error, and a
+/// malformed selected identity never falls back to another one. Userinfo in
+/// the server URLs (`user:password@host` or `token@host`) is the last resort,
+/// used only when nothing above is set.
+///
+/// `context` and `socks_proxy` (`NATS_CONTEXT`, `NATS_SOCKS_PROXY`) are not
+/// supported, so setting either is an error.
+///
+/// TLS is always on, which extends the ADR. Only `NATS_TLS_DISABLED` turns it
+/// off, and [`resolve`](Self::resolve) reads that variable from the environment
+/// it is given rather than from a field, so no CLI flag or config file can
+/// disable TLS.
+///
+/// Empty values count as unset. Errors name the variable and never its value.
 #[derive(Clone, Default)]
 pub struct NatsSettings {
     pub url: Option<String>,
@@ -36,12 +54,17 @@ pub struct NatsSettings {
     pub password: Option<SecretString>,
     pub token: Option<SecretString>,
     pub creds: Option<String>,
-    pub nkey: Option<SecretString>,
+    /// An NKey seed file location.
+    pub nkey: Option<String>,
     pub jwt: Option<SecretString>,
     pub seed: Option<SecretString>,
     pub cert: Option<String>,
     pub key: Option<String>,
     pub ca: Option<String>,
+    /// Unsupported: setting it makes resolution fail when connecting.
+    pub context: Option<String>,
+    /// Unsupported: setting it makes resolution fail when connecting.
+    pub socks_proxy: Option<String>,
 }
 
 /// `url` can carry userinfo and `user` alone is used as a token, so both are
@@ -61,12 +84,14 @@ impl std::fmt::Debug for NatsSettings {
             .field("password", &redacted(self.password.is_some()))
             .field("token", &redacted(self.token.is_some()))
             .field("creds", &self.creds)
-            .field("nkey", &redacted(self.nkey.is_some()))
+            .field("nkey", &self.nkey)
             .field("jwt", &redacted(self.jwt.is_some()))
             .field("seed", &redacted(self.seed.is_some()))
             .field("cert", &self.cert)
             .field("key", &self.key)
             .field("ca", &self.ca)
+            .field("context", &self.context)
+            .field("socks_proxy", &redacted(self.socks_proxy.is_some()))
             .finish()
     }
 }
@@ -76,7 +101,10 @@ fn non_empty(value: &Option<String>) -> Option<&str> {
 }
 
 fn secret(value: &Option<SecretString>) -> Option<&str> {
-    value.as_ref().map(|value| value.expose_secret())
+    value
+        .as_ref()
+        .map(|value| value.expose_secret())
+        .filter(|value| !value.is_empty())
 }
 
 fn location(value: &Option<String>) -> Option<Location> {
@@ -95,73 +123,93 @@ impl NatsSettings {
             password: read_secret(ENV_NATS_PASSWORD),
             token: read_secret(ENV_NATS_TOKEN),
             creds: read(ENV_NATS_CREDS),
-            nkey: read_secret(ENV_NATS_NKEY),
+            nkey: read(ENV_NATS_NKEY),
             jwt: read_secret(ENV_NATS_JWT),
             seed: read_secret(ENV_NATS_SEED),
             cert: read(ENV_NATS_CERT),
             key: read(ENV_NATS_KEY),
             ca: read(ENV_NATS_CA),
+            context: read(ENV_NATS_CONTEXT),
+            socks_proxy: read(ENV_NATS_SOCKS_PROXY),
         }
     }
 
     /// Decides authentication, servers and TLS. `env` is read only for
-    /// `NATS_TLS_DISABLED`.
+    /// `NATS_TLS_DISABLED`. A setting that cannot be honored is kept in the
+    /// returned config, as for TLS, and reported when connecting.
     pub fn resolve(&self, env: &impl ReadEnv) -> NatsConfig {
-        let user = non_empty(&self.user);
-        let password = secret(&self.password);
-
-        let auth = non_empty(&self.creds)
-            .and_then(Location::parse)
-            .map(NatsAuth::Credentials)
-            .or_else(|| secret(&self.nkey).and_then(NKeySeed::parse).map(NatsAuth::NKey))
-            .or_else(|| {
-                user.zip(password).and_then(|(user, password)| {
-                    CredentialValue::parse(password).map(|password| NatsAuth::UserPassword {
-                        user: user.to_owned(),
-                        password,
-                    })
-                })
-            })
-            .or_else(|| {
-                secret(&self.token)
-                    .or(user.filter(|_| password.is_none()))
-                    .and_then(CredentialValue::parse)
-                    .map(NatsAuth::Token)
-            })
-            .or_else(|| {
-                secret(&self.jwt)
-                    .and_then(CredentialValue::parse)
-                    .map(|jwt| NatsAuth::Jwt {
-                        jwt,
-                        seed: secret(&self.seed).and_then(CredentialValue::parse),
-                    })
-            })
-            .unwrap_or(NatsAuth::None);
-        self.warn_ignored(&auth);
-
-        let mut config = NatsConfig::new(self.servers(), auth);
+        let mut config = NatsConfig::resolved(self.servers(), self.auth());
         config.tls = self.tls(env.var(ENV_NATS_TLS_DISABLED).ok());
+        config.unsupported = self.unsupported();
         config
     }
 
-    /// Settings that only make sense next to another one are ignored on their
-    /// own, the way the `nats` CLI ignores them. Say so instead of staying
-    /// silent, since the server will reject the connection.
-    fn warn_ignored(&self, auth: &NatsAuth) {
-        if self.password.is_some() && non_empty(&self.user).is_none() {
+    fn unsupported(&self) -> Result<(), UnsupportedVariable> {
+        [
+            (ENV_NATS_CONTEXT, non_empty(&self.context)),
+            (ENV_NATS_SOCKS_PROXY, non_empty(&self.socks_proxy)),
+        ]
+        .into_iter()
+        .find(|(_, value)| value.is_some())
+        .map_or(Ok(()), |(name, _)| Err(UnsupportedVariable(name)))
+    }
+
+    fn auth(&self) -> Result<NatsAuth, AuthMisconfiguration> {
+        let user = non_empty(&self.user);
+        let password = secret(&self.password);
+        let jwt = secret(&self.jwt);
+        let seed = secret(&self.seed);
+        let token = secret(&self.token).and_then(CredentialValue::parse);
+
+        if seed.is_some() && jwt.is_none() {
+            return Err(AuthMisconfiguration::SeedWithoutJwt);
+        }
+        if password.is_some() && user.is_none() {
             tracing::warn!(
                 setting = ENV_NATS_PASSWORD,
                 requires = ENV_NATS_USER,
                 "setting is set without the one it needs, so it is ignored"
             );
         }
-        if self.seed.is_some() && !matches!(auth, NatsAuth::Jwt { .. }) {
-            tracing::warn!(
-                setting = ENV_NATS_SEED,
-                requires = ENV_NATS_JWT,
-                "setting is set without the one it needs, so it is ignored"
-            );
-        }
+
+        let identity = if let Some(user) = user {
+            match password.and_then(CredentialValue::parse) {
+                Some(password) => NatsIdentity::UserPassword {
+                    user: user.to_owned(),
+                    password,
+                },
+                None => {
+                    if token.is_some() {
+                        return Err(AuthMisconfiguration::TwoTokens);
+                    }
+                    return Ok(NatsAuth {
+                        identity: NatsIdentity::None,
+                        token: CredentialValue::parse(user).map(|value| NatsToken {
+                            value,
+                            setting: ENV_NATS_USER,
+                        }),
+                    });
+                }
+            }
+        } else if let Some(creds) = location(&self.creds) {
+            NatsIdentity::Credentials(creds)
+        } else if let Some(nkey) = location(&self.nkey) {
+            NatsIdentity::NKey(nkey)
+        } else if let Some(jwt) = jwt.and_then(CredentialValue::parse) {
+            NatsIdentity::Jwt {
+                jwt,
+                seed: seed.and_then(CredentialValue::parse),
+            }
+        } else {
+            NatsIdentity::None
+        };
+        Ok(NatsAuth {
+            identity,
+            token: token.map(|value| NatsToken {
+                value,
+                setting: ENV_NATS_TOKEN,
+            }),
+        })
     }
 
     fn tls(&self, disabled: Option<String>) -> Result<NatsTls, TlsMisconfiguration> {

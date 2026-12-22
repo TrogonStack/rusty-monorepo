@@ -1,12 +1,15 @@
 use crate::auth::{NatsAuth, NatsConfig};
+use crate::auth_misconfiguration::AuthMisconfiguration;
 use crate::constants::{
-    ENV_NATS_CA, ENV_NATS_CERT, ENV_NATS_KEY, ENV_NATS_PASSWORD, ENV_NATS_TLS_DISABLED, ENV_NATS_TOKEN, ENV_NATS_URL,
-    FIRST_CONNECT_ATTEMPT, MAX_RECONNECT_DELAY, TLS_DISABLED_VALUES,
+    ENV_NATS_CA, ENV_NATS_CERT, ENV_NATS_JWT, ENV_NATS_KEY, ENV_NATS_PASSWORD, ENV_NATS_SEED, ENV_NATS_TLS_DISABLED,
+    ENV_NATS_TOKEN, ENV_NATS_URL, ENV_NATS_USER, FIRST_CONNECT_ATTEMPT, MAX_RECONNECT_DELAY, TLS_DISABLED_VALUES,
 };
 use crate::credential_value::SettingError;
 use crate::crypto::ensure_default_provider;
 use crate::env::{ReadEnv, SystemEnv};
+use crate::identity::NatsIdentity;
 use crate::tls::{NatsTls, TlsMisconfiguration};
+use crate::unsupported::UnsupportedVariable;
 use async_nats::{Client, ConnectOptions, Event};
 use std::time::Duration;
 use tracing::{info, instrument, warn};
@@ -71,21 +74,49 @@ fn invalid_setting(setting: &'static str) -> impl Fn(SettingError) -> ConnectErr
 }
 
 async fn apply_auth(opts: ConnectOptions, auth: &NatsAuth, env: &impl ReadEnv) -> Result<ConnectOptions, ConnectError> {
-    match auth {
-        NatsAuth::UserPassword { user, password } => {
+    let opts = match &auth.identity {
+        NatsIdentity::UserPassword { user, password } => {
             let password = password
                 .resolve(env)
                 .await
                 .map_err(invalid_setting(ENV_NATS_PASSWORD))?;
-            Ok(opts.user_and_password(user.clone(), password))
+            opts.user_and_password(user.clone(), password)
         }
-        NatsAuth::Token(token) => {
-            let token = token.resolve(env).await.map_err(invalid_setting(ENV_NATS_TOKEN))?;
-            Ok(opts.token(token))
+        NatsIdentity::None => opts,
+        NatsIdentity::Credentials(_) | NatsIdentity::NKey(_) | NatsIdentity::Jwt { .. } => {
+            signed::apply(opts, &auth.identity, env).await?
         }
-        NatsAuth::None => Ok(opts),
-        NatsAuth::Credentials(_) | NatsAuth::NKey(_) | NatsAuth::Jwt { .. } => signed::apply(opts, auth, env).await,
+    };
+    match &auth.token {
+        Some(token) => {
+            let value = token.value.resolve(env).await.map_err(invalid_setting(token.setting))?;
+            Ok(opts.token(value))
+        }
+        None => Ok(opts),
     }
+}
+
+fn auth(config: &NatsConfig) -> Result<&NatsAuth, ConnectError> {
+    config.auth.as_ref().map_err(invalid_auth_setting)
+}
+
+fn invalid_auth_setting(misconfiguration: &AuthMisconfiguration) -> ConnectError {
+    match misconfiguration {
+        AuthMisconfiguration::SeedWithoutJwt => ConnectError::InvalidSetting {
+            setting: ENV_NATS_SEED,
+            error: SettingError::MissingCompanion(ENV_NATS_JWT),
+        },
+        AuthMisconfiguration::TwoTokens => ConnectError::InvalidSetting {
+            setting: ENV_NATS_TOKEN,
+            error: SettingError::SecondToken(ENV_NATS_USER),
+        },
+    }
+}
+
+fn unsupported(config: &NatsConfig) -> Result<(), ConnectError> {
+    config
+        .unsupported
+        .map_err(|UnsupportedVariable(setting)| invalid_setting(setting)(SettingError::UnsupportedVariable))
 }
 
 fn apply_tls(opts: ConnectOptions, tls: &NatsTls) -> Result<ConnectOptions, ConnectError> {
@@ -144,15 +175,16 @@ fn invalid_tls_setting(misconfiguration: &TlsMisconfiguration) -> ConnectError {
     }
 }
 
-fn check(config: &NatsConfig) -> Result<&NatsTls, ConnectError> {
+fn check(config: &NatsConfig) -> Result<(&NatsAuth, &NatsTls), ConnectError> {
     if config.servers.is_empty() {
         return Err(ConnectError::NoServers);
     }
+    unsupported(config)?;
     let tls = tls(config)?;
     if config.url_credentials.is_err() {
         return Err(invalid_setting(ENV_NATS_URL)(SettingError::ConflictingUserinfo));
     }
-    Ok(tls)
+    Ok((auth(config)?, tls))
 }
 
 /// Builds [`ConnectOptions`] with `config`'s authentication and TLS applied and
@@ -162,18 +194,18 @@ fn check(config: &NatsConfig) -> Result<&NatsTls, ConnectError> {
 /// Misconfigured settings are reported here, `env` resolves `env://` references,
 /// and the rustls default crypto provider is installed if none is yet.
 pub async fn connect_options(config: &NatsConfig, env: &impl ReadEnv) -> Result<ConnectOptions, ConnectError> {
-    let tls = check(config)?;
+    let (auth, tls) = check(config)?;
     ensure_default_provider();
-    let opts = apply_auth(ConnectOptions::new(), &config.auth, env).await?;
+    let opts = apply_auth(ConnectOptions::new(), auth, env).await?;
     apply_tls(opts, tls)
 }
 
 async fn prepare(config: &NatsConfig) -> Result<ConnectOptions, ConnectError> {
-    let tls = check(config)?;
+    let (auth, tls) = check(config)?;
     let servers = servers_for_logging(&config.servers);
     info!(
         servers = ?servers,
-        auth = config.auth.description(),
+        auth = %auth.description(),
         tls = tls.description(),
         "Connecting to NATS"
     );
@@ -187,7 +219,7 @@ async fn prepare(config: &NatsConfig) -> Result<ConnectOptions, ConnectError> {
 }
 
 fn connected(config: &NatsConfig, result: Result<Client, async_nats::ConnectError>) -> Result<Client, ConnectError> {
-    let auth = config.auth.description();
+    let auth = config.auth_description();
     match result {
         Ok(client) => {
             info!(servers = ?servers_for_logging(&config.servers), auth, "Connected to NATS");
@@ -245,7 +277,7 @@ pub async fn connect(config: &NatsConfig, connection_timeout: Duration) -> Resul
     skip_all,
     fields(
         servers = ?servers_for_logging(&config.servers),
-        auth = %config.auth.description(),
+        auth = %config.auth_description(),
         timeout_secs = connection_timeout.as_secs(),
     )
 )]
@@ -277,7 +309,7 @@ pub async fn connect_or_fail(config: &NatsConfig, connection_timeout: Duration) 
     skip_all,
     fields(
         servers = ?servers_for_logging(&config.servers),
-        auth = %config.auth.description(),
+        auth = %config.auth_description(),
         timeout_secs = connection_timeout.as_secs(),
     )
 )]
@@ -304,7 +336,7 @@ pub async fn connect_or_fail_with(
 /// token after its request is over.
 ///
 /// Give a caller's token as [`CredentialValue::Literal`](crate::CredentialValue::Literal)
-/// so it is never read as a `file://` or `env://` reference.
+/// in [`NatsAuth::token`] so it is never read as a `file://` or `env://` reference.
 pub async fn connect_once(
     config: &NatsConfig,
     auth: NatsAuth,
@@ -331,7 +363,7 @@ pub async fn connect_once_with(
     customize: impl FnOnce(ConnectOptions) -> ConnectOptions,
 ) -> Result<Client, ConnectError> {
     let config = NatsConfig {
-        auth,
+        auth: Ok(auth),
         url_credentials: Ok(()),
         ..config.clone()
     };

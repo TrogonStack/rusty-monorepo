@@ -11,6 +11,10 @@ pub const ENV_NATS_SEED: &str = "NATS_SEED";
 pub const ENV_NATS_CERT: &str = "NATS_CERT";
 pub const ENV_NATS_KEY: &str = "NATS_KEY";
 pub const ENV_NATS_CA: &str = "NATS_CA";
+/// Not part of ADR-64 and not supported: setting it is an error.
+pub const ENV_NATS_CONTEXT: &str = "NATS_CONTEXT";
+/// Not part of ADR-64 and not supported: setting it is an error.
+pub const ENV_NATS_SOCKS_PROXY: &str = "NATS_SOCKS_PROXY";
 pub const ENV_NATS_TLS_DISABLED: &str = "NATS_TLS_DISABLED";
 
 /// Server used when `NATS_URL` is unset or empty.

@@ -1,8 +1,9 @@
 # trogon_nats
 
-NATS building blocks for TrogonStack services. The connection layer reads the
-same environment variables as the `nats` CLI and wires authentication, TLS, and
-mutual TLS onto [`async-nats`](https://docs.rs/async-nats).
+NATS building blocks for TrogonStack services. The connection layer implements
+[ADR-64, NATS Client Connection Environment Variables](https://github.com/nats-io/nats-architecture-and-design/pull/442),
+and wires authentication, TLS, and mutual TLS onto
+[`async-nats`](https://docs.rs/async-nats).
 
 ## Install
 
@@ -49,40 +50,70 @@ Dial `config.servers` with the result.
 
 ## Environment variables
 
+`NatsConfig::from_env(&env)` (or `NatsSettings::from_env(&env).resolve(&env)`)
+is the explicit opt-in step of ADR-64: nothing reads the environment unless you
+call it. It never connects, reads a context file, or changes the environment.
+Settings an application puts on a `NatsSettings` field itself take precedence
+over what the environment supplies, and the defaults of `async-nats` apply
+when nothing is set. Empty values count as unset.
+
 | Variable | Meaning |
 | --- | --- |
-| `NATS_URL` | Comma-separated servers. Defaults to `localhost:4222`. |
-| `NATS_CREDS` | Path to a `.creds` file. |
-| `NATS_NKEY` | NKey seed, or a path to a seed file. |
+| `NATS_URL` | Comma-separated servers, surrounding whitespace ignored. Defaults to `localhost:4222`. |
 | `NATS_USER`, `NATS_PASSWORD` | User and password. A user without a password is a token. |
-| `NATS_TOKEN` | Token. |
-| `NATS_JWT`, `NATS_SEED` | JWT, signed with the seed when one is given. |
+| `NATS_TOKEN` | Token sent with any identity, or by itself. |
+| `NATS_CREDS` | Path to a `.creds` file. |
+| `NATS_NKEY` | Path to an NKey seed file. Never an inline seed. |
+| `NATS_JWT`, `NATS_SEED` | User JWT, signed with the seed. A JWT alone is a bearer JWT. |
 | `NATS_CA` | CA certificate that replaces the system roots. |
 | `NATS_CERT`, `NATS_KEY` | Client certificate and key for mutual TLS. Set both or neither. |
-| `NATS_TLS_DISABLED` | `true`, `1`, or `yes` turns TLS off. TLS is on otherwise. |
+| `NATS_TLS_DISABLED` | Extension, see below. |
 
-Secret values (`NATS_PASSWORD`, `NATS_TOKEN`, `NATS_NKEY`, `NATS_JWT`,
-`NATS_SEED`) may be a literal, `file://path`, or `env://NAME`. Empty values count
-as unset. Secrets are redacted in `Debug` output.
+`NATS_PASSWORD`, `NATS_TOKEN`, `NATS_JWT` and `NATS_SEED` (and `NATS_USER` when it is
+a token) may be a literal, `file://path`, or `env://NAME`. Secrets are redacted
+in `Debug` output.
 
-Authentication precedence, first match wins:
+Identity precedence, first present wins:
 
-1. `NATS_CREDS`
-2. `NATS_NKEY`
-3. `NATS_USER` with `NATS_PASSWORD`
-4. `NATS_TOKEN`, or `NATS_USER` alone
-5. `NATS_JWT`
-6. userinfo in a `NATS_URL` server (`nats://user:pass@host`, `nats://token@host`)
+1. `NATS_USER` with `NATS_PASSWORD`, or `NATS_USER` alone as a token
+2. `NATS_CREDS`
+3. `NATS_NKEY`
+4. `NATS_JWT` with `NATS_SEED`
+5. `NATS_JWT` alone as a bearer JWT
 
-async-nats does not send URL userinfo, so the crate strips it from each server
-address and uses it as authentication only when nothing above resolved.
-Userinfo is percent-decoded; encode `/`, `?`, and `#` in a password. Servers
-that carry different userinfo are reported when you connect.
+`NATS_TOKEN` accompanies the selected identity, or is the only credential when
+there is none. When `NATS_USER` is already a token, `NATS_TOKEN` is a second
+one and is an error. Userinfo in a `NATS_URL` server (`nats://user:pass@host`,
+`nats://token@host`) is the last resort, used only when none of the above is
+set; async-nats does not send it, so the crate strips it from each server
+address. Userinfo is percent-decoded; encode `/`, `?`, and `#` in a password.
 
-`NATS_TLS_DISABLED` is read only from the environment passed to `resolve`, so no
-flag or config file can turn TLS off. Contradictory TLS settings, such as a
-certificate without a key, are kept and reported when you connect rather than
-connecting some other way.
+These are errors, reported when you connect and never by choosing another
+identity or transport:
+
+- `NATS_SEED` without `NATS_JWT`.
+- `NATS_USER` as a token together with `NATS_TOKEN`.
+- `NATS_CERT` without `NATS_KEY`, or the reverse.
+- Servers that carry different URL userinfo.
+- `NATS_CONTEXT` or `NATS_SOCKS_PROXY`, which this crate does not support.
+- An unreadable credential or TLS file, or an unsupported reference scheme.
+
+Errors name the variable and never its value.
+
+### Partial support and extensions
+
+- Creds files, NKey seeds, and JWT with seed need NKey signing, which is not
+  supported until async-nats moves off nkeys 0.4, whose curve25519-dalek 4
+  dependency carries RUSTSEC-2026-0620. They resolve, and connecting with them
+  fails with `SettingError::SigningUnsupported` instead of connecting
+  unauthenticated. A bearer JWT without a seed fails the same way.
+- `NATS_CONTEXT` and `NATS_SOCKS_PROXY` are not implemented, and setting either
+  fails explicitly.
+- Extension: TLS is required. `NATS_TLS_DISABLED` set to `true`, `1`, or `yes`
+  (any letter case) is the only way to connect without TLS, and any other
+  non-empty value is an error. It cannot be combined with `NATS_CA`,
+  `NATS_CERT`, or `NATS_KEY`. It is read only from the environment passed to
+  `resolve`, so no flag or config file can turn TLS off.
 
 `ReadEnv` abstracts the environment. `SystemEnv` reads the process environment,
 and `HashMap<String, String>` works for tests.
@@ -104,14 +135,6 @@ Before connecting, the crate installs the rustls default provider for the
 enabled backend only if none is installed yet, preferring `aws-lc-rs` when both
 are enabled, so it never conflicts with a provider the application chose. With
 neither backend, install a provider yourself.
-
-NKey signing is not supported yet. `NATS_CREDS`, `NATS_NKEY`, and `NATS_JWT`
-still resolve into the same configuration, but connecting with them fails with
-`SettingError::SigningUnsupported` instead of connecting unauthenticated. A seed
-is recognized by its shape (58 base32 characters starting with `SO`, `SA`, or
-`SU`) because the checksum is not verified. Signing returns once async-nats
-moves off nkeys 0.4, whose curve25519-dalek 4 dependency carries
-RUSTSEC-2026-0620.
 
 `ConnectError::ConnectionFailed` names the kind of failure and never the server
 addresses, so it is safe to forward to remote clients.
