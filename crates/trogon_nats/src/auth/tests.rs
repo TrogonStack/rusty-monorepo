@@ -2,6 +2,8 @@ use super::*;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
+const TEST_SEED: &str = "SUAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+
 fn env_with(pairs: &[(&str, &str)]) -> HashMap<String, String> {
     pairs.iter().map(|&(k, v)| (k.to_owned(), v.to_owned())).collect()
 }
@@ -111,7 +113,7 @@ fn debug_redacts_secrets() {
     let token = format!("{:?}", NatsAuth::Token(value("super-secret-token")));
     assert!(!token.contains("super-secret-token"));
 
-    let seed = nkeys::KeyPair::new_user().seed().unwrap();
+    let seed = TEST_SEED.to_owned();
     let nkey = format!("{:?}", NatsAuth::NKey(NKeySeed::parse(&seed).unwrap()));
     assert!(!nkey.contains(&seed));
 }

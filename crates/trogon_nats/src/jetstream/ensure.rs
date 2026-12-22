@@ -186,7 +186,15 @@ pub async fn ensure_kv<P: KeyValueProvisioner>(
         },
     };
     let view = kv_desired_stream(&desired);
-    reconcile(provisioner, &resource, existing, &view, KV_FIELDS, options).await
+    // History 0 means "not declared": async-nats creates the bucket with 1, so
+    // comparing or writing 0 would report drift on every default bucket and
+    // could lift the one-revision limit under `DriftPolicy::Update`.
+    let fields = if desired.history == 0 {
+        &KV_FIELDS[1..]
+    } else {
+        KV_FIELDS
+    };
+    reconcile(provisioner, &resource, existing, &view, fields, options).await
 }
 
 /// Make sure the object store `desired.bucket` exists with the declared configuration.

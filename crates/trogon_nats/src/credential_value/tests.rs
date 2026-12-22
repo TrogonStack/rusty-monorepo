@@ -1,6 +1,8 @@
 use super::*;
 use std::collections::HashMap;
 
+const TEST_SEED: &str = "SUAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+
 fn env_with(pairs: &[(&str, &str)]) -> HashMap<String, String> {
     pairs.iter().map(|&(k, v)| (k.to_owned(), v.to_owned())).collect()
 }
@@ -156,7 +158,7 @@ fn seed_file(contents: &str) -> (tempfile::NamedTempFile, Location) {
 
 #[tokio::test]
 async fn location_read_seed_accepts_plain_seed_file() {
-    let seed = nkeys::KeyPair::new_user().seed().unwrap();
+    let seed = TEST_SEED.to_owned();
     let (_file, location) = seed_file(&format!("\n {seed} \n"));
 
     assert_eq!(location.read_seed().await.unwrap(), seed);
@@ -164,7 +166,7 @@ async fn location_read_seed_accepts_plain_seed_file() {
 
 #[tokio::test]
 async fn location_read_seed_accepts_decorated_creds_file() {
-    let seed = nkeys::KeyPair::new_user().seed().unwrap();
+    let seed = TEST_SEED.to_owned();
     let (_file, location) = seed_file(&format!(
         "-----BEGIN NATS USER JWT-----\neyJ0eXAiOiJKV1QifQ.e30.sig\n------END NATS USER JWT------\n\n-----BEGIN USER NKEY SEED-----\n{seed}\n------END USER NKEY SEED------\n"
     ));
@@ -214,7 +216,7 @@ fn debug_shows_references_by_name() {
 
 #[test]
 fn nkey_seed_debug_redacts_inline_seeds_and_paths() {
-    let seed = nkeys::KeyPair::new_user().seed().unwrap();
+    let seed = TEST_SEED.to_owned();
     let mistyped = format!("{seed}X");
     let inline = format!("{:?}", NKeySeed::parse(&seed).unwrap());
     let file = format!("{:?}", NKeySeed::parse(&mistyped).unwrap());
@@ -258,7 +260,7 @@ fn nkey_seed_debug_shows_env_references_by_name() {
 
 #[tokio::test]
 async fn nkey_seed_resolve_env_reads_the_named_variable() {
-    let seed = nkeys::KeyPair::new_user().seed().unwrap();
+    let seed = TEST_SEED.to_owned();
     let env = env_with(&[("NATS_NKEY_SEED", &format!(" {seed}\n"))]);
 
     let resolved = NKeySeed::parse("env://NATS_NKEY_SEED").unwrap().resolve(&env).await;
@@ -292,7 +294,7 @@ async fn nkey_seed_resolve_env_rejects_a_malformed_seed() {
 
 #[test]
 fn nkey_seed_shaped_values_are_inline_and_others_are_paths() {
-    let seed = nkeys::KeyPair::new_user().seed().unwrap();
+    let seed = TEST_SEED.to_owned();
 
     assert!(matches!(NKeySeed::parse(&seed), Some(NKeySeed::Inline(_))));
     assert!(matches!(NKeySeed::parse("SUNOTAVALIDSEED"), Some(NKeySeed::File(_))));
@@ -300,9 +302,9 @@ fn nkey_seed_shaped_values_are_inline_and_others_are_paths() {
 }
 
 #[test]
-fn feature_disabled_names_the_feature() {
+fn signing_unsupported_names_the_methods() {
     assert_eq!(
-        SettingError::FeatureDisabled("nkeys").to_string(),
-        "requires the `nkeys` crate feature"
+        SettingError::SigningUnsupported.to_string(),
+        "NKey signing (creds files, NKey seeds, JWT) is not supported yet"
     );
 }

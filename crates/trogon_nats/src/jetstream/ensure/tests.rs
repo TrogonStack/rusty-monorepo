@@ -363,3 +363,17 @@ async fn object_store_drift_update() {
     assert_eq!(ensured.outcome, Outcome::Updated);
     assert_eq!(js.stream_config("OBJ_blobs").unwrap().max_age, Duration::from_secs(120));
 }
+
+#[tokio::test]
+async fn kv_history_left_unset_is_not_compared_even_under_all_fields() {
+    let js = MockJetStream::new().with_kv(&bucket(1));
+    let options = EnsureOptions {
+        drift: DriftPolicy::Update,
+        fields: Fields::All,
+    };
+
+    let ensured = ensure_kv(&js, bucket(0), &options).await.unwrap();
+
+    assert_eq!(ensured.outcome, Outcome::Unchanged);
+    assert!(js.calls_of(Operation::Update).is_empty());
+}

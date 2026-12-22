@@ -93,7 +93,6 @@ and `HashMap<String, String>` works for tests.
 | --- | --- | --- |
 | `aws-lc-rs` | yes | TLS with the aws-lc-rs crypto backend. |
 | `ring` | no | TLS with the ring crypto backend. |
-| `nkeys` | no | Creds files, NKey seeds, and JWT authentication. |
 | `jetstream` | no | `jetstream`: error classifiers, `ensure_stream`/`ensure_kv`/`ensure_object_store`, `with_timeout`. |
 | `opentelemetry` | no | `trace::inject` and `trace::extract`: W3C trace context over message headers. |
 | `tracing-opentelemetry` | no | `trace::inject_current` follows the current `tracing` span. |
@@ -106,11 +105,13 @@ enabled backend only if none is installed yet, preferring `aws-lc-rs` when both
 are enabled, so it never conflicts with a provider the application chose. With
 neither backend, install a provider yourself.
 
-Without `nkeys`, `NATS_CREDS`, `NATS_NKEY`, and `NATS_JWT` still resolve into
-the same configuration, but connecting with them fails with
-`SettingError::FeatureDisabled("nkeys")` instead of connecting unauthenticated.
-In that build a seed is recognized by its shape (58 base32 characters starting
-with `SO`, `SA`, or `SU`) because the checksum cannot be verified.
+NKey signing is not supported yet. `NATS_CREDS`, `NATS_NKEY`, and `NATS_JWT`
+still resolve into the same configuration, but connecting with them fails with
+`SettingError::SigningUnsupported` instead of connecting unauthenticated. A seed
+is recognized by its shape (58 base32 characters starting with `SO`, `SA`, or
+`SU`) because the checksum is not verified. Signing returns once async-nats
+moves off nkeys 0.4, whose curve25519-dalek 4 dependency carries
+RUSTSEC-2026-0620.
 
 `ConnectError::ConnectionFailed` names the kind of failure and never the server
 addresses, so it is safe to forward to remote clients.

@@ -2,6 +2,8 @@ use super::*;
 use crate::credential_value::{CredentialValue, NKeySeed};
 use std::collections::HashMap;
 
+const TEST_SEED: &str = "SUAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+
 fn literal_text(value: &CredentialValue) -> Option<&str> {
     match value {
         CredentialValue::Literal(secret) => Some(secret.expose_secret()),
@@ -95,7 +97,7 @@ fn nkey_wins_over_user_password_token_and_jwt() {
 
 #[test]
 fn nkey_accepts_an_inline_seed() {
-    let seed = nkeys::KeyPair::new_user().seed().unwrap();
+    let seed = TEST_SEED.to_owned();
     let config = config(&[("NATS_NKEY", &seed)]);
 
     assert!(matches!(config.auth, NatsAuth::NKey(NKeySeed::Inline(ref s)) if s.expose_secret() == seed));
@@ -449,4 +451,20 @@ fn empty_userinfo_parts_count_as_unset() {
         token_text(&config(&[("NATS_URL", "nats://tok:@host:4222")])),
         Some("tok")
     );
+}
+
+#[test]
+fn settings_debug_redacts_url_userinfo_and_user() {
+    let debug = format!(
+        "{:?}",
+        settings(&[
+            ("NATS_URL", "nats://alice:url-secret@a:4222,nats://url-token@b:4222"),
+            ("NATS_USER", "user-as-token"),
+        ])
+    );
+
+    for secret in ["url-secret", "url-token", "user-as-token", "alice"] {
+        assert!(!debug.contains(secret), "{secret} leaked: {debug}");
+    }
+    assert!(debug.contains("a:4222") && debug.contains("b:4222"), "{debug}");
 }

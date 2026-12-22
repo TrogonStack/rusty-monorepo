@@ -7,9 +7,9 @@ use crate::url::{strip_userinfo, ConflictingUrlCredentials};
 /// NATS authentication method, chosen exclusively; see
 /// [`NatsSettings`](crate::settings::NatsSettings) for the precedence.
 ///
-/// `Credentials`, `NKey`, and `Jwt` need the `nkeys` crate feature to connect.
-/// Without it they still resolve from settings the same way, and connecting
-/// fails with [`SettingError::FeatureDisabled`](crate::SettingError::FeatureDisabled).
+/// `Credentials`, `NKey`, and `Jwt` resolve from settings, but connecting with
+/// them fails with [`SettingError::SigningUnsupported`](crate::SettingError::SigningUnsupported)
+/// until NKey signing is supported.
 #[derive(Clone)]
 pub enum NatsAuth {
     Credentials(Location),

@@ -4,6 +4,8 @@ use crate::tls::ClientCertificate;
 use async_nats::{ClientError, ServerError};
 use std::collections::HashMap;
 
+const TEST_SEED: &str = "SUAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+
 const REFUSING_SERVER: &str = "127.0.0.1:1";
 
 fn env_with(pairs: &[(&str, &str)]) -> HashMap<String, String> {
@@ -80,123 +82,9 @@ async fn options_accept_plain_auth_methods() {
     }
 }
 
-#[cfg(feature = "nkeys")]
-#[tokio::test]
-async fn options_accept_every_signed_auth_method() {
-    let seed = nkeys::KeyPair::new_user().seed().unwrap();
-    let seed_file = tempfile::NamedTempFile::new().unwrap();
-    std::fs::write(seed_file.path(), format!("{seed}\n")).unwrap();
-    let env = env_with(&[("JWT_SEED", &seed), ("NKEY_SEED", &seed)]);
-
-    let methods = [
-        NatsAuth::NKey(NKeySeed::parse(&format!("file://{}", seed_file.path().display())).unwrap()),
-        NatsAuth::NKey(NKeySeed::parse(&seed).unwrap()),
-        NatsAuth::NKey(NKeySeed::parse("env://NKEY_SEED").unwrap()),
-        NatsAuth::Jwt {
-            jwt: value("jwt"),
-            seed: Some(value("env://JWT_SEED")),
-        },
-        NatsAuth::Jwt {
-            jwt: value("jwt"),
-            seed: None,
-        },
-    ];
-
-    for auth in methods {
-        connect_options(&config_with(auth), &env).await.unwrap();
-    }
-}
-
-#[cfg(feature = "nkeys")]
-#[tokio::test]
-async fn connect_with_missing_credentials_file_returns_invalid_credentials() {
-    let config = config_with(NatsAuth::Credentials(Location::Path("/nonexistent/creds.nk".into())));
-
-    let err = connect(&config, Duration::from_millis(100)).await.unwrap_err();
-
-    assert!(matches!(err, ConnectError::InvalidCredentials(_)));
-}
-
-#[cfg(feature = "nkeys")]
-#[tokio::test]
-async fn options_reject_unsupported_creds_scheme() {
-    let config = config_with(NatsAuth::Credentials(Location::parse("nsc://op/acct/user").unwrap()));
-
-    let err = connect_options(&config, &HashMap::new()).await.unwrap_err();
-
-    assert!(matches!(
-        err,
-        ConnectError::InvalidSetting {
-            setting: "NATS_CREDS",
-            error: SettingError::UnsupportedScheme(_)
-        }
-    ));
-}
-
-#[cfg(feature = "nkeys")]
-#[tokio::test]
-async fn options_reject_missing_nkey_file() {
-    let config = config_with(NatsAuth::NKey(NKeySeed::parse("/nonexistent/seed.nk").unwrap()));
-
-    let err = connect_options(&config, &HashMap::new()).await.unwrap_err();
-
-    assert!(matches!(
-        err,
-        ConnectError::InvalidSetting {
-            setting: "NATS_NKEY",
-            error: SettingError::SeedFileRead(_)
-        }
-    ));
-}
-
-#[cfg(feature = "nkeys")]
-#[tokio::test]
-async fn options_reject_invalid_jwt_seed() {
-    let config = config_with(NatsAuth::Jwt {
-        jwt: value("jwt"),
-        seed: Some(value("not-a-seed")),
-    });
-
-    let err = connect_options(&config, &HashMap::new()).await.unwrap_err();
-
-    assert!(matches!(
-        err,
-        ConnectError::InvalidSetting {
-            setting: "NATS_SEED",
-            error: SettingError::InvalidSeed(_)
-        }
-    ));
-}
-
-#[cfg(feature = "nkeys")]
-#[tokio::test]
-async fn resolve_jwt_drops_surrounding_whitespace() {
-    let env = env_with(&[("USER_JWT", "eyJ0eXAi.payload.sig\n")]);
-
-    let from_env = signed::resolve_jwt(&value("env://USER_JWT"), &env).await.unwrap();
-    let literal = signed::resolve_jwt(&value("eyJ0eXAi.payload.sig\n"), &env)
-        .await
-        .unwrap();
-
-    assert_eq!(from_env, "eyJ0eXAi.payload.sig");
-    assert_eq!(literal, "eyJ0eXAi.payload.sig");
-}
-
-#[cfg(feature = "nkeys")]
-#[tokio::test]
-async fn jwt_signer_signs_the_nonce_with_the_seed() {
-    let key_pair = std::sync::Arc::new(nkeys::KeyPair::new_user());
-    let signer = signed::jwt_signer(std::sync::Arc::clone(&key_pair));
-
-    let signature = signer(b"nonce".to_vec()).await.unwrap();
-
-    key_pair.verify(b"nonce", &signature).unwrap();
-}
-
-#[cfg(not(feature = "nkeys"))]
 #[tokio::test]
 async fn signed_auth_fails_instead_of_connecting_unauthenticated() {
-    let seed = nkeys::KeyPair::new_user().seed().unwrap();
+    let seed = TEST_SEED.to_owned();
     let cases = [
         (NatsAuth::Credentials(Location::Path("/c.creds".into())), "NATS_CREDS"),
         (NatsAuth::NKey(NKeySeed::parse(&seed).unwrap()), "NATS_NKEY"),
@@ -225,7 +113,7 @@ async fn signed_auth_fails_instead_of_connecting_unauthenticated() {
             assert!(
                 matches!(
                     err,
-                    ConnectError::InvalidSetting { setting, error: SettingError::FeatureDisabled("nkeys") }
+                    ConnectError::InvalidSetting { setting, error: SettingError::SigningUnsupported }
                         if setting == expected
                 ),
                 "{expected}"
@@ -272,13 +160,20 @@ async fn options_resolve_references_against_the_given_env() {
 #[tokio::test]
 async fn options_apply_tls_settings() {
     let env = HashMap::new();
+    let dir = tempfile::tempdir().unwrap();
+    let file = |name: &str| {
+        let path = dir.path().join(name);
+        std::fs::write(&path, "pem").unwrap();
+        path.display().to_string()
+    };
+    let (ca, cert, key) = (file("ca.pem"), file("c.pem"), file("k.pem"));
     let with_ca = NatsTls::Enabled {
-        ca: Location::parse("/ca.pem"),
-        client_cert: client_cert("/c.pem", "file:///k.pem"),
+        ca: Location::parse(&ca),
+        client_cert: client_cert(&cert, &format!("file://{key}")),
     };
     let cert_only = NatsTls::Enabled {
         ca: None,
-        client_cert: client_cert("/c.pem", "/k.pem"),
+        client_cert: client_cert(&cert, &key),
     };
 
     for tls in [with_ca, cert_only, NatsTls::Disabled] {
@@ -455,4 +350,59 @@ fn redact_server_userinfo_hides_credentials() {
         redact_server_userinfo("nats://u:p@ss/w@rd@host"),
         "nats://<redacted>@host"
     );
+}
+
+#[tokio::test]
+async fn options_reject_unreadable_tls_files_before_dialing() {
+    let dir = tempfile::tempdir().unwrap();
+    let present = dir.path().join("present.pem");
+    std::fs::write(&present, "pem").unwrap();
+    let present = present.display().to_string();
+    let missing = dir.path().join("missing.pem").display().to_string();
+    let cases = [
+        (
+            NatsTls::Enabled {
+                ca: Location::parse(&missing),
+                client_cert: None,
+            },
+            "NATS_CA",
+        ),
+        (
+            NatsTls::Enabled {
+                ca: None,
+                client_cert: client_cert(&missing, &present),
+            },
+            "NATS_CERT",
+        ),
+        (
+            NatsTls::Enabled {
+                ca: None,
+                client_cert: client_cert(&present, &missing),
+            },
+            "NATS_KEY",
+        ),
+    ];
+
+    for (tls, expected) in cases {
+        let err = connect_options(&config_with(NatsAuth::None).with_tls(tls), &HashMap::new())
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, ConnectError::InvalidSetting { setting, error: SettingError::Read { .. } } if setting == expected),
+            "{expected}: {err:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn connection_failed_redacts_server_credentials() {
+    let config = NatsConfig::new(vec!["nats://user:hunter2@127.0.0.1:1".to_string()], NatsAuth::None)
+        .with_tls(NatsTls::Disabled);
+
+    let err = connect_or_fail(&config, Duration::from_millis(200)).await.unwrap_err();
+
+    let ConnectError::ConnectionFailed { servers, .. } = &err else {
+        panic!("unexpected {err:?}");
+    };
+    assert!(!format!("{servers:?}").contains("hunter2"));
 }

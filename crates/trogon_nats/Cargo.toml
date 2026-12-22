@@ -13,9 +13,6 @@ workspace = true
 
 [features]
 default = ["aws-lc-rs"]
-# Creds files, NKey seeds, and JWT auth. Off by default so consumers that avoid
-# the nkeys signing backend can still share the same configuration types.
-nkeys = ["async-nats/nkeys", "dep:nkeys"]
 # TLS crypto backends. Enable exactly one when `default-features = false`.
 aws-lc-rs = ["async-nats/aws-lc-rs", "dep:rustls", "rustls/aws_lc_rs"]
 ring = ["async-nats/ring", "dep:rustls", "rustls/ring"]
@@ -47,7 +44,6 @@ bytes = "1"
 futures-core = "0.3"
 futures-util = { version = "0.3", default-features = false }
 opentelemetry = { version = "0.33", default-features = false, optional = true }
-nkeys = { version = "0.4", optional = true }
 rustls = { version = "0.23", default-features = false, features = ["std"], optional = true }
 secrecy = { workspace = true }
 thiserror = { workspace = true }
@@ -58,7 +54,6 @@ tracing = "0.1"
 tracing-opentelemetry = { version = "0.34", default-features = false, optional = true }
 
 [dev-dependencies]
-nkeys = "0.4"
 opentelemetry = { version = "0.33", features = ["trace"] }
 opentelemetry_sdk = { version = "0.33", features = ["trace"] }
 serde_json = { workspace = true }

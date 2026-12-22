@@ -34,10 +34,11 @@ pub enum SettingError {
         value: String,
         accepted: &'static [&'static str],
     },
-    /// The setting needs a Cargo feature this build of the crate lacks. Connecting
-    /// fails instead of proceeding without the authentication that was asked for.
-    #[error("requires the `{0}` crate feature")]
-    FeatureDisabled(&'static str),
+    /// The setting asks for NKey signing (creds file, NKey seed, or JWT), which
+    /// this crate does not support yet. Connecting fails instead of proceeding
+    /// without the authentication that was asked for.
+    #[error("NKey signing (creds files, NKey seeds, JWT) is not supported yet")]
+    SigningUnsupported,
     #[error("the servers carry different credentials, so none can be chosen")]
     ConflictingUserinfo,
 }
@@ -55,20 +56,9 @@ fn split_scheme(raw: &str) -> Option<(&str, &str)> {
     Some((scheme, rest.strip_prefix("//").unwrap_or(rest)))
 }
 
-/// Checks that `seed` is an NKey seed.
-///
-/// With the `nkeys` feature this decodes the seed. Without it the `nkeys` crate
-/// is not linked, so the check is a shape heuristic: 58 base32 characters
-/// starting with one of [`SEED_PREFIXES`]. It cannot verify the checksum, which
-/// is acceptable because that build never signs with the seed.
-#[cfg(feature = "nkeys")]
-pub(crate) fn validate_seed(seed: &str) -> Result<(), SettingError> {
-    nkeys::KeyPair::from_seed(seed)
-        .map(|_| ())
-        .map_err(|error| SettingError::InvalidSeed(error.to_string()))
-}
-
-#[cfg(not(feature = "nkeys"))]
+/// Checks that `seed` is shaped like an NKey seed: 58 base32 characters
+/// starting with one of [`SEED_PREFIXES`]. It cannot verify the checksum,
+/// which is acceptable because the crate never signs with the seed.
 pub(crate) fn validate_seed(seed: &str) -> Result<(), SettingError> {
     const SEED_LENGTH: usize = 58;
     let shaped = seed.len() == SEED_LENGTH

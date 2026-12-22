@@ -1,6 +1,7 @@
 use secrecy::{ExposeSecret, SecretString};
 
 use crate::auth::{NatsAuth, NatsConfig};
+use crate::connect::redact_server_userinfo;
 use crate::constants::{
     DEFAULT_NATS_URL, ENV_NATS_CA, ENV_NATS_CERT, ENV_NATS_CREDS, ENV_NATS_JWT, ENV_NATS_KEY, ENV_NATS_NKEY,
     ENV_NATS_PASSWORD, ENV_NATS_SEED, ENV_NATS_TLS_DISABLED, ENV_NATS_TOKEN, ENV_NATS_URL, ENV_NATS_USER,
@@ -28,7 +29,7 @@ use crate::tls::{ClientCertificate, IncompleteClientCertificate, NatsTls, TlsMis
 /// TLS.
 ///
 /// Empty values count as unset.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct NatsSettings {
     pub url: Option<String>,
     pub user: Option<String>,
@@ -41,6 +42,33 @@ pub struct NatsSettings {
     pub cert: Option<String>,
     pub key: Option<String>,
     pub ca: Option<String>,
+}
+
+/// `url` can carry userinfo and `user` alone is used as a token, so both are
+/// redacted along with the secret fields.
+impl std::fmt::Debug for NatsSettings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let redacted = |set: bool| set.then_some("[REDACTED]");
+        f.debug_struct("NatsSettings")
+            .field(
+                "url",
+                &self
+                    .url
+                    .as_deref()
+                    .map(|url| url.split(',').map(redact_server_userinfo).collect::<Vec<_>>().join(",")),
+            )
+            .field("user", &redacted(self.user.is_some()))
+            .field("password", &redacted(self.password.is_some()))
+            .field("token", &redacted(self.token.is_some()))
+            .field("creds", &self.creds)
+            .field("nkey", &redacted(self.nkey.is_some()))
+            .field("jwt", &redacted(self.jwt.is_some()))
+            .field("seed", &redacted(self.seed.is_some()))
+            .field("cert", &self.cert)
+            .field("key", &self.key)
+            .field("ca", &self.ca)
+            .finish()
+    }
 }
 
 fn non_empty(value: &Option<String>) -> Option<&str> {
@@ -109,10 +137,23 @@ impl NatsSettings {
                     })
             })
             .unwrap_or(NatsAuth::None);
+        self.warn_ignored(&auth);
 
         let mut config = NatsConfig::new(self.servers(), auth);
         config.tls = self.tls(env.var(ENV_NATS_TLS_DISABLED).ok());
         config
+    }
+
+    /// Settings that only make sense next to another one are ignored on their
+    /// own, the way the `nats` CLI ignores them. Say so instead of staying
+    /// silent, since the server will reject the connection.
+    fn warn_ignored(&self, auth: &NatsAuth) {
+        if self.password.is_some() && non_empty(&self.user).is_none() {
+            tracing::warn!("{ENV_NATS_PASSWORD} is set without {ENV_NATS_USER}, so it is ignored");
+        }
+        if self.seed.is_some() && !matches!(auth, NatsAuth::Jwt { .. }) {
+            tracing::warn!("{ENV_NATS_SEED} is set without {ENV_NATS_JWT} taking effect, so it is ignored");
+        }
     }
 
     fn tls(&self, disabled: Option<String>) -> Result<NatsTls, TlsMisconfiguration> {

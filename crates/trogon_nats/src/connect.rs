@@ -86,68 +86,8 @@ async fn apply_auth(opts: ConnectOptions, auth: &NatsAuth, env: &impl ReadEnv) -
     }
 }
 
-/// Authentication that signs the server's nonce with an NKey.
-#[cfg(feature = "nkeys")]
-mod signed {
-    use super::{invalid_setting, ConnectError, ConnectOptions, NatsAuth, ReadEnv, SettingError};
-    use crate::constants::{ENV_NATS_CREDS, ENV_NATS_JWT, ENV_NATS_NKEY, ENV_NATS_SEED};
-    use crate::credential_value::CredentialValue;
-    use async_nats::AuthError;
-    use nkeys::KeyPair;
-    use std::sync::Arc;
-    use tracing::{info, warn};
-
-    pub(super) async fn apply(
-        opts: ConnectOptions,
-        auth: &NatsAuth,
-        env: &impl ReadEnv,
-    ) -> Result<ConnectOptions, ConnectError> {
-        match auth {
-            NatsAuth::Credentials(location) => {
-                let path = location.path().map_err(invalid_setting(ENV_NATS_CREDS))?;
-                info!(path = %path.display(), "Using credentials file");
-                opts.credentials_file(path).await.map_err(|e| {
-                    warn!(error = %e, path = %path.display(), "Failed to load credentials file");
-                    ConnectError::InvalidCredentials(e)
-                })
-            }
-            NatsAuth::NKey(seed) => {
-                let seed = seed.resolve(env).await.map_err(invalid_setting(ENV_NATS_NKEY))?;
-                Ok(opts.nkey(seed))
-            }
-            NatsAuth::Jwt { jwt, seed } => {
-                let jwt = resolve_jwt(jwt, env).await?;
-                match seed {
-                    Some(seed) => {
-                        let seed = seed.resolve(env).await.map_err(invalid_setting(ENV_NATS_SEED))?;
-                        let key_pair =
-                            Arc::new(KeyPair::from_seed(seed.trim()).map_err(|e| {
-                                invalid_setting(ENV_NATS_SEED)(SettingError::InvalidSeed(e.to_string()))
-                            })?);
-                        Ok(opts.jwt(jwt, jwt_signer(key_pair)))
-                    }
-                    None => Ok(opts.jwt(jwt, |_| std::future::ready(Ok(Vec::new())))),
-                }
-            }
-            NatsAuth::UserPassword { .. } | NatsAuth::Token(_) | NatsAuth::None => Ok(opts),
-        }
-    }
-
-    pub(super) async fn resolve_jwt(jwt: &CredentialValue, env: &impl ReadEnv) -> Result<String, ConnectError> {
-        let jwt = jwt.resolve(env).await.map_err(invalid_setting(ENV_NATS_JWT))?;
-        Ok(jwt.trim().to_owned())
-    }
-
-    pub(super) fn jwt_signer(
-        key_pair: Arc<KeyPair>,
-    ) -> impl Fn(Vec<u8>) -> std::future::Ready<Result<Vec<u8>, AuthError>> + Send + Sync + 'static {
-        move |nonce| std::future::ready(key_pair.sign(&nonce).map_err(AuthError::new))
-    }
-}
-
-/// Without the `nkeys` feature these methods cannot sign, so connecting with one
+/// NKey signing is not available yet, so connecting with one of these methods
 /// fails rather than going out unauthenticated.
-#[cfg(not(feature = "nkeys"))]
 mod signed {
     use super::{invalid_setting, ConnectError, ConnectOptions, NatsAuth, ReadEnv, SettingError};
     use crate::constants::{ENV_NATS_CREDS, ENV_NATS_JWT, ENV_NATS_NKEY};
@@ -162,7 +102,7 @@ mod signed {
             NatsAuth::NKey(_) => ENV_NATS_NKEY,
             _ => ENV_NATS_JWT,
         };
-        Err(invalid_setting(setting)(SettingError::FeatureDisabled("nkeys")))
+        Err(invalid_setting(setting)(SettingError::SigningUnsupported))
     }
 }
 
@@ -174,13 +114,28 @@ fn apply_tls(opts: ConnectOptions, tls: &NatsTls) -> Result<ConnectOptions, Conn
     if let Some(client) = client_cert {
         let cert = client.cert.path().map_err(invalid_setting(ENV_NATS_CERT))?;
         let key = client.key.path().map_err(invalid_setting(ENV_NATS_KEY))?;
+        readable(cert).map_err(invalid_setting(ENV_NATS_CERT))?;
+        readable(key).map_err(invalid_setting(ENV_NATS_KEY))?;
         opts = opts.add_client_certificate(cert.to_path_buf(), key.to_path_buf());
     }
     if let Some(ca) = ca {
         let ca = ca.path().map_err(invalid_setting(ENV_NATS_CA))?;
+        readable(ca).map_err(invalid_setting(ENV_NATS_CA))?;
         opts = opts.add_root_certificates(ca.to_path_buf());
     }
     Ok(opts)
+}
+
+/// async-nats reads TLS files only when it dials, and with retries on the
+/// initial connect a missing file would turn into an endless reconnect loop
+/// instead of an error. Checking up front makes a typo fail fast.
+fn readable(path: &std::path::Path) -> Result<(), SettingError> {
+    std::fs::File::open(path)
+        .map(drop)
+        .map_err(|source| SettingError::Read {
+            path: path.to_path_buf(),
+            source,
+        })
 }
 
 fn tls(config: &NatsConfig) -> Result<&NatsTls, ConnectError> {
@@ -264,7 +219,7 @@ fn connected(config: &NatsConfig, result: Result<Client, async_nats::ConnectErro
                 "Failed to connect to NATS"
             );
             Err(ConnectError::ConnectionFailed {
-                servers: config.servers.clone(),
+                servers: servers_for_logging(&config.servers),
                 error,
             })
         }
