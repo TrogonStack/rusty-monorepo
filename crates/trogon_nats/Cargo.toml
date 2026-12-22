@@ -48,8 +48,8 @@ rustls = { version = "0.23", default-features = false, features = ["std"], optio
 secrecy = { workspace = true }
 thiserror = { workspace = true }
 tempfile = { workspace = true, optional = true }
-testcontainers-modules = { version = "0.15", features = ["nats", "blocking"], optional = true }
-tokio = { version = "1.42", features = ["fs"] }
+testcontainers-modules = { version = "0.16", features = ["nats", "blocking"], optional = true }
+tokio = { version = "1.55", features = ["fs"] }
 tracing = "0.1"
 tracing-opentelemetry = { version = "0.34", default-features = false, optional = true }
 
@@ -58,5 +58,5 @@ opentelemetry = { version = "0.33", features = ["trace"] }
 opentelemetry_sdk = { version = "0.33", features = ["trace"] }
 serde_json = { workspace = true }
 tempfile = { workspace = true }
-tokio = { version = "1.42", features = ["fs", "macros", "net", "rt-multi-thread", "sync", "time"] }
+tokio = { version = "1.55", features = ["fs", "macros", "net", "rt-multi-thread", "sync", "time"] }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["registry"] }
