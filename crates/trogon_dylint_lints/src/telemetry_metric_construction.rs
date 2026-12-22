@@ -10,11 +10,19 @@ use crate::telemetry_literal::{INSTRUMENT_BUILDERS, in_test_file, receiver_is_ty
 pub(crate) struct TelemetryMetricConstruction;
 
 impl TelemetryMetricConstruction {
-    pub(crate) fn check_expr<'tcx>(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
+    pub(crate) fn check_expr<'tcx>(
+        &mut self,
+        cx: &LateContext<'tcx>,
+        expr: &'tcx Expr<'tcx>,
+        semconv_crates: &[String],
+    ) {
         // A generated semconv crate's `build_*` constructors are the one place
         // allowed to open an instrument builder. Every other crate must call
         // them rather than restating name, description, and unit inline.
-        if cx.tcx.crate_name(LOCAL_CRATE).as_str().ends_with("_semconv") {
+        if semconv_crates
+            .iter()
+            .any(|crate_name| crate_name == cx.tcx.crate_name(LOCAL_CRATE).as_str())
+        {
             return;
         }
 

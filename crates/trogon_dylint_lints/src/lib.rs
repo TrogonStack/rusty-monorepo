@@ -74,7 +74,7 @@ pub fn register_lints(sess: &rustc_session::Session, lint_store: &mut LintStore)
     }
     lint_store.register_late_pass(move |_| {
         Box::new(TrogonLints {
-            policy,
+            policy: policy.clone(),
             multiple_types_per_file: multiple_types_per_file::MultipleTypesPerFile::new(&test_gates),
             ..TrogonLints::default()
         })
@@ -1656,7 +1656,8 @@ impl<'tcx> LateLintPass<'tcx> for TrogonLints {
         if self.policy.uses_telemetry_adapters() {
             self.telemetry_attribute_literal.check_expr(cx, expr);
             self.telemetry_key_value_literal.check_expr(cx, expr);
-            self.telemetry_metric_construction.check_expr(cx, expr);
+            self.telemetry_metric_construction
+                .check_expr(cx, expr, self.policy.semconv_crates());
             self.telemetry_metric_name_literal.check_expr(cx, expr);
             self.telemetry_span_name_literal.check_expr(cx, expr);
         }

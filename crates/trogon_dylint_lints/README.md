@@ -201,6 +201,7 @@ select `telemetry` in their workspace-root `dylint.toml`:
 ```toml
 [trogon_dylint_lints]
 profile = "telemetry"
+semconv_crates = ["trogon_atlas_semconv"]
 ```
 
 Workspaces that use different adapters and do not yet have a semconv policy can
@@ -212,6 +213,9 @@ profile = "portable"
 ```
 
 The telemetry profile omits `std_env_access` and `weakened_write_precondition`.
+The `semconv_crates` list names the generated crates allowed to construct metric
+instruments directly. It defaults to `["trogon_semconv"]` and must be set when
+the workspace uses another generated crate name.
 The portable profile omits `std_env_access`, the `telemetry_*` rules, and
 `weakened_write_precondition`. Structural rules and the safety checks remain
 active. Unknown profile values, malformed values, and unknown fields in this
