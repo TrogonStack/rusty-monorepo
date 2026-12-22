@@ -35,7 +35,7 @@ impl TelemetryMetricNameLiteral {
             name_span,
             "metric instrument name written as an inline string literal",
             |diag| {
-                diag.help("name the instrument with a generated `trogon_semconv::metric` constant instead of an inline string");
+                diag.help("name the instrument with a generated semconv metric constant instead of an inline string");
             },
         );
     }

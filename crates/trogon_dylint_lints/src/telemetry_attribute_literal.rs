@@ -35,7 +35,7 @@ impl TelemetryAttributeLiteral {
             key_span,
             "telemetry attribute key written as an inline string literal",
             |diag| {
-                diag.help("record the field with a generated `trogon_semconv::attribute` constant instead of an inline string");
+                diag.help("record the field with a generated semconv attribute constant instead of an inline string");
             },
         );
     }

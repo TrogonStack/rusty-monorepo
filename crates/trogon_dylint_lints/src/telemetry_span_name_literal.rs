@@ -41,7 +41,7 @@ impl TelemetrySpanNameLiteral {
             name_span,
             "span name written as an inline string literal",
             |diag| {
-                diag.help("name the span with a generated `trogon_semconv::span` constant instead of an inline string");
+                diag.help("name the span with a generated semconv span constant instead of an inline string");
             },
         );
     }

@@ -1,10 +1,10 @@
-error: metric instrument constructed outside `trogon_semconv`
+error: metric instrument constructed outside a semconv crate
   --> $DIR/telemetry_metric_construction.rs:12:10
    |
 LL |         .u64_counter(ACP_REQUESTS)
    |          ^^^^^^^^^^^
    |
-   = help: construct the instrument with a generated `trogon_semconv::metric::build_*` constructor instead of opening the builder inline
+   = help: construct the instrument with a generated semconv metric constructor instead of opening the builder inline
    = note: `#[deny(telemetry_metric_construction)]` on by default
 
 error: aborting due to 1 previous error
