@@ -38,7 +38,7 @@ pub(crate) fn string_literal_span(expr: &Expr<'_>) -> Option<rustc_span::Span> {
 /// Whether `span` originates in a test file, i.e. one whose stem is `tests` or
 /// ends in `_tests` (`tests.rs`, `parse_tests.rs`). Telemetry call sites in
 /// tests exercise the instruments directly rather than routing through the
-/// generated `trogon_semconv` constants, so the semconv lints exempt them.
+/// generated semconv constants, so the semconv lints exempt them.
 pub(crate) fn in_test_file(cx: &LateContext<'_>, span: Span) -> bool {
     let file = cx.tcx.sess.source_map().lookup_char_pos(span.lo()).file;
     let FileName::Real(real) = &file.name else {

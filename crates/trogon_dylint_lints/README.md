@@ -62,12 +62,12 @@ per-invocation flags.
 | `secret_exposure_in_diagnostics` | warn | direct `secrecy::ExposeSecret` values to stay out of diagnostic macros |
 | `serde_json_macro` | deny | JSON payloads to be built from a `Serialize` type, not an ad-hoc `json!` literal |
 | `serde_json_macro_allow_without_reason` | deny | a technical reason to be stated when suppressing `serde_json_macro` |
-| `std_env_access` | deny | environment variables to be read through an injected `trogon_std::env::ReadEnv` |
-| `telemetry_attribute_literal` | deny | telemetry fields to be recorded with a generated `trogon_semconv` constant |
-| `telemetry_key_value_literal` | deny | `KeyValue` keys to be built from a generated `trogon_semconv` constant |
-| `telemetry_metric_construction` | deny | metric instruments to be constructed through a generated `trogon_semconv::metric::build_*` constructor |
-| `telemetry_metric_name_literal` | deny | metric instruments to be named with a generated `trogon_semconv` constant |
-| `telemetry_span_name_literal` | deny | spans to be named with a generated `trogon_semconv` constant |
+| `std_env_access` | deny | environment variables to be read through an injected environment adapter |
+| `telemetry_attribute_literal` | deny | telemetry fields to be recorded with a generated semconv constant |
+| `telemetry_key_value_literal` | deny | `KeyValue` keys to be built from a generated semconv constant |
+| `telemetry_metric_construction` | deny | metric instruments to be constructed through a generated semconv constructor |
+| `telemetry_metric_name_literal` | deny | metric instruments to be named with a generated semconv constant |
+| `telemetry_span_name_literal` | deny | spans to be named with a generated semconv constant |
 | `test_module_naming` | deny | private unit tests to live in the owner's `tests` module, in a sibling file or under the owner's module directory |
 | `unbounded_channel` | deny | a channel to be given an explicit capacity, so a slow consumer applies backpressure |
 | `unstructured_log_fields` | deny | log values to be recorded as `tracing` fields, not format arguments in the message |
@@ -194,14 +194,24 @@ are not migrated by adopting the library.
 ## Configuration
 
 The default `trogon` profile preserves the Trogon environment, generated
-telemetry, and write-precondition policies. Workspaces that use different
-adapters can select `portable` in their workspace-root `dylint.toml`:
+telemetry, and write-precondition policies. Workspaces that use a different
+environment boundary but still generate OpenTelemetry semconv constants can
+select `telemetry` in their workspace-root `dylint.toml`:
+
+```toml
+[trogon_dylint_lints]
+profile = "telemetry"
+```
+
+Workspaces that use different adapters and do not yet have a semconv policy can
+select `portable`:
 
 ```toml
 [trogon_dylint_lints]
 profile = "portable"
 ```
 
+The telemetry profile omits `std_env_access` and `weakened_write_precondition`.
 The portable profile omits `std_env_access`, the `telemetry_*` rules, and
 `weakened_write_precondition`. Structural rules and the safety checks remain
 active. Unknown profile values, malformed values, and unknown fields in this

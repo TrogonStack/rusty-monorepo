@@ -11,6 +11,9 @@ pub(crate) struct PolicyConfig {
 enum Profile {
     #[default]
     Trogon,
+    /// Keep generated telemetry policy while leaving Trogon-specific adapter
+    /// rules disabled.
+    Telemetry,
     Portable,
 }
 
@@ -34,5 +37,9 @@ impl PolicyConfig {
 
     pub(crate) fn uses_trogon_adapters(self) -> bool {
         matches!(self.profile, Profile::Trogon)
+    }
+
+    pub(crate) fn uses_telemetry_adapters(self) -> bool {
+        matches!(self.profile, Profile::Trogon | Profile::Telemetry)
     }
 }

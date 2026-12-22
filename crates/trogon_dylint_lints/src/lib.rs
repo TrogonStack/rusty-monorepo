@@ -1653,13 +1653,15 @@ impl<'tcx> LateLintPass<'tcx> for TrogonLints {
         self.doc_hidden_access.check_expr(cx, expr);
         self.error_string_comparison.check_expr(cx, expr);
         self.serde_json_macro.check_expr(cx, expr);
-        if self.policy.uses_trogon_adapters() {
-            self.std_env_access.check_expr(cx, expr);
+        if self.policy.uses_telemetry_adapters() {
             self.telemetry_attribute_literal.check_expr(cx, expr);
             self.telemetry_key_value_literal.check_expr(cx, expr);
             self.telemetry_metric_construction.check_expr(cx, expr);
             self.telemetry_metric_name_literal.check_expr(cx, expr);
             self.telemetry_span_name_literal.check_expr(cx, expr);
+        }
+        if self.policy.uses_trogon_adapters() {
+            self.std_env_access.check_expr(cx, expr);
         }
         self.unstructured_log_fields.check_expr(cx, expr);
     }
@@ -1798,6 +1800,13 @@ fn ui_doc_hidden_access_owned_crates() {
 fn ui_portable_profile() {
     dylint_testing::ui::Test::src_base(env!("CARGO_PKG_NAME"), "ui_portable_profile")
         .dylint_toml("[trogon_dylint_lints]\nprofile = \"portable\"\n")
+        .run();
+}
+
+#[test]
+fn ui_telemetry_profile() {
+    dylint_testing::ui::Test::src_base(env!("CARGO_PKG_NAME"), "ui_telemetry_profile")
+        .dylint_toml("[trogon_dylint_lints]\nprofile = \"telemetry\"\n")
         .run();
 }
 

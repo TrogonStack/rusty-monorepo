@@ -11,10 +11,10 @@ pub(crate) struct TelemetryMetricConstruction;
 
 impl TelemetryMetricConstruction {
     pub(crate) fn check_expr<'tcx>(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
-        // `trogon-semconv`'s generated `build_*` constructors are the one place
-        // allowed to open an instrument builder; every other crate must call
+        // A generated semconv crate's `build_*` constructors are the one place
+        // allowed to open an instrument builder. Every other crate must call
         // them rather than restating name, description, and unit inline.
-        if cx.tcx.crate_name(LOCAL_CRATE).as_str() == "trogon_semconv" {
+        if cx.tcx.crate_name(LOCAL_CRATE).as_str().ends_with("_semconv") {
             return;
         }
 
@@ -35,9 +35,9 @@ impl TelemetryMetricConstruction {
             cx,
             TELEMETRY_METRIC_CONSTRUCTION,
             segment.ident.span,
-            "metric instrument constructed outside `trogon_semconv`",
+            "metric instrument constructed outside a semconv crate",
             |diag| {
-                diag.help("construct the instrument with a generated `trogon_semconv::metric::build_*` constructor instead of opening the builder inline");
+                diag.help("construct the instrument with a generated semconv metric constructor instead of opening the builder inline");
             },
         );
     }
