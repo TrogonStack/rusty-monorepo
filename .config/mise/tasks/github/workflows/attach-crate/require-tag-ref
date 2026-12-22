@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+#MISE description = "Refuse a manual dispatch that is not on a release tag"
+set -euo pipefail
+cd "${MISE_PROJECT_ROOT:?}"
+if [ "${GITHUB_REF_TYPE:?}" != "tag" ]; then
+  echo "::error::Dispatch this workflow on a release tag, not ${GITHUB_REF:-}"
+  exit 1
+fi

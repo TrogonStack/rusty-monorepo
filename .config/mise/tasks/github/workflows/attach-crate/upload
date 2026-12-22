@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+#MISE description = "Attach the packaged crate to its release"
+set -euo pipefail
+cd "${MISE_PROJECT_ROOT:?}"
+gh release upload "${TAG:?}" target/package/*.crate --clobber

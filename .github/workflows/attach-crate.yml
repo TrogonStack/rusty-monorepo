@@ -10,6 +10,9 @@ on:
         type: string
   workflow_dispatch:
 
+env:
+  MISE_TASK_RUN_AUTO_INSTALL: "false"
+
 permissions:
   contents: write
   id-token: write
@@ -21,33 +24,29 @@ jobs:
     env:
       TAG: ${{ inputs.tag || github.ref_name }}
     steps:
-      - name: Require a release tag
-        if: github.event_name == 'workflow_dispatch' && github.ref_type != 'tag'
-        run: |
-          echo "::error::Dispatch this workflow on a release tag, not $GITHUB_REF"
-          exit 1
-
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.TAG }}
           persist-credentials: false
 
-      # Provenance records this run's commit, so it must be the tagged one, or the registry rejects the crate.
-      - name: Require the run to be on the tagged commit
-        run: |
-          tagged=$(git rev-parse HEAD)
-          if [ "$tagged" != "$GITHUB_SHA" ]; then
-            echo "::error::$TAG points to $tagged but this run is for $GITHUB_SHA; run: gh workflow run attach-crate.yml --ref $TAG"
-            exit 1
-          fi
-
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - name: Install mise
+        uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         with:
-          toolchain: stable
+          version: 2026.9.1
+          install_args: rust
 
-      # Verifies the archive builds on its own before anyone can depend on it.
+      - name: Require a release tag
+        if: github.event_name == 'workflow_dispatch'
+        run: mise run github:workflows:attach-crate:require-tag-ref
+
+      - name: Require the run to be on the tagged commit
+        run: mise run github:workflows:attach-crate:require-tagged-commit
+
+      - name: Require the tag to name the package and its version
+        run: mise run github:workflows:attach-crate:verify-tag
+
       - name: Package
-        run: cargo package -p "${TAG%@v*}"
+        run: mise run github:workflows:attach-crate:package
 
       # The registry refuses a crate without provenance from this repository at the tagged commit.
       - name: Attest the crate
@@ -58,4 +57,4 @@ jobs:
       - name: Attach the crate to the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$TAG" target/package/*.crate --clobber
+        run: mise run github:workflows:attach-crate:upload

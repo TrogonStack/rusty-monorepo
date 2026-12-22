@@ -5,6 +5,9 @@ on:
     branches:
       - main
 
+env:
+  MISE_TASK_RUN_AUTO_INSTALL: "false"
+
 permissions:
   contents: write
   issues: write
@@ -50,13 +53,18 @@ jobs:
         with:
           token: ${{ steps.releaser.outputs.token }}
 
-      # A monorepo release only reports the paths it released, so the tag is rebuilt from the manifest it just bumped.
+      - name: Install mise
+        if: contains(fromJSON(steps.release.outputs.paths_released || '[]'), 'crates/trogon_nats')
+        uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        with:
+          version: 2026.9.1
+          install: false
+          cache: false
+
       - name: Registry release
         id: nats
         if: contains(fromJSON(steps.release.outputs.paths_released || '[]'), 'crates/trogon_nats')
-        run: |
-          version=$(jq -r '."crates/trogon_nats"' .github/release-please-manifest.json)
-          echo "tag=trogon_nats@v$version" >> "$GITHUB_OUTPUT"
+        run: mise run github:workflows:release-please:record-nats-tag
 
   attach-crate:
     needs: release-please
@@ -81,6 +89,17 @@ jobs:
     env:
       TAG: ${{ needs.release-please.outputs.nats_tag }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install mise
+        uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        with:
+          version: 2026.9.1
+          install: false
+          cache: false
+
       - name: Google Cloud auth
         uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
         with:
@@ -104,12 +123,7 @@ jobs:
           repositories: cargo-registry
           permission-actions: write
 
-      # The registry downloads the crate from the release, verifies its attestation and runs its own checks.
       - name: Publish to the registry
         env:
           GH_TOKEN: ${{ steps.registry.outputs.token }}
-        run: >-
-          gh workflow run publish.yml
-          -R TrogonStack/cargo-registry
-          -f repository="$GITHUB_REPOSITORY"
-          -f tag="$TAG"
+        run: mise run github:workflows:release-please:publish-to-registry
