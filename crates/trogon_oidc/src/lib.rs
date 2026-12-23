@@ -254,8 +254,10 @@ impl Audience {
 #[derive(Clone, Deserialize)]
 pub struct TokenResponse {
     /// The access token returned by the provider.
+    #[serde(default)]
     pub access_token: String,
     /// The access-token type, usually `Bearer`.
+    #[serde(default)]
     pub token_type: String,
     /// The access-token lifetime in seconds.
     pub expires_in: Option<u64>,
@@ -416,6 +418,34 @@ impl OidcClient {
         redirect_uri: &str,
         scopes: &[&str],
     ) -> Result<AuthorizationAttempt, OidcError> {
+        let state = random_value()?;
+        let nonce = random_value()?;
+        let code_verifier = random_value()?;
+        self.authorization_with_values(
+            client_id,
+            redirect_uri,
+            scopes,
+            &state,
+            &nonce,
+            &code_verifier,
+        )
+    }
+
+    /// Build an authorization request from application-owned state bindings.
+    ///
+    /// This is for applications that already create and persist their own
+    /// browser state, nonce, and PKCE verifier. The values are copied into the
+    /// returned attempt and remain required during code exchange and ID-token
+    /// verification.
+    pub fn authorization_with_values(
+        &self,
+        client_id: &str,
+        redirect_uri: &str,
+        scopes: &[&str],
+        state: &str,
+        nonce: &str,
+        code_verifier: &str,
+    ) -> Result<AuthorizationAttempt, OidcError> {
         if client_id.trim().is_empty() {
             return Err(OidcError::MissingClientId);
         }
@@ -428,10 +458,16 @@ impl OidcClient {
         {
             return Err(OidcError::InvalidScopes);
         }
+        if state.is_empty()
+            || nonce.is_empty()
+            || !(43..=128).contains(&code_verifier.len())
+            || !code_verifier
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~'))
+        {
+            return Err(OidcError::InvalidAuthorizationBinding);
+        }
         let endpoint = Url::parse(&self.metadata.authorization_endpoint).map_err(|_| OidcError::InvalidEndpoint)?;
-        let state = random_value()?;
-        let nonce = random_value()?;
-        let code_verifier = random_value()?;
         let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(code_verifier.as_bytes()));
         let mut url = endpoint;
         url.query_pairs_mut()
@@ -439,15 +475,15 @@ impl OidcClient {
             .append_pair("client_id", client_id)
             .append_pair("redirect_uri", redirect_uri)
             .append_pair("scope", &scopes.join(" "))
-            .append_pair("state", &state)
-            .append_pair("nonce", &nonce)
+            .append_pair("state", state)
+            .append_pair("nonce", nonce)
             .append_pair("code_challenge", &challenge)
             .append_pair("code_challenge_method", "S256");
         Ok(AuthorizationAttempt {
             url,
-            state,
-            nonce,
-            code_verifier,
+            state: state.to_owned(),
+            nonce: nonce.to_owned(),
+            code_verifier: code_verifier.to_owned(),
             client_id: client_id.to_owned(),
             redirect_uri: redirect_uri.to_owned(),
         })
@@ -648,6 +684,9 @@ pub enum OidcError {
     /// Client secret was empty when supplied.
     #[error("OIDC client secret cannot be empty")]
     InvalidClientSecret,
+    /// Authorization state, nonce, or PKCE verifier was malformed.
+    #[error("OIDC authorization bindings are invalid")]
+    InvalidAuthorizationBinding,
     /// Response exceeded a bounded size.
     #[error("OIDC response was too large")]
     ResponseTooLarge,
