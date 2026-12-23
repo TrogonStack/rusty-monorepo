@@ -1,6 +1,6 @@
 use super::agent_env::AgentEnv;
 use super::agent_id::AgentId;
-use super::constants::{DEVIN_MARKER, ENV_SIGNALS};
+use super::constants::DEVIN_MARKER;
 use crate::fs::FileSystem;
 use std::path::Path;
 
@@ -54,20 +54,55 @@ fn is_set(env: &dyn AgentEnv, key: &str) -> bool {
 }
 
 fn detect_raw(env: &dyn AgentEnv, fs: &dyn FileSystem) -> Option<String> {
-    if let Some(explicit) = env
-        .var("AI_AGENT")
-        .map(|v| v.trim().to_string())
-        .filter(|v| !v.is_empty())
-    {
-        return Some(explicit);
-    }
-    for (keys, name) in ENV_SIGNALS.iter() {
-        if keys.iter().any(|key| is_set(env, key)) {
-            if *name == "claude" && is_set(env, "CLAUDE_CODE_IS_COWORK") {
-                return Some("cowork".to_string());
-            }
-            return Some((*name).to_string());
+    let named = |name: &str| Some(name.to_string());
+    if let Some(explicit) = env.var("AI_AGENT").filter(|v| !v.is_empty()) {
+        let name = explicit.trim();
+        if !name.is_empty() {
+            return match name {
+                "github-copilot" | "github-copilot-cli" => named("github-copilot"),
+                other => named(other),
+            };
         }
+    }
+    if is_set(env, "CURSOR_TRACE_ID") {
+        return named("cursor");
+    }
+    if is_set(env, "CURSOR_AGENT") || env.var("CURSOR_EXTENSION_HOST_ROLE").as_deref() == Some("agent-exec") {
+        return named("cursor-cli");
+    }
+    if is_set(env, "GEMINI_CLI") {
+        return named("gemini");
+    }
+    if ["CODEX_SANDBOX", "CODEX_CI", "CODEX_THREAD_ID"]
+        .iter()
+        .any(|key| is_set(env, key))
+    {
+        return named("codex");
+    }
+    if is_set(env, "ANTIGRAVITY_AGENT") {
+        return named("antigravity");
+    }
+    if is_set(env, "AUGMENT_AGENT") {
+        return named("augment-cli");
+    }
+    if env.var("OPENCODE").as_deref() == Some("1") || is_set(env, "OPENCODE_CLIENT") {
+        return named("opencode");
+    }
+    if is_set(env, "CLAUDECODE") || is_set(env, "CLAUDE_CODE") {
+        return if is_set(env, "CLAUDE_CODE_IS_COWORK") {
+            named("cowork")
+        } else {
+            named("claude")
+        };
+    }
+    if is_set(env, "REPL_ID") {
+        return named("replit");
+    }
+    if ["COPILOT_MODEL", "COPILOT_ALLOW_ALL", "COPILOT_GITHUB_TOKEN"]
+        .iter()
+        .any(|key| is_set(env, key))
+    {
+        return named("github-copilot");
     }
     fs.exists(Path::new(DEVIN_MARKER)).then(|| "devin".to_string())
 }

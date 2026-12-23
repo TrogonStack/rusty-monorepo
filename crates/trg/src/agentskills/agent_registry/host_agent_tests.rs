@@ -72,3 +72,60 @@ fn names_map_to_agent_ids_with_version_suffixes_stripped() {
     assert_eq!(id("mystery"), None);
     assert_eq!(id(""), None);
 }
+
+#[test]
+fn cursor_agent_role_and_opencode_flag_are_signals() {
+    assert_eq!(
+        detect(&[("CURSOR_EXTENSION_HOST_ROLE", "agent-exec")]),
+        Some("cursor-cli".to_string())
+    );
+    assert_eq!(detect(&[("OPENCODE", "1")]), Some("opencode".to_string()));
+    assert_eq!(detect(&[("OPENCODE", "0")]), None);
+}
+
+#[test]
+fn explicit_copilot_names_are_normalized_and_blank_values_fall_through() {
+    assert_eq!(
+        detect(&[("AI_AGENT", "github-copilot-cli")]),
+        Some("github-copilot".to_string())
+    );
+    assert_eq!(detect(&[("AI_AGENT", "v0")]), Some("v0".to_string()));
+    assert_eq!(
+        detect(&[("AI_AGENT", "  "), ("GEMINI_CLI", "1")]),
+        Some("gemini".to_string())
+    );
+}
+
+#[test]
+fn each_signal_beats_every_later_one_in_upstream_order() {
+    let ladder: [(&str, &str); 12] = [
+        ("AI_AGENT", "explicit"),
+        ("CURSOR_TRACE_ID", "cursor"),
+        ("CURSOR_AGENT", "cursor-cli"),
+        ("GEMINI_CLI", "gemini"),
+        ("CODEX_CI", "codex"),
+        ("ANTIGRAVITY_AGENT", "antigravity"),
+        ("AUGMENT_AGENT", "augment-cli"),
+        ("OPENCODE_CLIENT", "opencode"),
+        ("CLAUDECODE", "claude"),
+        ("REPL_ID", "replit"),
+        ("COPILOT_ALLOW_ALL", "github-copilot"),
+        ("DEVIN_MARKER", "devin"),
+    ];
+    for start in 0..ladder.len() {
+        let pairs: Vec<(&str, &str)> = ladder[start..]
+            .iter()
+            .filter(|(key, _)| *key != "DEVIN_MARKER")
+            .map(|(key, _)| (*key, "explicit"))
+            .collect();
+        let env = env_of(&pairs);
+        let fs = FakeFs::with_dirs(&["/opt/.devin"]);
+        let got = detect_raw(&env, &fs);
+        let expected = if ladder[start].0 == "AI_AGENT" {
+            "explicit"
+        } else {
+            ladder[start].1
+        };
+        assert_eq!(got.as_deref(), Some(expected), "signal {}", ladder[start].0);
+    }
+}

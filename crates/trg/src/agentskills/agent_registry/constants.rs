@@ -17,22 +17,6 @@ pub const DEFAULT_SELECTED_AGENTS: [AgentId; 4] =
 
 pub const DEVIN_MARKER: &str = "/opt/.devin";
 
-pub const ENV_SIGNALS: [(&[&str], &str); 10] = [
-    (&["CURSOR_TRACE_ID"], "cursor"),
-    (&["CURSOR_AGENT"], "cursor-cli"),
-    (&["GEMINI_CLI"], "gemini"),
-    (&["CODEX_SANDBOX", "CODEX_CI", "CODEX_THREAD_ID"], "codex"),
-    (&["ANTIGRAVITY_AGENT"], "antigravity"),
-    (&["AUGMENT_AGENT"], "augment-cli"),
-    (&["OPENCODE_CLIENT"], "opencode"),
-    (&["CLAUDECODE", "CLAUDE_CODE"], "claude"),
-    (&["REPL_ID"], "replit"),
-    (
-        &["COPILOT_MODEL", "COPILOT_ALLOW_ALL", "COPILOT_GITHUB_TOKEN"],
-        "github-copilot",
-    ),
-];
-
 #[cfg(test)]
 pub const HOME: &str = "/home/u";
 
