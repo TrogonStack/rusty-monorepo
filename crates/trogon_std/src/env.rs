@@ -1,8 +1,6 @@
 //! Environment access that can be replaced in tests and embedding applications.
 
-use std::collections::HashMap;
 use std::env::VarError;
-use std::hash::BuildHasher;
 
 #[cfg(feature = "test-support")]
 mod test_support;
@@ -27,27 +25,12 @@ impl ReadEnv for SystemEnv {
     }
 }
 
-impl<S: BuildHasher> ReadEnv for HashMap<String, String, S> {
-    #[inline]
-    fn var(&self, name: &str) -> Result<String, VarError> {
-        self.get(name).cloned().ok_or(VarError::NotPresent)
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{ReadEnv, SystemEnv};
-    use std::collections::HashMap;
+    use super::SystemEnv;
 
     #[test]
     fn system_env_is_a_zero_sized_process_adapter() {
         assert_eq!(std::mem::size_of::<SystemEnv>(), 0);
-    }
-
-    #[test]
-    fn map_env_returns_values_and_reports_missing_names() {
-        let env = HashMap::from([(String::from("VALUE"), String::from("present"))]);
-        assert_eq!(env.var("VALUE").expect("value"), "present");
-        assert!(matches!(env.var("MISSING"), Err(std::env::VarError::NotPresent)));
     }
 }
