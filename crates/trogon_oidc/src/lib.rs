@@ -2,10 +2,13 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::net::IpAddr;
+use std::str::FromStr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+use ipnet::IpNet;
 use jsonwebtoken::jwk::{AlgorithmParameters, EllipticCurve, Jwk, KeyAlgorithm, KeyOperations, PublicKeyUse};
 use jsonwebtoken::{decode, decode_header, Algorithm, DecodingKey, Validation};
 use reqwest::redirect::Policy;
@@ -21,6 +24,152 @@ const MAX_DISCOVERY_BYTES: usize = 1024 * 1024;
 const MAX_JWKS_BYTES: usize = 1024 * 1024;
 const MAX_TOKEN_RESPONSE_BYTES: usize = 1024 * 1024;
 const MAX_TOKEN_BYTES: usize = 128 * 1024;
+
+/// The authentication boundary selected by an application deployment.
+///
+/// The modes are mutually exclusive. Direct OIDC is the browser authorization
+/// code flow. Trusted proxy accepts a proxy-forwarded, application-verified
+/// bearer token only from a configured network boundary. JWT-only exposes no
+/// browser login and verifies bearer tokens directly at the API boundary.
+#[derive(Clone, Debug, Deserialize, serde::Serialize, PartialEq, Eq)]
+#[serde(tag = "mode", rename_all = "snake_case")]
+pub enum AuthConfig {
+    /// Browser sign-in through an OIDC authorization server.
+    DirectOidc {
+        /// OIDC issuer used for discovery and ID-token validation.
+        issuer: String,
+        /// Registered OIDC client identifier.
+        client_id: String,
+        /// Exact HTTPS callback URI registered for the client.
+        redirect_uri: String,
+        /// Optional file containing a confidential client secret.
+        #[serde(default)]
+        client_secret_file: Option<String>,
+        /// Scopes requested by the browser flow.
+        #[serde(default = "default_scopes")]
+        scopes: Vec<String>,
+    },
+    /// A trusted reverse proxy forwards a bearer token for verification.
+    TrustedProxy {
+        /// Issuer used to verify the proxy-forwarded token.
+        issuer: String,
+        /// Audience required on the proxy-forwarded token.
+        audience: String,
+        /// Header carrying the bearer token. Only explicit token headers are accepted.
+        #[serde(default = "default_token_header")]
+        token_header: String,
+        /// Source networks allowed to submit the proxy-forwarded token.
+        trusted_proxy_networks: Vec<String>,
+    },
+    /// API bearer authentication with no browser login surface.
+    JwtOnly {
+        /// Issuer used to verify API bearer tokens.
+        issuer: String,
+        /// Accepted token audiences.
+        audiences: Vec<String>,
+    },
+}
+
+impl AuthConfig {
+    /// Validate the selected authentication boundary and its mode-specific fields.
+    pub fn validate(&self) -> Result<(), AuthConfigError> {
+        match self {
+            Self::DirectOidc {
+                issuer,
+                client_id,
+                redirect_uri,
+                client_secret_file,
+                scopes,
+            } => {
+                validate_issuer(issuer).map_err(|_| AuthConfigError::InvalidIssuer)?;
+                validate_redirect_uri(redirect_uri).map_err(|_| AuthConfigError::InvalidRedirectUri)?;
+                if client_id.trim().is_empty()
+                    || scopes.is_empty()
+                    || !scopes.iter().any(|scope| scope == "openid")
+                    || scopes
+                        .iter()
+                        .any(|scope| scope.is_empty() || scope.contains(char::is_whitespace))
+                    || client_secret_file.as_deref().is_some_and(|path| path.trim().is_empty())
+                {
+                    return Err(AuthConfigError::InvalidDirectOidc);
+                }
+            }
+            Self::TrustedProxy {
+                issuer,
+                audience,
+                token_header,
+                trusted_proxy_networks,
+            } => {
+                validate_issuer(issuer).map_err(|_| AuthConfigError::InvalidIssuer)?;
+                if audience.trim().is_empty()
+                    || !matches!(token_header.as_str(), "Authorization" | "X-Forwarded-Access-Token")
+                    || trusted_proxy_networks.is_empty()
+                    || trusted_proxy_networks
+                        .iter()
+                        .any(|network| IpNet::from_str(network).is_err())
+                {
+                    return Err(AuthConfigError::InvalidTrustedProxy);
+                }
+            }
+            Self::JwtOnly { issuer, audiences } => {
+                validate_issuer(issuer).map_err(|_| AuthConfigError::InvalidIssuer)?;
+                if audiences.is_empty() || audiences.iter().any(|audience| audience.trim().is_empty()) {
+                    return Err(AuthConfigError::InvalidJwtOnly);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Return true when a request source is inside the configured proxy boundary.
+    pub fn trusts_proxy_peer(&self, peer: IpAddr) -> bool {
+        match self {
+            Self::TrustedProxy {
+                trusted_proxy_networks, ..
+            } => trusted_proxy_networks
+                .iter()
+                .filter_map(|network| IpNet::from_str(network).ok())
+                .any(|network| network.contains(&peer)),
+            _ => false,
+        }
+    }
+
+    /// Return the bearer header configured for a trusted proxy deployment.
+    pub fn token_header(&self) -> Option<&str> {
+        match self {
+            Self::TrustedProxy { token_header, .. } => Some(token_header),
+            _ => None,
+        }
+    }
+}
+
+/// Errors returned when an authentication boundary is incomplete or ambiguous.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum AuthConfigError {
+    /// The issuer must satisfy the HTTPS OIDC issuer rules.
+    #[error("authentication issuer is invalid")]
+    InvalidIssuer,
+    /// The direct browser callback must satisfy the redirect URI rules.
+    #[error("direct OIDC redirect URI is invalid")]
+    InvalidRedirectUri,
+    /// Direct OIDC is missing a required browser-flow field.
+    #[error("direct OIDC configuration is invalid")]
+    InvalidDirectOidc,
+    /// Trusted proxy configuration has an invalid boundary or token header.
+    #[error("trusted proxy configuration is invalid")]
+    InvalidTrustedProxy,
+    /// JWT-only configuration has no usable audience.
+    #[error("JWT-only configuration is invalid")]
+    InvalidJwtOnly,
+}
+
+fn default_scopes() -> Vec<String> {
+    vec!["openid".to_owned()]
+}
+
+fn default_token_header() -> String {
+    "X-Forwarded-Access-Token".to_owned()
+}
 
 /// OIDC provider metadata from `/.well-known/openid-configuration`.
 #[derive(Clone, Debug, Deserialize)]
@@ -195,10 +344,17 @@ pub struct OidcClient {
 impl OidcClient {
     /// Discover a provider from its configured HTTPS issuer.
     pub async fn discover(issuer: &str) -> Result<Self, OidcError> {
+        Self::discover_with_client(secure_client()?, issuer).await
+    }
+
+    /// Discover a provider using an application-configured HTTP client.
+    ///
+    /// The caller must configure the client with HTTPS-only requests, disabled
+    /// redirects, and the intended proxy or trust roots before passing it here.
+    pub async fn discover_with_client(http: Client, issuer: &str) -> Result<Self, OidcError> {
         let issuer_url = validate_issuer(issuer)?;
         let discovery_url = discovery_url(&issuer_url)?;
-        let client = secure_client()?;
-        let response = client
+        let response = http
             .get(discovery_url)
             .send()
             .await
@@ -207,7 +363,7 @@ impl OidcClient {
             .map_err(OidcError::Http)?;
         let bytes = bounded_body(response, MAX_DISCOVERY_BYTES).await?;
         let metadata: ProviderMetadata = serde_json::from_slice(&bytes).map_err(OidcError::Metadata)?;
-        Self::from_metadata_with_client(client, issuer_url, metadata)
+        Self::from_metadata_with_client(http, issuer_url, metadata)
     }
 
     /// Build a client from already fetched metadata.
@@ -690,6 +846,51 @@ mod tests {
             client.authorization("console", "https://console.example/callback", &["profile"]),
             Err(OidcError::InvalidScopes)
         ));
+    }
+
+    #[test]
+    fn authentication_modes_validate_without_ambiguous_fields() {
+        let direct = AuthConfig::DirectOidc {
+            issuer: "https://issuer.example".to_owned(),
+            client_id: "console".to_owned(),
+            redirect_uri: "https://console.example/auth/callback".to_owned(),
+            client_secret_file: None,
+            scopes: vec!["openid".to_owned(), "profile".to_owned()],
+        };
+        assert!(direct.validate().is_ok());
+
+        let proxy = AuthConfig::TrustedProxy {
+            issuer: "https://issuer.example".to_owned(),
+            audience: "console".to_owned(),
+            token_header: "X-Forwarded-Access-Token".to_owned(),
+            trusted_proxy_networks: vec!["10.0.0.0/8".to_owned()],
+        };
+        assert!(proxy.validate().is_ok());
+        assert!(proxy.trusts_proxy_peer("10.1.2.3".parse().expect("peer")));
+        assert!(!proxy.trusts_proxy_peer("192.0.2.1".parse().expect("peer")));
+
+        let jwt = AuthConfig::JwtOnly {
+            issuer: "https://issuer.example".to_owned(),
+            audiences: vec!["api".to_owned()],
+        };
+        assert!(jwt.validate().is_ok());
+    }
+
+    #[test]
+    fn authentication_modes_reject_unsafe_proxy_headers_and_empty_audiences() {
+        let proxy = AuthConfig::TrustedProxy {
+            issuer: "https://issuer.example".to_owned(),
+            audience: "console".to_owned(),
+            token_header: "X-User".to_owned(),
+            trusted_proxy_networks: vec!["10.0.0.0/8".to_owned()],
+        };
+        assert!(matches!(proxy.validate(), Err(AuthConfigError::InvalidTrustedProxy)));
+
+        let jwt = AuthConfig::JwtOnly {
+            issuer: "https://issuer.example".to_owned(),
+            audiences: vec![],
+        };
+        assert!(matches!(jwt.validate(), Err(AuthConfigError::InvalidJwtOnly)));
     }
 
     #[test]

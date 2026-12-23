@@ -14,6 +14,7 @@ reqwest = { workspace = true, features = ["form"] }
 serde = { workspace = true }
 serde_json = { workspace = true, features = ["raw_value"] }
 sha2 = "0.11"
+ipnet = "2.11"
 trogon_claims = { path = "../trogon_claims", features = ["json"] }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["sync", "time"] }
