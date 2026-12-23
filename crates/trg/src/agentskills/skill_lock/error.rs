@@ -15,6 +15,12 @@ pub enum LockError {
         path = path.display()
     )]
     Busy { path: PathBuf },
+
+    #[error(
+        "Timed out waiting for {path}: another trg process is updating trg.lock. If none is running, delete the file, then retry.",
+        path = path.display()
+    )]
+    LocalBusy { path: PathBuf },
 }
 
 impl LockError {
@@ -22,6 +28,13 @@ impl LockError {
         Self::Io {
             path: path.into(),
             source,
+        }
+    }
+
+    pub fn into_local(self) -> Self {
+        match self {
+            Self::Busy { path } => Self::LocalBusy { path },
+            other => other,
         }
     }
 

@@ -251,3 +251,48 @@ fn the_installed_dir_lives_under_the_agents_directory() {
         "install dir"
     );
 }
+
+#[test]
+fn files_added_beside_a_skill_file_scoped_skill_show_as_modified() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = ProjectLock::installed_dir(root.path(), &name("scoped"));
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("SKILL.md"), "scoped").unwrap();
+    let mut scoped = entry("o/s");
+    scoped.computed_hash_scope = HashScope::SkillFile;
+    scoped.computed_hash =
+        Some(crate::agentskills::skill_lock::skill_content::compute_skill_file_hash(&dir, "SKILL.md").unwrap());
+    fs::write(dir.join("extra.md"), "extra").unwrap();
+    let mut lock = ProjectLock::default();
+    lock.insert(name("scoped"), scoped);
+    let installed: BTreeSet<SkillName> = [name("scoped")].into_iter().collect();
+    let clones = CloneRoots::default();
+
+    assert_eq!(
+        lock.statuses(root.path(), &installed, &clones)[&name("scoped")],
+        SkillStatus::Modified,
+        "files beside SKILL.md change the folder hash"
+    );
+}
+
+#[test]
+fn update_writes_under_the_mutex_and_releases_it() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join(".config/trg/trg.lock");
+    ProjectLock::update(&path, |lock| lock.insert(name("a"), entry("o/a"))).unwrap();
+    ProjectLock::update(&path, |lock| lock.insert(name("b"), entry("o/b"))).unwrap();
+
+    let lock = ProjectLock::read(&path).unwrap();
+    assert_eq!(lock.skills().len(), 2, "both updates kept");
+    assert!(!path.with_extension("lock.lock").exists(), "mutex released");
+}
+
+#[test]
+fn a_busy_local_lock_reports_the_local_error() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("trg.lock");
+    fs::create_dir(root.path().join("trg.lock.lock")).unwrap();
+
+    let error = ProjectLock::update(&path, |_| ()).unwrap_err();
+    assert!(matches!(error, LockError::LocalBusy { .. }), "local busy: {error}");
+}

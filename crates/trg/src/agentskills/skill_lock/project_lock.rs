@@ -13,6 +13,7 @@ use super::atomic_write::write_file_atomic;
 use super::clone_roots::CloneRoots;
 use super::content_hash::ContentHash;
 use super::error::LockError;
+use super::file_mutex::with_file_lock;
 use super::project_lock_entry::ProjectLockEntry;
 use super::project_lock_version::ProjectLockVersion;
 use super::skill_name::SkillName;
@@ -101,7 +102,7 @@ impl ProjectLock {
         for (name, entry) in &self.skills {
             let status = if installed.contains(name) {
                 let dir = Self::installed_dir(root, name);
-                SkillStatus::of_installed(&dir, entry.computed_hash.as_ref(), entry.computed_hash_scope, clones)
+                SkillStatus::of_installed(&dir, entry.computed_hash.as_ref(), clones)
             } else {
                 SkillStatus::Missing
             };
@@ -142,6 +143,20 @@ impl ProjectLock {
             Err(error) => return Err(LockError::io(path, error)),
         };
         Self::from_toml(&text).map_err(|error| LockError::invalid(path, error.message().to_string()))
+    }
+
+    /// Reads, changes and writes the lock at `path` while holding its mutex.
+    pub fn update<T>(path: &Path, change: impl FnOnce(&mut Self) -> T) -> Result<T, LockError> {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|error| LockError::io(parent, error))?;
+        }
+        with_file_lock(path, || {
+            let mut lock = Self::read(path)?;
+            let result = change(&mut lock);
+            lock.write(path)?;
+            Ok(result)
+        })
+        .map_err(LockError::into_local)?
     }
 
     pub fn write(&self, path: &Path) -> Result<(), LockError> {
