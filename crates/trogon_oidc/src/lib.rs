@@ -614,6 +614,16 @@ impl OidcClient {
         });
         Ok(set)
     }
+
+    /// Fetch and cache the provider's JSON Web Key Set.
+    ///
+    /// Applications that need to map a verified OIDC subject into a
+    /// product-specific identity can reuse this cached set with their own
+    /// credential verifier. The protocol validation remains owned by this
+    /// client.
+    pub async fn fetch_jwks(&self) -> Result<jsonwebtoken::jwk::JwkSet, OidcError> {
+        self.jwks().await
+    }
 }
 
 /// Errors returned by discovery, authorization, token exchange, or validation.
