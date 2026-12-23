@@ -7,7 +7,7 @@
 use crate::client::{FlushClient, PublishClient, QueueSubscribeClient, RequestClient, SubscribeClient};
 use async_nats::client::{SubscribeError, SubscribeErrorKind};
 use async_nats::subject::ToSubject;
-use async_nats::{HeaderMap, Message};
+use async_nats::{HeaderMap, Message, Request};
 use bytes::Bytes;
 use futures_core::Stream;
 use std::collections::{HashMap, VecDeque};
@@ -310,14 +310,8 @@ impl RequestClient for MockNatsClient {
         Err(MockError("mock: request not implemented".to_owned()))
     }
 
-    async fn request_with_headers_and_timeout<S: ToSubject + Send>(
-        &self,
-        subject: S,
-        headers: HeaderMap,
-        payload: Bytes,
-        _timeout: std::time::Duration,
-    ) -> Result<Message, MockError> {
-        RequestClient::request_with_headers(self, subject, headers, payload).await
+    async fn send_request<S: ToSubject + Send>(&self, _subject: S, _request: Request) -> Result<Message, MockError> {
+        Err(MockError("mock: request not implemented".to_owned()))
     }
 }
 
@@ -405,14 +399,14 @@ impl RequestClient for AdvancedMockNatsClient {
         }
     }
 
-    async fn request_with_headers_and_timeout<S: ToSubject + Send>(
-        &self,
-        subject: S,
-        headers: HeaderMap,
-        payload: Bytes,
-        _timeout: std::time::Duration,
-    ) -> Result<Message, MockError> {
-        RequestClient::request_with_headers(self, subject, headers, payload).await
+    async fn send_request<S: ToSubject + Send>(&self, subject: S, request: Request) -> Result<Message, MockError> {
+        RequestClient::request_with_headers(
+            self,
+            subject,
+            request.headers.unwrap_or_default(),
+            request.payload.unwrap_or_default(),
+        )
+        .await
     }
 }
 

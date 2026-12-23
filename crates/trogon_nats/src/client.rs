@@ -5,12 +5,11 @@
 //! `test-support` feature) without a server.
 
 use async_nats::subject::ToSubject;
-use async_nats::{HeaderMap, Message};
+use async_nats::{HeaderMap, Message, Request};
 use bytes::Bytes;
 use futures_core::Stream;
 use std::error::Error;
 use std::future::Future;
-use std::time::Duration;
 
 /// Subscribes to a subject.
 pub trait SubscribeClient: Send + Sync + Clone + 'static {
@@ -50,20 +49,11 @@ pub trait RequestClient: Send + Sync + Clone + 'static {
         payload: Bytes,
     ) -> impl Future<Output = Result<Message, Self::RequestError>> + Send;
 
-    /// Sends a request like [`Self::request_with_headers`], and waits up to
-    /// `timeout` for the reply instead of the client's own default.
-    ///
-    /// An `async_nats` client gives up on every request after the
-    /// `request_timeout` it was connected with (10 s unless set), however long
-    /// the caller means to wait, so a caller with a deadline of its own passes
-    /// it here. It has no default, so a wrapper around another client has to
-    /// decide to forward it rather than fall back to the capped request.
-    fn request_with_headers_and_timeout<S: ToSubject + Send>(
+    /// Sends the upstream [`async_nats::Request`] unchanged.
+    fn send_request<S: ToSubject + Send>(
         &self,
         subject: S,
-        headers: HeaderMap,
-        payload: Bytes,
-        timeout: Duration,
+        request: Request,
     ) -> impl Future<Output = Result<Message, Self::RequestError>> + Send;
 }
 
@@ -120,18 +110,12 @@ impl RequestClient for async_nats::Client {
         async_nats::Client::request_with_headers(self, subject, headers, payload).await
     }
 
-    async fn request_with_headers_and_timeout<S: ToSubject + Send>(
+    async fn send_request<S: ToSubject + Send>(
         &self,
         subject: S,
-        headers: HeaderMap,
-        payload: Bytes,
-        timeout: Duration,
+        request: Request,
     ) -> Result<Message, Self::RequestError> {
-        let request = async_nats::Request::new()
-            .headers(headers)
-            .payload(payload)
-            .timeout(Some(timeout));
-        self.send_request(subject, request).await
+        async_nats::Client::send_request(self, subject, request).await
     }
 }
 

@@ -6,7 +6,7 @@
 
 use std::time::Duration;
 
-use async_nats::HeaderMap;
+use async_nats::{HeaderMap, Request};
 use bytes::Bytes;
 use futures_util::StreamExt;
 use trogon_nats::client::{FlushClient, PublishClient, QueueSubscribeClient, RequestClient, SubscribeClient};
@@ -77,12 +77,13 @@ async fn request_gets_the_responders_reply() {
         }
     });
 
-    let reply = RequestClient::request_with_headers_and_timeout(
+    let reply = RequestClient::send_request(
         &requester,
         "roundtrip.request",
-        HeaderMap::new(),
-        Bytes::from_static(b"ping"),
-        WAIT,
+        Request::new()
+            .headers(HeaderMap::new())
+            .payload(Bytes::from_static(b"ping"))
+            .timeout(Some(WAIT)),
     )
     .await
     .expect("reply");

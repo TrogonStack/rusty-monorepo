@@ -1,7 +1,7 @@
 #![cfg(feature = "test-support")]
 #![allow(clippy::unwrap_used)]
 
-use async_nats::{HeaderMap, Message};
+use async_nats::{HeaderMap, Message, Request};
 use bytes::Bytes;
 use futures_util::StreamExt;
 use trogon_nats::client::{FlushClient, PublishClient, QueueSubscribeClient, RequestClient, SubscribeClient};
@@ -90,11 +90,12 @@ async fn canned_replies_answer_requests() {
     client.set_response_with_headers("svc", headers, Bytes::from_static(b"pong"));
 
     let reply = client
-        .request_with_headers_and_timeout(
+        .send_request(
             "svc",
-            HeaderMap::new(),
-            Bytes::from_static(b"ping"),
-            std::time::Duration::from_secs(1),
+            Request::new()
+                .headers(HeaderMap::new())
+                .payload(Bytes::from_static(b"ping"))
+                .timeout(Some(std::time::Duration::from_secs(1))),
         )
         .await
         .unwrap();
