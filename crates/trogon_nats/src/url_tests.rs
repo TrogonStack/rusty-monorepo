@@ -1,6 +1,20 @@
 use super::*;
 
 #[test]
+fn nats_url_rejects_non_nats_schemes() {
+    assert!(NatsUrl::parse("http://host:4222").is_err());
+}
+
+#[test]
+fn nats_url_debug_redacts_userinfo() {
+    let url = NatsUrl::parse("nats://alice:secret@host:4222").unwrap();
+
+    let debug = format!("{url:?}");
+    assert!(debug.contains("<redacted>"));
+    assert!(!debug.contains("secret"));
+}
+
+#[test]
 fn split_userinfo_ends_at_the_last_at_sign_of_the_authority() {
     assert_eq!(
         split_userinfo("nats://u:p@ss@host:4222"),

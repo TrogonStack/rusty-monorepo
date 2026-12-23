@@ -45,7 +45,7 @@ pub mod trace;
 mod unsupported;
 mod url;
 
-pub use async_nats::{Client, ConnectOptions, ServerAddr};
+pub use async_nats::{Client, ConnectOptions};
 pub use auth::{NatsAuth, NatsConfig};
 pub use auth_misconfiguration::AuthMisconfiguration;
 pub use connect::{
@@ -60,4 +60,4 @@ pub use tls::{ClientCertificate, IncompleteClientCertificate, NatsTls, TlsMiscon
 pub use token::NatsToken;
 pub use trogon_std::env::{ReadEnv, SystemEnv};
 pub use unsupported::UnsupportedVariable;
-pub use url::ConflictingUrlCredentials;
+pub use url::{ConflictingUrlCredentials, NatsUrl};

@@ -36,7 +36,7 @@ mod lifeline;
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use crate::{connect_or_fail, ConnectError, NatsConfig, NatsTls, ServerAddr};
+use crate::{connect_or_fail, ConnectError, NatsConfig, NatsTls, NatsUrl};
 
 pub use subscription_barrier::{confirm_subscribed, ConfirmSubscribedError};
 
@@ -81,14 +81,14 @@ enum Backend {
 
 /// A JetStream-enabled NATS server for a test.
 pub struct NatsTestServer {
-    url: ServerAddr,
+    url: NatsUrl,
     backend: Backend,
 }
 
 impl std::fmt::Debug for NatsTestServer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("NatsTestServer")
-            .field("url", &self.url.as_url_str())
+            .field("url", &self.url)
             .field("backend", &self.backend_name())
             .finish()
     }
@@ -148,7 +148,7 @@ impl NatsTestServer {
 
     /// The server URL, such as `nats://127.0.0.1:4222`.
     pub fn url(&self) -> &str {
-        self.url.as_url_str()
+        self.url.as_str()
     }
 
     /// Which backend serves this: `external`, `local`, or `docker`.

@@ -3,9 +3,9 @@
 use std::path::PathBuf;
 use trogon_std::env::InMemoryEnv;
 
-use trogon_nats::{CredentialValue, Location, NatsAuth, NatsConfig, NatsIdentity, NatsTls, ServerAddr};
+use trogon_nats::{CredentialValue, Location, NatsAuth, NatsConfig, NatsIdentity, NatsTls, NatsUrl};
 
-fn server(raw: &str) -> ServerAddr {
+fn server(raw: &str) -> NatsUrl {
     raw.parse().unwrap()
 }
 

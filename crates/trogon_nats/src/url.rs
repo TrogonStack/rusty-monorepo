@@ -2,9 +2,70 @@
 //! never sends a `user:password@` or `token@` prefix, so the prefix is taken
 //! off the address here; `auth` turns it into authentication.
 
+use async_nats::ServerAddr;
+use std::fmt;
+use std::io;
+use std::str::FromStr;
+
+/// A validated NATS server URL owned by this crate.
+///
+/// The value uses async-nats' validated server address internally, while this
+/// type keeps the public API independent of the transport crate and redacts
+/// URL credentials from its debug representation.
+#[derive(Clone, Eq, Hash, PartialEq)]
+pub struct NatsUrl(ServerAddr);
+
+impl NatsUrl {
+    /// Parses a NATS server URL, accepting the same schemes and bare addresses
+    /// as async-nats' [`ServerAddr`].
+    pub fn parse(raw: &str) -> Result<Self, io::Error> {
+        raw.parse::<ServerAddr>().map(Self::from)
+    }
+
+    pub fn as_str(&self) -> &str {
+        self.0.as_url_str()
+    }
+
+    pub(crate) fn scheme(&self) -> &str {
+        self.0.scheme()
+    }
+}
+
+impl fmt::Debug for NatsUrl {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("NatsUrl")
+            .field(&redact_server_userinfo(self.as_str()))
+            .finish()
+    }
+}
+
+impl From<ServerAddr> for NatsUrl {
+    fn from(value: ServerAddr) -> Self {
+        Self(value)
+    }
+}
+
+impl FromStr for NatsUrl {
+    type Err = io::Error;
+
+    fn from_str(raw: &str) -> Result<Self, Self::Err> {
+        Self::parse(raw)
+    }
+}
+
 /// Different servers carry different userinfo, so no single credential applies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ConflictingUrlCredentials;
+
+pub(crate) fn redact_server_userinfo(server: &str) -> String {
+    let authority_start = server.find("://").map_or(0, |scheme_end| scheme_end + 3);
+    let Some(userinfo_end) = server[authority_start..].rfind('@') else {
+        return server.to_owned();
+    };
+    let userinfo_end = authority_start + userinfo_end;
+
+    format!("{}<redacted>{}", &server[..authority_start], &server[userinfo_end..])
+}
 
 /// Splits `server` into the address without userinfo and the raw userinfo.
 ///

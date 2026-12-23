@@ -1,4 +1,3 @@
-use async_nats::ServerAddr;
 use secrecy::SecretString;
 
 use crate::auth_misconfiguration::AuthMisconfiguration;
@@ -8,7 +7,7 @@ use crate::identity::NatsIdentity;
 use crate::tls::{NatsTls, TlsMisconfiguration};
 use crate::token::NatsToken;
 use crate::unsupported::UnsupportedVariable;
-use crate::url::{decode, strip_userinfo, ConflictingUrlCredentials};
+use crate::url::{decode, strip_userinfo, ConflictingUrlCredentials, NatsUrl};
 
 /// NATS authentication: one identity, plus a token that may accompany any of
 /// them or stand alone. There is at most one token, so two tokens cannot be
@@ -108,9 +107,10 @@ impl NatsConfig {
         }
     }
 
-    /// Builds a config from an upstream-validated NATS server address.
-    pub fn from_url(url: ServerAddr) -> Self {
-        Self::new(vec![url.as_url_str().to_owned()], NatsAuth::none())
+    /// Builds a config from a validated NATS server URL.
+    pub fn from_url(url: impl Into<NatsUrl>) -> Self {
+        let url = url.into();
+        Self::new(vec![url.as_str().to_owned()], NatsAuth::none())
     }
 
     pub fn with_tls(mut self, tls: NatsTls) -> Self {

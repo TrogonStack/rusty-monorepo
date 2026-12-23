@@ -252,13 +252,7 @@ fn servers_for_logging(servers: &[String]) -> Vec<String> {
 /// path indistinguishable from the end of userinfo, so everything up to the
 /// last `@` is redacted rather than risk showing a secret.
 pub fn redact_server_userinfo(server: &str) -> String {
-    let authority_start = server.find("://").map_or(0, |scheme_end| scheme_end + 3);
-    let Some(userinfo_end) = server[authority_start..].rfind('@') else {
-        return server.to_owned();
-    };
-    let userinfo_end = authority_start + userinfo_end;
-
-    format!("{}<redacted>{}", &server[..authority_start], &server[userinfo_end..])
+    crate::url::redact_server_userinfo(server)
 }
 
 /// Returns before any server answers and keeps dialing, then reconnecting, in
