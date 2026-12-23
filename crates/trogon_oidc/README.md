@@ -41,3 +41,29 @@ let identity = oidc.verify_id_token(id_token, &attempt).await?;
 The application still owns the session implementation, user or tenant mapping,
 and the claims it attaches to downstream requests. This crate owns the OIDC
 protocol checks shared by those callers.
+
+Authentication deployment settings are validated when they are constructed.
+Applications can use the same constructors for code-defined settings, while
+JSON or YAML configuration keeps the tagged `mode` shape and runs through the
+same constructors during deserialization.
+
+```rust,ignore
+let config = AuthConfig::direct_oidc(
+    "https://issuer.example",
+    "console",
+    "https://console.example/auth/callback",
+    None,
+    ["openid", "profile"],
+)?;
+
+let proxy = AuthConfig::trusted_proxy(
+    "https://issuer.example",
+    "console",
+    "X-Forwarded-Access-Token",
+    ["10.0.0.0/8"],
+)?;
+```
+
+There is no separate `validate` step. `Issuer`, `RedirectUri`, `ScopeSet`,
+`TokenHeader`, `TrustedProxyNetworks`, and the audience types expose only
+validated values through their constructors.
