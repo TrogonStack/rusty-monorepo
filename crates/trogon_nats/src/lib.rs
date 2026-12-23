@@ -45,7 +45,7 @@ pub mod trace;
 mod unsupported;
 mod url;
 
-pub use async_nats::{Client, ConnectOptions};
+pub use async_nats::{Client, ConnectOptions, ServerAddr};
 pub use auth::{NatsAuth, NatsConfig};
 pub use auth_misconfiguration::AuthMisconfiguration;
 pub use connect::{

@@ -36,7 +36,7 @@ mod lifeline;
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use crate::{connect_or_fail, ConnectError, NatsConfig, NatsTls};
+use crate::{connect_or_fail, ConnectError, NatsConfig, NatsTls, ServerAddr};
 
 pub use subscription_barrier::{confirm_subscribed, ConfirmSubscribedError};
 
@@ -81,14 +81,14 @@ enum Backend {
 
 /// A JetStream-enabled NATS server for a test.
 pub struct NatsTestServer {
-    url: String,
+    url: ServerAddr,
     backend: Backend,
 }
 
 impl std::fmt::Debug for NatsTestServer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("NatsTestServer")
-            .field("url", &self.url)
+            .field("url", &self.url.as_url_str())
             .field("backend", &self.backend_name())
             .finish()
     }
@@ -103,28 +103,19 @@ impl NatsTestServer {
     /// longer for a container that has to be pulled. It is safe to call from async code.
     pub fn start() -> Result<Self, StartError> {
         if let Some(url) = external_url() {
-            return Ok(Self {
-                url,
-                backend: Backend::External,
-            });
+            return Self::from_url(url, Backend::External, "external");
         }
         if let Some(binary) = local::find_binary() {
             let server = local::LocalServer::start(&binary).map_err(|reason| StartError::Failed {
                 backend: "local nats-server",
                 reason,
             })?;
-            return Ok(Self {
-                url: server.url(),
-                backend: Backend::Local(server),
-            });
+            return Self::from_url(server.url(), Backend::Local(server), "local nats-server");
         }
         #[cfg(feature = "test-support-docker")]
         if docker::is_available() {
             let server = docker::DockerServer::start().map_err(StartError::from_docker)?;
-            return Ok(Self {
-                url: server.url(),
-                backend: Backend::Docker(Box::new(server)),
-            });
+            return Self::from_url(server.url(), Backend::Docker(Box::new(server)), "docker");
         }
         Err(StartError::NoBackend)
     }
@@ -157,7 +148,7 @@ impl NatsTestServer {
 
     /// The server URL, such as `nats://127.0.0.1:4222`.
     pub fn url(&self) -> &str {
-        &self.url
+        self.url.as_url_str()
     }
 
     /// Which backend serves this: `external`, `local`, or `docker`.
@@ -173,10 +164,18 @@ impl NatsTestServer {
     /// Connects a new client without TLS (a `tls://` external URL keeps TLS on).
     pub async fn client(&self) -> Result<async_nats::Client, ConnectError> {
         let mut config = NatsConfig::from_url(self.url.clone());
-        if !self.url.starts_with("tls://") {
+        if self.url.scheme() != "tls" {
             config = config.with_tls(NatsTls::Disabled);
         }
         connect_or_fail(&config, CONNECT_TIMEOUT).await
+    }
+
+    fn from_url(url: String, backend: Backend, backend_name: &'static str) -> Result<Self, StartError> {
+        let url = url.parse().map_err(|error| StartError::Failed {
+            backend: backend_name,
+            reason: format!("invalid NATS URL: {error}"),
+        })?;
+        Ok(Self { url, backend })
     }
 }
 

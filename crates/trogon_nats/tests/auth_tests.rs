@@ -3,7 +3,11 @@
 use std::path::PathBuf;
 use trogon_std::env::InMemoryEnv;
 
-use trogon_nats::{CredentialValue, Location, NatsAuth, NatsConfig, NatsIdentity, NatsTls};
+use trogon_nats::{CredentialValue, Location, NatsAuth, NatsConfig, NatsIdentity, NatsTls, ServerAddr};
+
+fn server(raw: &str) -> ServerAddr {
+    raw.parse().unwrap()
+}
 
 fn env_with(pairs: &[(&str, &str)]) -> InMemoryEnv {
     let mut env = InMemoryEnv::new();
@@ -35,7 +39,7 @@ fn from_env_delegates_to_settings() {
 
 #[test]
 fn from_url_convenience() {
-    let config = NatsConfig::from_url("nats://custom:4222");
+    let config = NatsConfig::from_url(server("nats://custom:4222"));
 
     assert_eq!(config.servers, vec!["nats://custom:4222"]);
     assert!(config.auth.unwrap().is_none());
@@ -49,9 +53,14 @@ fn with_tls_attaches_tls() {
         client_cert: None,
     };
 
-    assert_eq!(NatsConfig::from_url("nats://x:4222").with_tls(tls.clone()).tls, Ok(tls));
     assert_eq!(
-        NatsConfig::from_url("nats://x:4222").with_tls(NatsTls::Disabled).tls,
+        NatsConfig::from_url(server("nats://x:4222")).with_tls(tls.clone()).tls,
+        Ok(tls)
+    );
+    assert_eq!(
+        NatsConfig::from_url(server("nats://x:4222"))
+            .with_tls(NatsTls::Disabled)
+            .tls,
         Ok(NatsTls::Disabled)
     );
 }
@@ -166,7 +175,7 @@ fn explicit_auth_ignores_conflicting_url_userinfo() {
 
 #[test]
 fn from_url_uses_userinfo() {
-    let config = NatsConfig::from_url("nats://alice:pw@host:4222");
+    let config = NatsConfig::from_url(server("nats://alice:pw@host:4222"));
 
     assert_eq!(config.servers, vec!["nats://host:4222"]);
     assert!(matches!(config.auth.unwrap().identity, NatsIdentity::UserPassword { ref user, .. } if user == "alice"));

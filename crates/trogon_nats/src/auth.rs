@@ -1,3 +1,4 @@
+use async_nats::ServerAddr;
 use secrecy::SecretString;
 
 use crate::auth_misconfiguration::AuthMisconfiguration;
@@ -107,8 +108,9 @@ impl NatsConfig {
         }
     }
 
-    pub fn from_url(url: impl Into<String>) -> Self {
-        Self::new(vec![url.into()], NatsAuth::none())
+    /// Builds a config from an upstream-validated NATS server address.
+    pub fn from_url(url: ServerAddr) -> Self {
+        Self::new(vec![url.as_url_str().to_owned()], NatsAuth::none())
     }
 
     pub fn with_tls(mut self, tls: NatsTls) -> Self {
