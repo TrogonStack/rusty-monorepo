@@ -1,0 +1,9 @@
+mod config_file_tests;
+mod document_tests;
+mod input_tests;
+mod layer_tests;
+mod loaded_settings_tests;
+mod max_index_size_tests;
+mod patterns_tests;
+mod project_root_tests;
+mod suggest_tests;

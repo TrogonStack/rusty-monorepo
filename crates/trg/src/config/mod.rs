@@ -171,6 +171,10 @@ struct FileRoot {
     exec: Option<HashMap<String, ExecEntryRaw>>,
     #[serde(default)]
     git: Option<GitSection>,
+    /// Left untyped here: only `trg ai skills` reads it, so a mistake in this
+    /// table must not stop any other command from loading the file.
+    #[serde(default, rename = "skills")]
+    _skills: Option<toml::Value>,
 }
 
 #[derive(Debug, Deserialize)]
