@@ -356,13 +356,8 @@ impl OidcClient {
     pub async fn discover_with_client(http: Client, issuer: &str) -> Result<Self, OidcError> {
         let issuer_url = validate_issuer(issuer)?;
         let discovery_url = discovery_url(&issuer_url)?;
-        let response = http
-            .get(discovery_url)
-            .send()
-            .await
-            .map_err(OidcError::Http)?
-            .error_for_status()
-            .map_err(OidcError::Http)?;
+        let response = http.get(discovery_url).send().await.map_err(OidcError::Http)?;
+        let response = successful_response(response)?;
         let bytes = bounded_body(response, MAX_DISCOVERY_BYTES).await?;
         let metadata: ProviderMetadata = serde_json::from_slice(&bytes).map_err(OidcError::Metadata)?;
         Self::from_metadata_with_client(http, issuer_url, metadata)
@@ -421,14 +416,7 @@ impl OidcClient {
         let state = random_value()?;
         let nonce = random_value()?;
         let code_verifier = random_value()?;
-        self.authorization_with_values(
-            client_id,
-            redirect_uri,
-            scopes,
-            &state,
-            &nonce,
-            &code_verifier,
-        )
+        self.authorization_with_values(client_id, redirect_uri, scopes, &state, &nonce, &code_verifier)
     }
 
     /// Build an authorization request from application-owned state bindings.
@@ -520,9 +508,8 @@ impl OidcClient {
             .form(&form)
             .send()
             .await
-            .map_err(OidcError::Http)?
-            .error_for_status()
             .map_err(OidcError::Http)?;
+        let response = successful_response(response)?;
         let bytes = bounded_body(response, MAX_TOKEN_RESPONSE_BYTES).await?;
         serde_json::from_slice(&bytes).map_err(OidcError::TokenResponse)
     }
@@ -617,9 +604,8 @@ impl OidcClient {
             .get(&self.metadata.jwks_uri)
             .send()
             .await
-            .map_err(OidcError::Http)?
-            .error_for_status()
             .map_err(OidcError::Http)?;
+        let response = successful_response(response)?;
         let bytes = bounded_body(response, MAX_JWKS_BYTES).await?;
         let set: jsonwebtoken::jwk::JwkSet = serde_json::from_slice(&bytes).map_err(OidcError::Jwks)?;
         *self.jwks.write().await = Some(JwksCache {
@@ -636,6 +622,9 @@ pub enum OidcError {
     /// HTTP transport or status failure.
     #[error("OIDC HTTP request failed")]
     Http(#[source] reqwest::Error),
+    /// The provider returned a redirect or another non-success status.
+    #[error("OIDC provider returned HTTP status {0}")]
+    HttpStatus(reqwest::StatusCode),
     /// Metadata JSON was invalid.
     #[error("OIDC provider metadata was invalid")]
     Metadata(#[source] serde_json::Error),
@@ -728,6 +717,14 @@ async fn bounded_body(mut response: reqwest::Response, limit: usize) -> Result<V
         body.extend_from_slice(&chunk);
     }
     Ok(body)
+}
+
+fn successful_response(response: reqwest::Response) -> Result<reqwest::Response, OidcError> {
+    if response.status().is_success() {
+        Ok(response)
+    } else {
+        Err(OidcError::HttpStatus(response.status()))
+    }
 }
 
 fn validate_issuer(value: &str) -> Result<Url, OidcError> {
