@@ -2,7 +2,6 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use super::config_lock::ConfigLock;
 use super::config_scope::ConfigScope;
 use super::constants::{MAX_CONFIG_FILE_BYTES, SKILLS_TABLE};
 use super::error::SettingsError;
@@ -10,6 +9,7 @@ use super::layer::SettingsLayer;
 use super::location::GlobalConfigLocation;
 use super::project_root::ProjectRoot;
 use super::warning::ConfigWarning;
+use crate::agentskills::skill_lock::file_mutex::with_file_lock;
 
 /// One of the two config files, read and written under the rules of its scope:
 /// a project file stays inside its project and holds nothing but `[skills]`.
@@ -121,9 +121,11 @@ impl ConfigFile {
             .map(|table| SettingsLayer::parse(&table, self.scope, &self.path)))
     }
 
-    pub fn lock(&self) -> Result<ConfigLock, SettingsError> {
+    /// Runs `body` while no other process is rewriting this file, so two
+    /// `config set` calls cannot each read the old text and lose the other's change.
+    pub fn locked<T>(&self, body: impl FnOnce() -> Result<T, SettingsError>) -> Result<T, SettingsError> {
         let target = self.write_target()?;
-        ConfigLock::acquire(&target)
+        with_file_lock(&target, body)?
     }
 
     /// Replaces the file with `text` in one step, so a reader never sees half

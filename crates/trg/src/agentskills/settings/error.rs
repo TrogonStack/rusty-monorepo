@@ -2,6 +2,7 @@ use std::io;
 use std::path::PathBuf;
 
 use super::constants::MAX_CONFIG_FILE_BYTES;
+use crate::agentskills::skill_lock::error::LockError;
 
 /// A config file that cannot be read, trusted or written.
 #[derive(Debug, thiserror::Error)]
@@ -24,13 +25,25 @@ pub enum SettingsError {
     #[error("Config file already exists: {}", .0.display())]
     FileExists(PathBuf),
     #[error(
-        "Timed out waiting for {}: another trg process is updating the config file. If none is running, delete {}, then retry.",
-        path.display(),
-        lock.display()
+        "Timed out waiting for {}: another trg process is updating the config file. If none is running, delete the file, then retry.",
+        .0.display()
     )]
-    LockBusy { path: PathBuf, lock: PathBuf },
+    LockBusy(PathBuf),
     #[error("cannot write {}: {source}", path.display())]
     Write { path: PathBuf, source: io::Error },
+}
+
+impl From<LockError> for SettingsError {
+    fn from(error: LockError) -> Self {
+        match error {
+            LockError::Busy { path } | LockError::LocalBusy { path } => Self::LockBusy(path),
+            LockError::Io { path, source } => Self::Write { path, source },
+            LockError::Invalid { path, reason } => Self::Write {
+                path,
+                source: io::Error::other(reason),
+            },
+        }
+    }
 }
 
 impl SettingsError {
@@ -41,7 +54,7 @@ impl SettingsError {
                 "SKILLS_CONFIG_PARSE_ERROR"
             }
             Self::FileExists(_) => "SKILLS_CONFIG_FILE_EXISTS",
-            Self::LockBusy { .. } => "SKILLS_CONFIG_LOCK_TIMEOUT",
+            Self::LockBusy(_) => "SKILLS_CONFIG_LOCK_BUSY",
             Self::Write { .. } => "SKILLS_CONFIG_WRITE_FAILED",
         }
     }

@@ -1,12 +1,11 @@
 //! Settings for `trg ai skills`, layered from the global config and the
 //! project's own `.config/trg/config.toml`.
 
-pub mod agent_id;
+pub mod agent_names;
 pub mod audit_exclusion;
 pub mod choice;
 pub mod config_document;
 pub mod config_file;
-pub mod config_lock;
 pub mod config_scope;
 mod constants;
 pub mod duplicate_policy;

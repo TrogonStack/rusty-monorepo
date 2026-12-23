@@ -1,7 +1,6 @@
+use super::agent_names::known_agents;
 use std::fmt;
 use std::path::PathBuf;
-
-use super::agent_id::AgentId;
 
 /// A mistake in a config file that is reported but does not stop the command:
 /// the offending setting is skipped and the rest still applies.
@@ -69,7 +68,7 @@ impl ConfigWarning {
             Self::LocalKeyIgnored { key, .. } => Some(format!("Run: trg ai skills config set -g {key} <value>")),
             Self::InvalidValue { .. } => None,
             Self::InvalidAgents { suggestions, .. } => {
-                let valid = format!("Valid agents: {}", AgentId::known().join(", "));
+                let valid = format!("Valid agents: {}", known_agents().join(", "));
                 Some(match did_you_mean(suggestions) {
                     Some(hint) => format!("{hint} {valid}"),
                     None => valid,

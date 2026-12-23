@@ -5,7 +5,6 @@ use super::common::CommonArgs;
 use super::environment::Environment;
 use super::report::{failure, out};
 use crate::agentskills::settings::config_document::ConfigDocument;
-use crate::agentskills::settings::error::SettingsError;
 use crate::agentskills::settings::setting_input::resolve_key;
 use crate::exit_code::ExitCode;
 use crate::output::print_json;
@@ -26,21 +25,21 @@ impl UnsetArgs {
             Err(error) => return failure(&error, error.fix()),
         };
         let file = env.file(self.common.write_scope());
-        let result = (|| -> Result<_, SettingsError> {
-            if !file.exists() {
-                return Ok(false);
-            }
-            let _lock = file.lock()?;
-            let Some(text) = file.read_text()? else {
-                return Ok(false);
-            };
-            let mut document = ConfigDocument::parse(&text, file.path())?;
-            let removed = document.unset(key);
-            if removed {
-                file.write(&document.render())?;
-            }
-            Ok(removed)
-        })();
+        let result = if file.exists() {
+            file.locked(|| {
+                let Some(text) = file.read_text()? else {
+                    return Ok(false);
+                };
+                let mut document = ConfigDocument::parse(&text, file.path())?;
+                let removed = document.unset(key);
+                if removed {
+                    file.write(&document.render())?;
+                }
+                Ok(removed)
+            })
+        } else {
+            Ok(false)
+        };
         let removed = match result {
             Ok(removed) => removed,
             Err(error) => return failure(&error, error.fix().map(str::to_string)),

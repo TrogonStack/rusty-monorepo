@@ -1,4 +1,4 @@
-use super::agent_id::AgentId;
+use super::agent_names::closest_known_agents;
 use super::audit_exclusion::AuditExclusion;
 use super::choice::Choice;
 use super::duplicate_policy::DuplicatePolicy;
@@ -12,6 +12,7 @@ use super::max_index_size::MaxIndexSize;
 use super::submodule_policy::SubmodulePolicy;
 use super::suggest::closest;
 use super::symlink_policy::SymlinkPolicy;
+use crate::agentskills::agent_registry::agent_id::AgentId;
 
 /// Names a setting, or says which ones were meant.
 pub fn resolve_key(text: &str) -> Result<ConfigKey, EditError> {
@@ -134,7 +135,7 @@ fn agents(key: ConfigKey, values: &[String]) -> Result<toml_edit::Value, EditErr
     }
     let invalid_ids: Vec<String> = items
         .iter()
-        .filter(|id| AgentId::parse(id).is_none())
+        .filter(|id| AgentId::from_slug(id).is_none())
         .cloned()
         .collect();
     if invalid_ids.is_empty() {
@@ -143,7 +144,7 @@ fn agents(key: ConfigKey, values: &[String]) -> Result<toml_edit::Value, EditErr
     let suggestions = unique(
         invalid_ids
             .iter()
-            .flat_map(|id| AgentId::closest(id))
+            .flat_map(|id| closest_known_agents(id))
             .map(str::to_string),
     );
     Err(EditError::InvalidAgents {

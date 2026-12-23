@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use super::agent_id::AgentId;
+use super::agent_names::closest_known_agents;
 use super::audit_exclusion::AuditExclusion;
 use super::choice::Choice;
 use super::config_scope::ConfigScope;
@@ -16,6 +16,7 @@ use super::submodule_policy::SubmodulePolicy;
 use super::suggest::closest;
 use super::symlink_policy::SymlinkPolicy;
 use super::warning::ConfigWarning;
+use crate::agentskills::agent_registry::agent_id::AgentId;
 
 /// What one config file says about skills. Every setting is optional because a
 /// file only states what it wants to change.
@@ -240,7 +241,7 @@ impl Parser<'_> {
         let mut agents: Vec<AgentId> = Vec::new();
         let mut invalid: Vec<String> = Vec::new();
         for item in &items {
-            match AgentId::parse(item) {
+            match AgentId::from_slug(item) {
                 Some(agent) if !agents.contains(&agent) => agents.push(agent),
                 Some(_) => {}
                 None => invalid.push(item.clone()),
@@ -251,7 +252,7 @@ impl Parser<'_> {
         }
         let mut suggestions: Vec<String> = Vec::new();
         for id in &invalid {
-            for suggestion in AgentId::closest(id) {
+            for suggestion in closest_known_agents(id) {
                 if !suggestions.iter().any(|existing| existing == suggestion) {
                     suggestions.push(suggestion.to_string());
                 }

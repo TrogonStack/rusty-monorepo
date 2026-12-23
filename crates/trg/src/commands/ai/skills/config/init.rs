@@ -25,17 +25,18 @@ pub struct InitArgs {
 /// Writes the starter settings into `file`. Other tables the file carries, such
 /// as `[mcp]` in the global config, are left as they are.
 pub fn create(file: &ConfigFile, scope: ConfigScope, force: bool) -> Result<(), SettingsError> {
-    let _lock = file.lock()?;
-    let template = starter(scope);
-    let existing = file.read_text()?;
-    let Some(text) = existing.filter(|text| !text.trim().is_empty()) else {
-        return file.write(template);
-    };
-    let document = ConfigDocument::parse(&text, file.path())?;
-    if document.has_skills() && !force {
-        return Err(SettingsError::FileExists(file.path().to_path_buf()));
-    }
-    file.write(&document.render_with_skills_from(template))
+    file.locked(|| {
+        let template = starter(scope);
+        let existing = file.read_text()?;
+        let Some(text) = existing.filter(|text| !text.trim().is_empty()) else {
+            return file.write(template);
+        };
+        let document = ConfigDocument::parse(&text, file.path())?;
+        if document.has_skills() && !force {
+            return Err(SettingsError::FileExists(file.path().to_path_buf()));
+        }
+        file.write(&document.render_with_skills_from(template))
+    })
 }
 
 impl InitArgs {
