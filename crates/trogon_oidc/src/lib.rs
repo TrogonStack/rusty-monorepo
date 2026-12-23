@@ -132,6 +132,7 @@ impl fmt::Debug for TokenResponse {
 }
 
 /// A pending authorization-code attempt. Keep it server-side until callback.
+#[derive(Clone, Deserialize, serde::Serialize)]
 pub struct AuthorizationAttempt {
     url: Url,
     state: String,
@@ -658,6 +659,12 @@ mod tests {
         assert!(!attempt.nonce().is_empty());
         assert!(attempt.validate_state(attempt.state()).is_ok());
         assert!(matches!(attempt.validate_state("wrong"), Err(OidcError::StateMismatch)));
+        let restored: AuthorizationAttempt =
+            serde_json::from_str(&serde_json::to_string(&attempt).expect("serialize attempt"))
+                .expect("deserialize attempt");
+        assert_eq!(restored.url(), attempt.url());
+        assert_eq!(restored.state(), attempt.state());
+        assert_eq!(restored.nonce(), attempt.nonce());
     }
 
     #[test]
