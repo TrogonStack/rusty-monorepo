@@ -162,15 +162,7 @@ impl AuthConfig {
         I: IntoIterator<Item = S>,
         S: AsRef<str>,
     {
-        Ok(Self {
-            mode: AuthModeConfig::DirectOidc(DirectOidcConfig::try_new(
-                issuer,
-                client_id,
-                redirect_uri,
-                client_secret_file,
-                scopes,
-            )?),
-        })
+        DirectOidcConfig::try_new(issuer, client_id, redirect_uri, client_secret_file, scopes).map(Into::into)
     }
 
     /// Construct the trusted reverse-proxy token configuration.
@@ -184,14 +176,7 @@ impl AuthConfig {
         I: IntoIterator<Item = S>,
         S: AsRef<str>,
     {
-        Ok(Self {
-            mode: AuthModeConfig::TrustedProxy(TrustedProxyConfig::try_new(
-                issuer,
-                audience,
-                token_header,
-                trusted_proxy_networks,
-            )?),
-        })
+        TrustedProxyConfig::try_new(issuer, audience, token_header, trusted_proxy_networks).map(Into::into)
     }
 
     /// Construct the direct JWT bearer-token configuration.
@@ -200,9 +185,7 @@ impl AuthConfig {
         I: IntoIterator<Item = S>,
         S: AsRef<str>,
     {
-        Ok(Self {
-            mode: AuthModeConfig::JwtOnly(JwtOnlyConfig::try_new(issuer, audiences)?),
-        })
+        JwtOnlyConfig::try_new(issuer, audiences).map(Into::into)
     }
 
     /// Return the selected deployment mode.
@@ -470,6 +453,30 @@ impl TokenHeader {
     }
 }
 
+impl FromStr for TokenHeader {
+    type Err = AuthConfigError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Self::try_new(value)
+    }
+}
+
+impl TryFrom<&str> for TokenHeader {
+    type Error = AuthConfigError;
+
+    fn try_from(value: &str) -> Result<Self, Self::Error> {
+        Self::try_new(value)
+    }
+}
+
+impl TryFrom<String> for TokenHeader {
+    type Error = AuthConfigError;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        Self::try_new(value)
+    }
+}
+
 impl ScopeSet {
     /// Construct a non-empty scope set containing the required `openid` scope.
     pub fn try_new<I, S>(scopes: I) -> Result<Self, AuthConfigError>
@@ -498,6 +505,14 @@ impl ScopeSet {
 impl Default for ScopeSet {
     fn default() -> Self {
         Self(vec!["openid".to_owned()])
+    }
+}
+
+impl TryFrom<Vec<String>> for ScopeSet {
+    type Error = AuthConfigError;
+
+    fn try_from(scopes: Vec<String>) -> Result<Self, Self::Error> {
+        Self::try_new(scopes)
     }
 }
 
@@ -530,6 +545,25 @@ impl TrustedProxyNetworks {
     }
 }
 
+impl TryFrom<Vec<String>> for TrustedProxyNetworks {
+    type Error = AuthConfigError;
+
+    fn try_from(networks: Vec<String>) -> Result<Self, Self::Error> {
+        Self::try_new(networks)
+    }
+}
+
+impl TryFrom<Vec<IpNet>> for TrustedProxyNetworks {
+    type Error = AuthConfigError;
+
+    fn try_from(networks: Vec<IpNet>) -> Result<Self, Self::Error> {
+        if networks.is_empty() {
+            return Err(AuthConfigError::InvalidTrustedProxyNetworks);
+        }
+        Ok(Self(networks))
+    }
+}
+
 impl AudienceSet {
     /// Construct a non-empty set of token audiences.
     pub fn try_new<I, S>(audiences: I) -> Result<Self, AuthConfigError>
@@ -553,9 +587,53 @@ impl AudienceSet {
     }
 }
 
+impl TryFrom<Vec<String>> for AudienceSet {
+    type Error = AuthConfigError;
+
+    fn try_from(audiences: Vec<String>) -> Result<Self, Self::Error> {
+        Self::try_new(audiences)
+    }
+}
+
 impl std::fmt::Display for Issuer {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(self.as_str())
+    }
+}
+
+impl AsRef<str> for Issuer {
+    fn as_ref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl FromStr for Issuer {
+    type Err = AuthConfigError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Self::try_new(value)
+    }
+}
+
+impl TryFrom<&str> for Issuer {
+    type Error = AuthConfigError;
+
+    fn try_from(value: &str) -> Result<Self, Self::Error> {
+        Self::try_new(value)
+    }
+}
+
+impl TryFrom<String> for Issuer {
+    type Error = AuthConfigError;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        Self::try_new(value)
+    }
+}
+
+impl From<Issuer> for Url {
+    fn from(value: Issuer) -> Self {
+        value.0
     }
 }
 
@@ -565,25 +643,191 @@ impl std::fmt::Display for RedirectUri {
     }
 }
 
-macro_rules! impl_string_value_traits {
-    ($type:ty) => {
-        impl std::fmt::Display for $type {
-            fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                formatter.write_str(self.as_str())
-            }
-        }
-
-        impl AsRef<str> for $type {
-            fn as_ref(&self) -> &str {
-                self.as_str()
-            }
-        }
-    };
+impl AsRef<str> for RedirectUri {
+    fn as_ref(&self) -> &str {
+        self.as_str()
+    }
 }
 
-impl_string_value_traits!(ClientId);
-impl_string_value_traits!(ClientSecretFile);
-impl_string_value_traits!(TokenAudience);
+impl FromStr for RedirectUri {
+    type Err = AuthConfigError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Self::try_new(value)
+    }
+}
+
+impl TryFrom<&str> for RedirectUri {
+    type Error = AuthConfigError;
+
+    fn try_from(value: &str) -> Result<Self, Self::Error> {
+        Self::try_new(value)
+    }
+}
+
+impl TryFrom<String> for RedirectUri {
+    type Error = AuthConfigError;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        Self::try_new(value)
+    }
+}
+
+impl From<RedirectUri> for Url {
+    fn from(value: RedirectUri) -> Self {
+        value.0
+    }
+}
+
+impl std::fmt::Display for ClientId {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
+impl AsRef<str> for ClientId {
+    fn as_ref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl FromStr for ClientId {
+    type Err = AuthConfigError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Self::try_new(value)
+    }
+}
+
+impl TryFrom<&str> for ClientId {
+    type Error = AuthConfigError;
+
+    fn try_from(value: &str) -> Result<Self, Self::Error> {
+        Self::try_new(value)
+    }
+}
+
+impl TryFrom<String> for ClientId {
+    type Error = AuthConfigError;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        Self::try_new(value)
+    }
+}
+
+impl From<ClientId> for String {
+    fn from(value: ClientId) -> Self {
+        value.0
+    }
+}
+
+impl std::fmt::Display for ClientSecretFile {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
+impl AsRef<str> for ClientSecretFile {
+    fn as_ref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl FromStr for ClientSecretFile {
+    type Err = AuthConfigError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Self::try_new(value)
+    }
+}
+
+impl TryFrom<&str> for ClientSecretFile {
+    type Error = AuthConfigError;
+
+    fn try_from(value: &str) -> Result<Self, Self::Error> {
+        Self::try_new(value)
+    }
+}
+
+impl TryFrom<String> for ClientSecretFile {
+    type Error = AuthConfigError;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        Self::try_new(value)
+    }
+}
+
+impl From<ClientSecretFile> for String {
+    fn from(value: ClientSecretFile) -> Self {
+        value.0
+    }
+}
+
+impl std::fmt::Display for TokenAudience {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
+impl AsRef<str> for TokenAudience {
+    fn as_ref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl FromStr for TokenAudience {
+    type Err = AuthConfigError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Self::try_new(value)
+    }
+}
+
+impl TryFrom<&str> for TokenAudience {
+    type Error = AuthConfigError;
+
+    fn try_from(value: &str) -> Result<Self, Self::Error> {
+        Self::try_new(value)
+    }
+}
+
+impl TryFrom<String> for TokenAudience {
+    type Error = AuthConfigError;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        Self::try_new(value)
+    }
+}
+
+impl From<TokenAudience> for String {
+    fn from(value: TokenAudience) -> Self {
+        value.0
+    }
+}
+
+impl From<DirectOidcConfig> for AuthConfig {
+    fn from(config: DirectOidcConfig) -> Self {
+        Self {
+            mode: AuthModeConfig::DirectOidc(config),
+        }
+    }
+}
+
+impl From<TrustedProxyConfig> for AuthConfig {
+    fn from(config: TrustedProxyConfig) -> Self {
+        Self {
+            mode: AuthModeConfig::TrustedProxy(config),
+        }
+    }
+}
+
+impl From<JwtOnlyConfig> for AuthConfig {
+    fn from(config: JwtOnlyConfig) -> Self {
+        Self {
+            mode: AuthModeConfig::JwtOnly(config),
+        }
+    }
+}
 
 impl Serialize for AuthConfig {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
@@ -717,31 +961,59 @@ impl<'de> Deserialize<'de> for RedirectUri {
     }
 }
 
-macro_rules! impl_string_value_serde {
-    ($type:ty) => {
-        impl Serialize for $type {
-            fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-            where
-                S: Serializer,
-            {
-                serializer.serialize_str(self.as_str())
-            }
-        }
-
-        impl<'de> Deserialize<'de> for $type {
-            fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-            where
-                D: Deserializer<'de>,
-            {
-                Self::try_new(String::deserialize(deserializer)?).map_err(serde::de::Error::custom)
-            }
-        }
-    };
+impl Serialize for ClientId {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
 }
 
-impl_string_value_serde!(ClientId);
-impl_string_value_serde!(ClientSecretFile);
-impl_string_value_serde!(TokenAudience);
+impl<'de> Deserialize<'de> for ClientId {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        Self::try_new(String::deserialize(deserializer)?).map_err(serde::de::Error::custom)
+    }
+}
+
+impl Serialize for ClientSecretFile {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for ClientSecretFile {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        Self::try_new(String::deserialize(deserializer)?).map_err(serde::de::Error::custom)
+    }
+}
+
+impl Serialize for TokenAudience {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for TokenAudience {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        Self::try_new(String::deserialize(deserializer)?).map_err(serde::de::Error::custom)
+    }
+}
 
 impl Serialize for TokenHeader {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
@@ -1616,6 +1888,37 @@ mod tests {
         )
         .expect("proxy config");
         assert_eq!(proxy.token_header(), Some("X-Forwarded-Access-Token"));
+    }
+
+    #[test]
+    fn value_objects_support_standard_conversion_traits() {
+        let issuer = Issuer::try_from("https://issuer.example").expect("issuer");
+        let issuer_url: Url = issuer.clone().into();
+        assert_eq!(issuer_url.as_str(), issuer.as_str());
+        assert_eq!("https://issuer.example".parse::<Issuer>().expect("issuer"), issuer);
+
+        let client_id = ClientId::try_from("console").expect("client ID");
+        let client_id_string: String = client_id.clone().into();
+        assert_eq!(client_id_string, client_id.as_str());
+
+        let token_header = "Authorization".parse::<TokenHeader>().expect("token header");
+        assert_eq!(token_header.as_str(), "Authorization");
+
+        let scopes: ScopeSet = vec!["openid".to_owned(), "profile".to_owned()]
+            .try_into()
+            .expect("scopes");
+        assert_eq!(scopes.as_slice(), ["openid", "profile"]);
+
+        let config: AuthConfig = DirectOidcConfig::try_new(
+            issuer,
+            client_id,
+            "https://console.example/auth/callback",
+            None,
+            scopes.as_slice(),
+        )
+        .expect("direct config")
+        .into();
+        assert_eq!(config.mode(), AuthMode::DirectOidc);
     }
 
     #[test]
