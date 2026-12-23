@@ -24,6 +24,7 @@ base64 = "0.23"
 tokio = { workspace = true, features = ["net", "signal", "time"] }
 toml = { workspace = true }
 toml_edit = { workspace = true }
+unicode-segmentation = { workspace = true }
 secrecy = { workspace = true }
 http = { workspace = true }
 axum = { workspace = true, features = ["http1", "http2", "tokio"] }
