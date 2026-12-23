@@ -34,13 +34,6 @@ impl<S: BuildHasher> ReadEnv for HashMap<String, String, S> {
     }
 }
 
-impl<T: ReadEnv + ?Sized> ReadEnv for &T {
-    #[inline]
-    fn var(&self, name: &str) -> Result<String, VarError> {
-        (**self).var(name)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::{ReadEnv, SystemEnv};
