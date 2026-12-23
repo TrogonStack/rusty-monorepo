@@ -1,15 +1,19 @@
 #![allow(clippy::unwrap_used)]
 
-use std::collections::HashMap;
 use std::path::Path;
+use trogon_std::env::InMemoryEnv;
 
 use secrecy::ExposeSecret;
 use trogon_nats::{CredentialValue, Location, SettingError};
 
 const TEST_SEED: &str = "SUAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 
-fn env_with(pairs: &[(&str, &str)]) -> HashMap<String, String> {
-    pairs.iter().map(|&(k, v)| (k.to_owned(), v.to_owned())).collect()
+fn env_with(pairs: &[(&str, &str)]) -> InMemoryEnv {
+    let mut env = InMemoryEnv::new();
+    for &(name, value) in pairs {
+        env.set(name, value);
+    }
+    env
 }
 
 fn literal_text(value: &CredentialValue) -> Option<&str> {
@@ -110,7 +114,7 @@ fn location_rejects_other_schemes() {
 #[tokio::test]
 async fn resolve_literal_returns_value() {
     let value = CredentialValue::parse("abc").unwrap();
-    assert_eq!(value.resolve(&HashMap::new()).await.unwrap(), "abc");
+    assert_eq!(value.resolve(&InMemoryEnv::new()).await.unwrap(), "abc");
 }
 
 #[tokio::test]
@@ -119,13 +123,13 @@ async fn resolve_file_trims_trailing_newlines_only() {
     tokio::fs::write(file.path(), " secret \r\n\n").await.unwrap();
     let value = CredentialValue::parse(&format!("file://{}", file.path().display())).unwrap();
 
-    assert_eq!(value.resolve(&HashMap::new()).await.unwrap(), " secret ");
+    assert_eq!(value.resolve(&InMemoryEnv::new()).await.unwrap(), " secret ");
 }
 
 #[tokio::test]
 async fn resolve_missing_file_reports_path() {
     let value = CredentialValue::parse("file:///nonexistent/secret").unwrap();
-    let err = value.resolve(&HashMap::new()).await.unwrap_err();
+    let err = value.resolve(&InMemoryEnv::new()).await.unwrap_err();
 
     assert!(matches!(err, SettingError::Read { ref path, .. } if path == Path::new("/nonexistent/secret")));
 }
@@ -141,7 +145,7 @@ async fn resolve_env_reads_named_variable() {
 #[tokio::test]
 async fn resolve_unset_env_fails() {
     let value = CredentialValue::parse("env://MISSING").unwrap();
-    let err = value.resolve(&HashMap::new()).await.unwrap_err();
+    let err = value.resolve(&InMemoryEnv::new()).await.unwrap_err();
 
     assert!(matches!(err, SettingError::EnvUnset { ref name, .. } if name == "MISSING"));
 }
@@ -149,7 +153,7 @@ async fn resolve_unset_env_fails() {
 #[tokio::test]
 async fn resolve_unsupported_fails() {
     let value = CredentialValue::parse("op://vault/item").unwrap();
-    let err = value.resolve(&HashMap::new()).await.unwrap_err();
+    let err = value.resolve(&InMemoryEnv::new()).await.unwrap_err();
 
     assert!(matches!(err, SettingError::UnsupportedScheme(ref scheme) if scheme == "op"));
 }

@@ -2,15 +2,19 @@
 //! Variables), driven through `NatsConfig::from_env` and `connect_options`.
 #![allow(clippy::unwrap_used)]
 
-use std::collections::HashMap;
+use trogon_std::env::InMemoryEnv;
 
 use trogon_nats::{
     connect_options, ConnectError, CredentialValue, NatsAuth, NatsConfig, NatsIdentity, NatsSettings, NatsTls,
     SettingError,
 };
 
-fn env_with(pairs: &[(&str, &str)]) -> HashMap<String, String> {
-    pairs.iter().map(|&(k, v)| (k.to_owned(), v.to_owned())).collect()
+fn env_with(pairs: &[(&str, &str)]) -> InMemoryEnv {
+    let mut env = InMemoryEnv::new();
+    for &(name, value) in pairs {
+        env.set(name, value);
+    }
+    env
 }
 
 fn config(pairs: &[(&str, &str)]) -> NatsConfig {

@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used)]
 
-use std::collections::HashMap;
 use std::time::Duration;
+use trogon_std::env::InMemoryEnv;
 
 use trogon_nats::{
     connect, connect_once_with, connect_options, connect_or_fail, connect_with, redact_server_userinfo,
@@ -11,8 +11,12 @@ use trogon_nats::{
 
 const REFUSING_SERVER: &str = "127.0.0.1:1";
 
-fn env_with(pairs: &[(&str, &str)]) -> HashMap<String, String> {
-    pairs.iter().map(|&(k, v)| (k.to_owned(), v.to_owned())).collect()
+fn env_with(pairs: &[(&str, &str)]) -> InMemoryEnv {
+    let mut env = InMemoryEnv::new();
+    for &(name, value) in pairs {
+        env.set(name, value);
+    }
+    env
 }
 
 fn config_with(auth: impl Into<NatsAuth>) -> NatsConfig {
@@ -44,7 +48,7 @@ fn connect_error_display_invalid_credentials() {
 
 #[tokio::test]
 async fn options_accept_plain_auth_methods() {
-    let env = HashMap::new();
+    let env = InMemoryEnv::new();
     let user_password = NatsIdentity::UserPassword {
         user: "u".into(),
         password: value("p"),
@@ -85,7 +89,7 @@ async fn signed_auth_fails_instead_of_connecting_unauthenticated() {
 
     for (identity, expected) in cases {
         let config = config_with(identity);
-        let options = connect_options(&config, &HashMap::new()).await.unwrap_err();
+        let options = connect_options(&config, &InMemoryEnv::new()).await.unwrap_err();
         let connecting = connect(&config, Duration::from_millis(100)).await.unwrap_err();
 
         for err in [options, connecting] {
@@ -105,7 +109,7 @@ async fn signed_auth_fails_instead_of_connecting_unauthenticated() {
 async fn options_reject_unsupported_secret_scheme() {
     let config = config_with(NatsAuth::token(value("op://vault/item/field")));
 
-    let err = connect_options(&config, &HashMap::new()).await.unwrap_err();
+    let err = connect_options(&config, &InMemoryEnv::new()).await.unwrap_err();
 
     assert!(matches!(
         err,
@@ -151,7 +155,7 @@ async fn options_resolve_references_against_the_given_env() {
 
 #[tokio::test]
 async fn options_apply_tls_settings() {
-    let env = HashMap::new();
+    let env = InMemoryEnv::new();
     let dir = tempfile::tempdir().unwrap();
     let file = |name: &str| {
         let path = dir.path().join(name);
@@ -177,7 +181,7 @@ async fn options_apply_tls_settings() {
 
 #[tokio::test]
 async fn options_reject_unsupported_tls_schemes() {
-    let env = HashMap::new();
+    let env = InMemoryEnv::new();
     let ca = NatsTls::Enabled {
         ca: Location::parse("op://vault/ca"),
         client_cert: None,
@@ -265,7 +269,7 @@ async fn no_servers_is_reported() {
     let config = NatsConfig::new(Vec::new(), NatsAuth::none());
 
     assert!(matches!(
-        connect_options(&config, &HashMap::new()).await.unwrap_err(),
+        connect_options(&config, &InMemoryEnv::new()).await.unwrap_err(),
         ConnectError::NoServers
     ));
     assert!(matches!(
@@ -378,7 +382,7 @@ async fn options_reject_unreadable_tls_files_before_dialing() {
     ];
 
     for (tls, expected) in cases {
-        let err = connect_options(&config_with(NatsAuth::none()).with_tls(tls), &HashMap::new())
+        let err = connect_options(&config_with(NatsAuth::none()).with_tls(tls), &InMemoryEnv::new())
             .await
             .unwrap_err();
         assert!(

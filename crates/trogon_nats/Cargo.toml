@@ -58,5 +58,6 @@ opentelemetry = { version = "0.33", features = ["trace"] }
 opentelemetry_sdk = { version = "0.33", features = ["trace"] }
 serde_json = { workspace = true }
 tempfile = { workspace = true }
+trogon-std = { workspace = true, features = ["test-support"] }
 tokio = { version = "1.55", features = ["fs", "macros", "net", "rt-multi-thread", "sync", "time"] }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["registry"] }

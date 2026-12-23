@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used)]
 
-use std::collections::HashMap;
+use trogon_std::env::InMemoryEnv;
 
 use secrecy::ExposeSecret;
 use trogon_nats::{
@@ -16,8 +16,12 @@ fn literal_text(value: &CredentialValue) -> Option<&str> {
     }
 }
 
-fn env_with(pairs: &[(&str, &str)]) -> HashMap<String, String> {
-    pairs.iter().map(|&(k, v)| (k.to_owned(), v.to_owned())).collect()
+fn env_with(pairs: &[(&str, &str)]) -> InMemoryEnv {
+    let mut env = InMemoryEnv::new();
+    for &(name, value) in pairs {
+        env.set(name, value);
+    }
+    env
 }
 
 fn settings(pairs: &[(&str, &str)]) -> NatsSettings {
@@ -402,7 +406,7 @@ fn resolve_reads_tls_disabled_only_from_the_environment_it_is_given() {
         ..NatsSettings::default()
     };
 
-    assert_eq!(settings.resolve(&HashMap::new()).tls, Ok(NatsTls::default()));
+    assert_eq!(settings.resolve(&InMemoryEnv::new()).tls, Ok(NatsTls::default()));
     assert_eq!(
         settings.resolve(&env_with(&[("NATS_TLS_DISABLED", "yes")])).tls,
         Ok(NatsTls::Disabled)

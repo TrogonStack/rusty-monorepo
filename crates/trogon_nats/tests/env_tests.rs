@@ -1,13 +1,14 @@
 #![allow(clippy::unwrap_used)]
 
-use std::collections::HashMap;
 use std::env::VarError;
 
-use trogon_nats::{ReadEnv, SystemEnv};
+use trogon_nats::SystemEnv;
+use trogon_std::env::{InMemoryEnv, ReadEnv};
 
 #[test]
-fn hash_map_reads_present_and_missing_names() {
-    let env = HashMap::from([("A".to_owned(), "1".to_owned())]);
+fn in_memory_env_reads_present_and_missing_names() {
+    let mut env = InMemoryEnv::new();
+    env.set("A", "1");
 
     assert_eq!(env.var("A").unwrap(), "1");
     assert_eq!(env.var("B"), Err(VarError::NotPresent));

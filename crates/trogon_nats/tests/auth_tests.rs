@@ -1,12 +1,16 @@
 #![allow(clippy::unwrap_used)]
 
-use std::collections::HashMap;
 use std::path::PathBuf;
+use trogon_std::env::InMemoryEnv;
 
 use trogon_nats::{CredentialValue, Location, NatsAuth, NatsConfig, NatsIdentity, NatsTls};
 
-fn env_with(pairs: &[(&str, &str)]) -> HashMap<String, String> {
-    pairs.iter().map(|&(k, v)| (k.to_owned(), v.to_owned())).collect()
+fn env_with(pairs: &[(&str, &str)]) -> InMemoryEnv {
+    let mut env = InMemoryEnv::new();
+    for &(name, value) in pairs {
+        env.set(name, value);
+    }
+    env
 }
 
 fn value(raw: &str) -> CredentialValue {
