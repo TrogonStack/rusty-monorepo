@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 
 use jsonwebtoken::jwk::Jwk;
 use jsonwebtoken::{encode, Algorithm, EncodingKey, Header};
-use rcgen::{generate_simple_self_signed, KeyPair, PKCS_ECDSA_P256_SHA256};
+use rcgen::{generate_simple_self_signed, KeyPair, RsaKeySize, PKCS_ECDSA_P256_SHA256, PKCS_RSA_SHA256};
 use reqwest::{Certificate, Client};
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -25,10 +25,23 @@ pub struct SigningKey {
 impl SigningKey {
     pub fn new(id: &str) -> Self {
         let pair = KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256).expect("generate key");
-        let key = EncodingKey::from_ec_der(&pair.serialize_der());
-        let mut public = Jwk::from_encoding_key(&key, Algorithm::ES256).expect("export public key");
+        Self::from_key(id, EncodingKey::from_ec_der(&pair.serialize_der()), Algorithm::ES256)
+    }
+
+    /// An RSA key whose published form does not name an algorithm, so it can
+    /// verify any RSA signature.
+    pub fn rsa(id: &str) -> Self {
+        let pair = KeyPair::generate_rsa_for(&PKCS_RSA_SHA256, RsaKeySize::_2048).expect("generate key");
+        let key = EncodingKey::from_rsa_pem(pair.serialize_pem().as_bytes()).expect("load key");
+        let mut key = Self::from_key(id, key, Algorithm::RS256);
+        key.public.common.key_algorithm = None;
+        key
+    }
+
+    fn from_key(id: &str, key: EncodingKey, algorithm: Algorithm) -> Self {
+        let mut public = Jwk::from_encoding_key(&key, algorithm).expect("export public key");
         public.common.key_id = Some(id.to_owned());
-        let mut header = Header::new(Algorithm::ES256);
+        let mut header = Header::new(algorithm);
         header.kid = Some(id.to_owned());
         Self { header, public, key }
     }

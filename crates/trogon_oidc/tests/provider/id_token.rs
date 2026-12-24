@@ -1,5 +1,7 @@
 use std::time::Duration;
 
+use jsonwebtoken::jwk::KeyAlgorithm;
+use jsonwebtoken::Algorithm;
 use serde_json::json;
 use tokio::time;
 use trogon_oidc::OidcError;
@@ -49,6 +51,38 @@ async fn verifies_signature_nonce_and_audience() {
     assert!(matches!(
         client.verify_id_token(&impostor.sign(&claims), &attempt).await,
         Err(OidcError::IdTokenVerification(_))
+    ));
+}
+
+#[tokio::test]
+async fn every_rsa_signature_is_verified_unless_the_key_names_another() {
+    let provider = Provider::new().await;
+    let mut key = SigningKey::rsa("current");
+    provider.reply(JWKS_PATH, 200, &jwks(&[&key]));
+    let client = provider.client().await;
+    let pending = attempt(&client);
+    let claims = provider.claims(&pending);
+    for algorithm in [
+        Algorithm::RS256,
+        Algorithm::RS384,
+        Algorithm::RS512,
+        Algorithm::PS256,
+        Algorithm::PS384,
+        Algorithm::PS512,
+    ] {
+        key.header.alg = algorithm;
+        client
+            .verify_id_token(&key.sign(&claims), &pending)
+            .await
+            .unwrap_or_else(|error| panic!("{algorithm:?}: {error}"));
+    }
+
+    key.public.common.key_algorithm = Some(KeyAlgorithm::RS256);
+    provider.reply(JWKS_PATH, 200, &jwks(&[&key]));
+    let client = provider.client().await;
+    assert!(matches!(
+        client.verify_id_token(&key.sign(&claims), &pending).await,
+        Err(OidcError::InvalidSigningKey)
     ));
 }
 

@@ -1543,7 +1543,13 @@ impl OidcClient {
             return Err(OidcError::InvalidIdToken);
         }
         let algorithm = match header.alg {
-            Algorithm::ES256 | Algorithm::RS256 => header.alg,
+            Algorithm::ES256
+            | Algorithm::RS256
+            | Algorithm::RS384
+            | Algorithm::RS512
+            | Algorithm::PS256
+            | Algorithm::PS384
+            | Algorithm::PS512 => header.alg,
             _ => return Err(OidcError::UnsupportedAlgorithm),
         };
         if !self.metadata.id_token_signing_alg_values_supported.is_empty()
@@ -1777,6 +1783,11 @@ fn algorithm_name(value: Algorithm) -> &'static str {
     match value {
         Algorithm::ES256 => "ES256",
         Algorithm::RS256 => "RS256",
+        Algorithm::RS384 => "RS384",
+        Algorithm::RS512 => "RS512",
+        Algorithm::PS256 => "PS256",
+        Algorithm::PS384 => "PS384",
+        Algorithm::PS512 => "PS512",
         _ => "",
     }
 }
