@@ -38,13 +38,18 @@ let attempt: AuthorizationAttempt = session.take(oidc_attempt_key(callback.state
 let tokens = oidc
     .exchange_code(&attempt, callback.state(), callback.code(), &client_authentication)
     .await?;
-let id_token = tokens.id_token.as_deref().ok_or(OidcError::InvalidIdToken)?;
-let identity = oidc.verify_id_token(id_token, &attempt).await?;
+let id_token = tokens.id_token.as_ref().ok_or(OidcError::InvalidIdToken)?;
+let identity = oidc.verify_id_token(id_token.expose_secret(), &attempt).await?;
 ```
 
 The application still owns the session implementation, user or tenant mapping,
 and the claims it attaches to downstream requests. This crate owns the OIDC
 protocol checks shared by those callers.
+
+Client secrets, provider tokens, and the PKCE verifier are held as `secrecy`
+values, so `Debug` output redacts them and reading one takes an explicit
+`expose_secret` call. A serialized `AuthorizationAttempt` does contain the
+verifier, because the callback needs it, so store it only server-side.
 
 The client authentication method must match the client's registration. Use
 `ClientAuthentication::Public` for a client without a secret,

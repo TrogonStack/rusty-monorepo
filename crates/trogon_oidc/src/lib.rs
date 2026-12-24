@@ -19,6 +19,7 @@ use jsonwebtoken::errors::ErrorKind;
 use jsonwebtoken::{decode, decode_header, Algorithm, DecodingKey, Validation};
 use reqwest::redirect::Policy;
 use reqwest::{Client, Url};
+use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::value::RawValue;
 use sha2::{Digest, Sha256};
@@ -1286,33 +1287,20 @@ impl Audience {
 }
 
 /// The token response returned by the authorization-code exchange.
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 pub struct TokenResponse {
     /// The access token returned by the provider.
-    pub access_token: String,
+    pub access_token: SecretString,
     /// The access-token type, usually `Bearer`.
     pub token_type: String,
     /// The access-token lifetime in seconds.
     pub expires_in: Option<u64>,
     /// A refresh token, when the provider issued one.
-    pub refresh_token: Option<String>,
+    pub refresh_token: Option<SecretString>,
     /// The provider-issued ID token.
-    pub id_token: Option<String>,
+    pub id_token: Option<SecretString>,
     /// The granted scopes, when returned.
     pub scope: Option<String>,
-}
-
-impl fmt::Debug for TokenResponse {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("TokenResponse")
-            .field("token_type", &self.token_type)
-            .field("expires_in", &self.expires_in)
-            .field("has_refresh_token", &self.refresh_token.is_some())
-            .field("has_id_token", &self.id_token.is_some())
-            .field("scope", &self.scope)
-            .finish_non_exhaustive()
-    }
 }
 
 /// A pending authorization-code attempt. Keep it server-side until callback.
@@ -1322,7 +1310,8 @@ pub struct AuthorizationAttempt {
     url: Url,
     state: String,
     nonce: String,
-    code_verifier: String,
+    #[serde(serialize_with = "serialize_exposed")]
+    code_verifier: SecretString,
     client_id: String,
     redirect_uri: String,
 }
@@ -1337,6 +1326,15 @@ impl fmt::Debug for AuthorizationAttempt {
             .field("redirect_uri", &self.redirect_uri)
             .finish_non_exhaustive()
     }
+}
+
+/// The application stores the pending attempt server-side and needs the PKCE
+/// verifier back at callback time.
+fn serialize_exposed<S>(secret: &SecretString, serializer: S) -> Result<S::Ok, S::Error>
+where
+    S: Serializer,
+{
+    serializer.serialize_str(secret.expose_secret())
 }
 
 impl AuthorizationAttempt {
@@ -1494,7 +1492,7 @@ impl OidcClient {
             url,
             state: state.to_owned(),
             nonce: nonce.to_owned(),
-            code_verifier: code_verifier.to_owned(),
+            code_verifier: code_verifier.into(),
             client_id: client_id.to_owned(),
             redirect_uri: redirect_uri.to_owned(),
         })
@@ -1521,7 +1519,7 @@ impl OidcClient {
             ("grant_type", "authorization_code"),
             ("code", code),
             ("redirect_uri", attempt.redirect_uri.as_str()),
-            ("code_verifier", attempt.code_verifier.as_str()),
+            ("code_verifier", attempt.code_verifier.expose_secret()),
         ];
         let request = self.http.post(&self.metadata.token_endpoint);
         let request = client_authentication.apply(request, &mut form, &attempt.client_id);
