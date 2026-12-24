@@ -1,10 +1,11 @@
 use reqwest::Url;
 use trogon_oidc::{
-    AuthConfig, AuthConfigError, AuthMode, ClientId, DirectOidcConfig, Issuer, RedirectUri, ScopeSet, TokenHeader,
+    AuthConfig, AuthConfigError, BrowserAuth, ClientId, DirectOidcConfig, Issuer, JwtConfig, RedirectUri, ScopeSet,
+    TokenHeader,
 };
 
 #[test]
-fn authentication_modes_construct_with_validated_value_objects() {
+fn each_sign_in_method_constructs_with_validated_value_objects() {
     let direct = AuthConfig::direct_oidc(
         "https://issuer.example",
         "console",
@@ -13,7 +14,8 @@ fn authentication_modes_construct_with_validated_value_objects() {
         ["openid", "profile"],
     )
     .expect("direct config");
-    assert_eq!(direct.mode(), AuthMode::DirectOidc);
+    assert!(matches!(direct.browser(), Some(BrowserAuth::DirectOidc(_))));
+    assert!(direct.bearer().is_none());
     assert_eq!(
         direct.as_direct_oidc().expect("direct mode").client_id().as_str(),
         "console"
@@ -26,12 +28,13 @@ fn authentication_modes_construct_with_validated_value_objects() {
         ["10.0.0.0/8"],
     )
     .expect("proxy config");
-    assert_eq!(proxy.mode(), AuthMode::TrustedProxy);
+    assert!(matches!(proxy.browser(), Some(BrowserAuth::TrustedProxy(_))));
     assert!(proxy.trusts_proxy_peer("10.1.2.3".parse().expect("peer")));
     assert!(!proxy.trusts_proxy_peer("192.0.2.1".parse().expect("peer")));
 
     let jwt = AuthConfig::jwt_only("https://issuer.example", ["api"]).expect("JWT config");
-    assert_eq!(jwt.mode(), AuthMode::JwtOnly);
+    assert!(jwt.browser().is_none());
+    assert_eq!(jwt.bearer().expect("bearer").audiences().as_slice()[0].as_str(), "api");
 
     let restored: AuthConfig =
         serde_json::from_value(serde_json::to_value(&proxy).expect("serialize config")).expect("deserialize config");
@@ -62,7 +65,7 @@ fn authentication_modes_reject_invalid_values_at_construction_and_deserializatio
         Err(AuthConfigError::InvalidAudience)
     ));
     assert!(serde_json::from_str::<AuthConfig>(
-        r#"{"mode":"trusted_proxy","issuer":"https://issuer.example","audience":"console","token_header":"X-User","trusted_proxy_networks":["10.0.0.0/8"]}"#
+        r#"{"browser":{"mode":"trusted_proxy","issuer":"https://issuer.example","audience":"console","token_header":"X-User","trusted_proxy_networks":["10.0.0.0/8"]}}"#
     )
     .is_err());
 }
@@ -70,7 +73,7 @@ fn authentication_modes_reject_invalid_values_at_construction_and_deserializatio
 #[test]
 fn authentication_config_deserialization_preserves_defaults() {
     let direct: AuthConfig = serde_json::from_str(
-        r#"{"mode":"direct_oidc","issuer":"https://issuer.example","client_id":"console","redirect_uri":"https://console.example/auth/callback"}"#,
+        r#"{"browser":{"mode":"direct_oidc","issuer":"https://issuer.example","client_id":"console","redirect_uri":"https://console.example/auth/callback"}}"#,
     )
     .expect("direct config");
     assert_eq!(
@@ -79,10 +82,10 @@ fn authentication_config_deserialization_preserves_defaults() {
     );
 
     let proxy: AuthConfig = serde_json::from_str(
-        r#"{"mode":"trusted_proxy","issuer":"https://issuer.example","audience":"console","trusted_proxy_networks":["10.0.0.0/8"]}"#,
+        r#"{"browser":{"mode":"trusted_proxy","issuer":"https://issuer.example","audience":"console","trusted_proxy_networks":["10.0.0.0/8"]}}"#,
     )
     .expect("proxy config");
-    assert_eq!(proxy.token_header(), Some("X-Forwarded-Access-Token"));
+    assert_eq!(proxy.proxy_token_header(), Some("X-Forwarded-Access-Token"));
 }
 
 #[test]
@@ -113,7 +116,7 @@ fn value_objects_support_standard_conversion_traits() {
     )
     .expect("direct config")
     .into();
-    assert_eq!(config.mode(), AuthMode::DirectOidc);
+    assert!(config.as_direct_oidc().is_some());
 }
 
 #[test]
@@ -154,4 +157,66 @@ fn redirect_uri_allows_plain_http_only_on_loopback() {
         assert!(RedirectUri::try_new(value).is_ok(), "{value}");
     }
     assert!(RedirectUri::try_new("http://console.example/callback").is_err());
+}
+
+#[test]
+fn browser_sign_in_and_bearer_tokens_can_be_combined() {
+    let config: AuthConfig = serde_json::from_str(
+        r#"{
+            "browser": {
+                "mode": "direct_oidc",
+                "issuer": "https://issuer.example",
+                "client_id": "console",
+                "redirect_uri": "https://console.example/auth/callback"
+            },
+            "bearer": {"issuer": "https://machines.example", "audiences": ["console-api"]}
+        }"#,
+    )
+    .expect("combined config");
+    assert_eq!(
+        config.as_direct_oidc().expect("browser").issuer().as_str(),
+        "https://issuer.example"
+    );
+    assert_eq!(
+        config.bearer().expect("bearer").issuer().as_str(),
+        "https://machines.example"
+    );
+
+    let restored: AuthConfig =
+        serde_json::from_value(serde_json::to_value(&config).expect("serialize config")).expect("deserialize config");
+    assert_eq!(restored, config);
+}
+
+#[test]
+fn proxy_and_api_clients_cannot_share_a_token_header() {
+    let bearer = || JwtConfig::try_new("https://issuer.example", ["console-api"]).expect("bearer config");
+    let proxy = |header: &str| {
+        AuthConfig::trusted_proxy("https://issuer.example", "console", header, ["10.0.0.0/8"]).expect("proxy config")
+    };
+    assert_eq!(
+        proxy("Authorization").with_bearer(bearer()),
+        Err(AuthConfigError::AmbiguousTokenHeader)
+    );
+    let combined = proxy("X-Forwarded-Access-Token")
+        .with_bearer(bearer())
+        .expect("combined config");
+    assert!(combined.as_trusted_proxy().is_some());
+    assert!(combined.bearer().is_some());
+}
+
+#[test]
+fn configuration_without_a_known_sign_in_method_is_rejected() {
+    assert_eq!(
+        AuthConfig::try_new(None, None),
+        Err(AuthConfigError::MissingAuthentication)
+    );
+    for config in [
+        "{}",
+        r#"{"mode":"jwt_only","issuer":"https://issuer.example","audiences":["api"]}"#,
+        r#"{"bearer":{"issuer":"https://issuer.example","audiences":["api"]},"browsr":{}}"#,
+        r#"{"bearer":{"issuer":"https://issuer.example","audiences":["api"],"audience":"x"}}"#,
+        r#"{"browser":{"mode":"direct_oidc","issuer":"https://issuer.example","client_id":"console","redirect_uri":"https://console.example/callback","client_secret":"x"}}"#,
+    ] {
+        assert!(serde_json::from_str::<AuthConfig>(config).is_err(), "{config}");
+    }
 }

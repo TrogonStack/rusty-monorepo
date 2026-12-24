@@ -60,8 +60,31 @@ ID: a bad signature under a known key ID is rejected without a refresh.
 
 Authentication deployment settings are validated when they are constructed.
 Applications can use the same constructors for code-defined settings, while
-JSON or YAML configuration keeps the tagged `mode` shape and runs through the
-same constructors during deserialization.
+JSON or YAML configuration runs through the same constructors during
+deserialization.
+
+A deployment configures a browser sign-in, API bearer tokens, or both. The
+browser sign-in is either `direct_oidc`, where the application runs the
+authorization-code flow, or `trusted_proxy`, where a reverse proxy does. It is
+never both, so the browser session has one owner.
+
+```yaml
+browser:
+  mode: direct_oidc
+  issuer: https://issuer.example
+  client_id: console
+  redirect_uri: https://console.example/auth/callback
+  scopes: [openid, profile]
+bearer:
+  issuer: https://issuer.example
+  audiences: [console-api]
+```
+
+API clients send their token in `Authorization`. When `bearer` is combined with
+`trusted_proxy`, the proxy must forward its own token in
+`X-Forwarded-Access-Token`, which is the default. Accept that header only from
+the configured proxy networks. Adding `bearer` lets API clients authenticate
+without passing through the proxy, so configure it only when that is intended.
 
 ```rust,ignore
 let config = AuthConfig::direct_oidc(
@@ -70,7 +93,8 @@ let config = AuthConfig::direct_oidc(
     "https://console.example/auth/callback",
     None,
     ["openid", "profile"],
-)?;
+)?
+.with_bearer(JwtConfig::try_new("https://issuer.example", ["console-api"])?)?;
 
 let proxy = AuthConfig::trusted_proxy(
     "https://issuer.example",

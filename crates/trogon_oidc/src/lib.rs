@@ -30,32 +30,26 @@ pub use crate::client_authentication::{ClientAuthentication, ClientSecret};
 use crate::constants::{MAX_DISCOVERY_BYTES, MAX_TOKEN_BYTES, MAX_TOKEN_RESPONSE_BYTES, REQUEST_TIMEOUT};
 use crate::jwks::JwksSource;
 
-/// The authentication boundary selected by an application deployment.
+/// The ways a deployment authenticates its callers.
 ///
-/// Instances can only be created through the mode constructors or through
-/// serde deserialization. Both paths construct validated value objects, so a
-/// caller never needs to remember a separate `validate` call.
+/// A deployment has a browser sign-in, API bearer tokens, or both. Instances can
+/// only be created through constructors or serde deserialization. Both paths
+/// construct validated value objects, so a caller never needs to remember a
+/// separate `validate` call.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AuthConfig {
-    mode: AuthModeConfig,
+    browser: Option<BrowserAuth>,
+    bearer: Option<JwtConfig>,
 }
 
-/// The deployment mode represented by an [`AuthConfig`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AuthMode {
-    /// Browser sign-in through an OIDC authorization server.
-    DirectOidc,
-    /// A trusted reverse proxy forwards a bearer token for verification.
-    TrustedProxy,
-    /// API bearer authentication with no browser login surface.
-    JwtOnly,
-}
-
+/// How browser users sign in. One deployment has at most one owner of the
+/// browser session.
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum AuthModeConfig {
+pub enum BrowserAuth {
+    /// The application runs the authorization-code flow.
     DirectOidc(DirectOidcConfig),
+    /// A trusted reverse proxy signs users in and forwards a token.
     TrustedProxy(TrustedProxyConfig),
-    JwtOnly(JwtOnlyConfig),
 }
 
 /// Validated settings for the browser authorization-code flow.
@@ -77,9 +71,9 @@ pub struct TrustedProxyConfig {
     trusted_proxy_networks: TrustedProxyNetworks,
 }
 
-/// Validated settings for direct JWT bearer authentication.
+/// Validated settings for API clients that send their own JWT bearer token.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct JwtOnlyConfig {
+pub struct JwtConfig {
     issuer: Issuer,
     audiences: AudienceSet,
 }
@@ -178,10 +172,36 @@ pub enum AuthConfigError {
     /// The trusted-proxy network set is empty.
     #[error("at least one trusted-proxy network is required")]
     EmptyTrustedProxyNetworks,
+    /// Neither browser sign-in nor bearer tokens are configured.
+    #[error("browser or bearer authentication is required")]
+    MissingAuthentication,
+    /// Proxy and API client tokens would arrive in the same header.
+    #[error("the trusted-proxy token header must not be Authorization when bearer tokens are accepted")]
+    AmbiguousTokenHeader,
 }
 
 impl AuthConfig {
-    /// Construct the browser authorization-code flow configuration.
+    /// Combine a browser sign-in and API bearer tokens. At least one is required.
+    ///
+    /// API clients send their token in `Authorization`, so a trusted proxy must
+    /// forward its token in another header when both are configured. Otherwise
+    /// the two could not be told apart.
+    pub fn try_new(browser: Option<BrowserAuth>, bearer: Option<JwtConfig>) -> Result<Self, AuthConfigError> {
+        match (&browser, &bearer) {
+            (None, None) => Err(AuthConfigError::MissingAuthentication),
+            (Some(BrowserAuth::TrustedProxy(proxy)), Some(_)) if proxy.token_header == TokenHeader::Authorization => {
+                Err(AuthConfigError::AmbiguousTokenHeader)
+            }
+            _ => Ok(Self { browser, bearer }),
+        }
+    }
+
+    /// Accept API bearer tokens in addition to the configured browser sign-in.
+    pub fn with_bearer(self, bearer: JwtConfig) -> Result<Self, AuthConfigError> {
+        Self::try_new(self.browser, Some(bearer))
+    }
+
+    /// Construct a configuration with only the browser authorization-code flow.
     pub fn direct_oidc<I, S>(
         issuer: impl AsRef<str>,
         client_id: impl AsRef<str>,
@@ -196,7 +216,7 @@ impl AuthConfig {
         DirectOidcConfig::try_new(issuer, client_id, redirect_uri, client_secret_file, scopes).map(Into::into)
     }
 
-    /// Construct the trusted reverse-proxy token configuration.
+    /// Construct a configuration with only a trusted reverse-proxy sign-in.
     pub fn trusted_proxy<I, S>(
         issuer: impl AsRef<str>,
         audience: impl AsRef<str>,
@@ -210,44 +230,37 @@ impl AuthConfig {
         TrustedProxyConfig::try_new(issuer, audience, token_header, trusted_proxy_networks).map(Into::into)
     }
 
-    /// Construct the direct JWT bearer-token configuration.
+    /// Construct a configuration with only API bearer tokens and no browser sign-in.
     pub fn jwt_only<I, S>(issuer: impl AsRef<str>, audiences: I) -> Result<Self, AuthConfigError>
     where
         I: IntoIterator<Item = S>,
         S: AsRef<str>,
     {
-        JwtOnlyConfig::try_new(issuer, audiences).map(Into::into)
+        JwtConfig::try_new(issuer, audiences).map(Into::into)
     }
 
-    /// Return the selected deployment mode.
-    pub fn mode(&self) -> AuthMode {
-        match &self.mode {
-            AuthModeConfig::DirectOidc(_) => AuthMode::DirectOidc,
-            AuthModeConfig::TrustedProxy(_) => AuthMode::TrustedProxy,
-            AuthModeConfig::JwtOnly(_) => AuthMode::JwtOnly,
-        }
+    /// Return the browser sign-in, when the deployment has one.
+    pub fn browser(&self) -> Option<&BrowserAuth> {
+        self.browser.as_ref()
     }
 
-    /// Return the direct OIDC settings, when this is a direct OIDC config.
+    /// Return the API bearer-token settings, when the deployment accepts them.
+    pub fn bearer(&self) -> Option<&JwtConfig> {
+        self.bearer.as_ref()
+    }
+
+    /// Return the direct OIDC settings, when the application owns browser sign-in.
     pub fn as_direct_oidc(&self) -> Option<&DirectOidcConfig> {
-        match &self.mode {
-            AuthModeConfig::DirectOidc(config) => Some(config),
+        match &self.browser {
+            Some(BrowserAuth::DirectOidc(config)) => Some(config),
             _ => None,
         }
     }
 
-    /// Return the trusted-proxy settings, when this is a trusted-proxy config.
+    /// Return the trusted-proxy settings, when a proxy owns browser sign-in.
     pub fn as_trusted_proxy(&self) -> Option<&TrustedProxyConfig> {
-        match &self.mode {
-            AuthModeConfig::TrustedProxy(config) => Some(config),
-            _ => None,
-        }
-    }
-
-    /// Return the JWT-only settings, when this is a JWT-only config.
-    pub fn as_jwt_only(&self) -> Option<&JwtOnlyConfig> {
-        match &self.mode {
-            AuthModeConfig::JwtOnly(config) => Some(config),
+        match &self.browser {
+            Some(BrowserAuth::TrustedProxy(config)) => Some(config),
             _ => None,
         }
     }
@@ -258,8 +271,8 @@ impl AuthConfig {
             .is_some_and(|config| config.trusted_proxy_networks.contains(peer))
     }
 
-    /// Return the bearer header configured for a trusted proxy deployment.
-    pub fn token_header(&self) -> Option<&str> {
+    /// Return the header in which the trusted proxy forwards its token.
+    pub fn proxy_token_header(&self) -> Option<&str> {
         self.as_trusted_proxy().map(|config| config.token_header.as_str())
     }
 }
@@ -353,7 +366,7 @@ impl TrustedProxyConfig {
     }
 }
 
-impl JwtOnlyConfig {
+impl JwtConfig {
     /// Construct validated settings for direct JWT bearer authentication.
     pub fn try_new<I, S>(issuer: impl AsRef<str>, audiences: I) -> Result<Self, AuthConfigError>
     where
@@ -837,26 +850,44 @@ impl From<TokenAudience> for String {
     }
 }
 
+impl From<DirectOidcConfig> for BrowserAuth {
+    fn from(config: DirectOidcConfig) -> Self {
+        Self::DirectOidc(config)
+    }
+}
+
+impl From<TrustedProxyConfig> for BrowserAuth {
+    fn from(config: TrustedProxyConfig) -> Self {
+        Self::TrustedProxy(config)
+    }
+}
+
+impl From<BrowserAuth> for AuthConfig {
+    fn from(browser: BrowserAuth) -> Self {
+        Self {
+            browser: Some(browser),
+            bearer: None,
+        }
+    }
+}
+
 impl From<DirectOidcConfig> for AuthConfig {
     fn from(config: DirectOidcConfig) -> Self {
-        Self {
-            mode: AuthModeConfig::DirectOidc(config),
-        }
+        BrowserAuth::from(config).into()
     }
 }
 
 impl From<TrustedProxyConfig> for AuthConfig {
     fn from(config: TrustedProxyConfig) -> Self {
-        Self {
-            mode: AuthModeConfig::TrustedProxy(config),
-        }
+        BrowserAuth::from(config).into()
     }
 }
 
-impl From<JwtOnlyConfig> for AuthConfig {
-    fn from(config: JwtOnlyConfig) -> Self {
+impl From<JwtConfig> for AuthConfig {
+    fn from(config: JwtConfig) -> Self {
         Self {
-            mode: AuthModeConfig::JwtOnly(config),
+            browser: None,
+            bearer: Some(config),
         }
     }
 }
@@ -866,34 +897,9 @@ impl Serialize for AuthConfig {
     where
         S: Serializer,
     {
-        match &self.mode {
-            AuthModeConfig::DirectOidc(config) => AuthConfigSerde::DirectOidc {
-                issuer: config.issuer.as_str().to_owned(),
-                client_id: config.client_id.as_str().to_owned(),
-                redirect_uri: config.redirect_uri.as_str().to_owned(),
-                client_secret_file: config.client_secret_file.as_ref().map(|path| path.as_str().to_owned()),
-                scopes: config.scopes.as_slice().to_owned(),
-            },
-            AuthModeConfig::TrustedProxy(config) => AuthConfigSerde::TrustedProxy {
-                issuer: config.issuer.as_str().to_owned(),
-                audience: config.audience.as_str().to_owned(),
-                token_header: config.token_header.as_str().to_owned(),
-                trusted_proxy_networks: config
-                    .trusted_proxy_networks
-                    .as_slice()
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect(),
-            },
-            AuthModeConfig::JwtOnly(config) => AuthConfigSerde::JwtOnly {
-                issuer: config.issuer.as_str().to_owned(),
-                audiences: config
-                    .audiences
-                    .as_slice()
-                    .iter()
-                    .map(|audience| audience.as_str().to_owned())
-                    .collect(),
-            },
+        AuthConfigSerde {
+            browser: self.browser.as_ref().map(BrowserAuthSerde::from),
+            bearer: self.bearer.as_ref().map(JwtConfigSerde::from),
         }
         .serialize(serializer)
     }
@@ -904,29 +910,31 @@ impl<'de> Deserialize<'de> for AuthConfig {
     where
         D: Deserializer<'de>,
     {
-        match AuthConfigSerde::deserialize(deserializer)? {
-            AuthConfigSerde::DirectOidc {
-                issuer,
-                client_id,
-                redirect_uri,
-                client_secret_file,
-                scopes,
-            } => AuthConfig::direct_oidc(issuer, client_id, redirect_uri, client_secret_file, scopes),
-            AuthConfigSerde::TrustedProxy {
-                issuer,
-                audience,
-                token_header,
-                trusted_proxy_networks,
-            } => AuthConfig::trusted_proxy(issuer, audience, token_header, trusted_proxy_networks),
-            AuthConfigSerde::JwtOnly { issuer, audiences } => AuthConfig::jwt_only(issuer, audiences),
-        }
+        let config = AuthConfigSerde::deserialize(deserializer)?;
+        let browser = config.browser.map(BrowserAuth::try_from).transpose();
+        let bearer = config.bearer.map(JwtConfig::try_from).transpose();
+        Self::try_new(
+            browser.map_err(serde::de::Error::custom)?,
+            bearer.map_err(serde::de::Error::custom)?,
+        )
         .map_err(serde::de::Error::custom)
     }
 }
 
+/// Unknown fields are rejected so that a misspelled section cannot silently
+/// leave a sign-in method out.
 #[derive(Debug, Deserialize, Serialize)]
-#[serde(tag = "mode", rename_all = "snake_case")]
-enum AuthConfigSerde {
+#[serde(deny_unknown_fields)]
+struct AuthConfigSerde {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    browser: Option<BrowserAuthSerde>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    bearer: Option<JwtConfigSerde>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]
+enum BrowserAuthSerde {
     DirectOidc {
         issuer: String,
         client_id: String,
@@ -943,10 +951,82 @@ enum AuthConfigSerde {
         token_header: String,
         trusted_proxy_networks: Vec<String>,
     },
-    JwtOnly {
-        issuer: String,
-        audiences: Vec<String>,
-    },
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct JwtConfigSerde {
+    issuer: String,
+    audiences: Vec<String>,
+}
+
+impl From<&BrowserAuth> for BrowserAuthSerde {
+    fn from(browser: &BrowserAuth) -> Self {
+        match browser {
+            BrowserAuth::DirectOidc(config) => Self::DirectOidc {
+                issuer: config.issuer.as_str().to_owned(),
+                client_id: config.client_id.as_str().to_owned(),
+                redirect_uri: config.redirect_uri.as_str().to_owned(),
+                client_secret_file: config.client_secret_file.as_ref().map(|path| path.as_str().to_owned()),
+                scopes: config.scopes.as_slice().to_owned(),
+            },
+            BrowserAuth::TrustedProxy(config) => Self::TrustedProxy {
+                issuer: config.issuer.as_str().to_owned(),
+                audience: config.audience.as_str().to_owned(),
+                token_header: config.token_header.as_str().to_owned(),
+                trusted_proxy_networks: config
+                    .trusted_proxy_networks
+                    .as_slice()
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect(),
+            },
+        }
+    }
+}
+
+impl TryFrom<BrowserAuthSerde> for BrowserAuth {
+    type Error = AuthConfigError;
+
+    fn try_from(browser: BrowserAuthSerde) -> Result<Self, Self::Error> {
+        match browser {
+            BrowserAuthSerde::DirectOidc {
+                issuer,
+                client_id,
+                redirect_uri,
+                client_secret_file,
+                scopes,
+            } => DirectOidcConfig::try_new(issuer, client_id, redirect_uri, client_secret_file, scopes).map(Into::into),
+            BrowserAuthSerde::TrustedProxy {
+                issuer,
+                audience,
+                token_header,
+                trusted_proxy_networks,
+            } => TrustedProxyConfig::try_new(issuer, audience, token_header, trusted_proxy_networks).map(Into::into),
+        }
+    }
+}
+
+impl From<&JwtConfig> for JwtConfigSerde {
+    fn from(config: &JwtConfig) -> Self {
+        Self {
+            issuer: config.issuer.as_str().to_owned(),
+            audiences: config
+                .audiences
+                .as_slice()
+                .iter()
+                .map(|audience| audience.as_str().to_owned())
+                .collect(),
+        }
+    }
+}
+
+impl TryFrom<JwtConfigSerde> for JwtConfig {
+    type Error = AuthConfigError;
+
+    fn try_from(config: JwtConfigSerde) -> Result<Self, Self::Error> {
+        Self::try_new(config.issuer, config.audiences)
+    }
 }
 
 fn default_scopes() -> Vec<String> {
