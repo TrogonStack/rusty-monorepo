@@ -1,0 +1,101 @@
+warning: getter `host` only returns the field `host`, and protects nothing by doing so
+  --> $DIR/redundant_field_getter.rs:22:23
+   |
+LL |         pub(crate) fn host(&self) -> &String {
+   |                       ^^^^
+   |
+note: `new` stores each argument in a field unchanged, so a caller of `host` can already construct `Endpoint` with any value
+  --> $DIR/redundant_field_getter.rs:18:23
+   |
+LL |         pub(crate) fn new(host: String, port: u16) -> Self {
+   |                       ^^^
+   = help: make the field `host` `pub(crate)` and remove `host`
+   = note: if the getter is there to keep later code from depending on or changing the field, opt out at the site with `#[cfg_attr(dylint_lib = "trogon_dylint_lints", allow(redundant_field_getter, reason = "..."))]`
+   = note: `#[warn(redundant_field_getter)]` on by default
+
+warning: getter `port` only returns the field `port`, and protects nothing by doing so
+  --> $DIR/redundant_field_getter.rs:27:23
+   |
+LL |         pub(crate) fn port(&self) -> u16 {
+   |                       ^^^^
+   |
+note: `new` stores each argument in a field unchanged, so a caller of `port` can already construct `Endpoint` with any value
+  --> $DIR/redundant_field_getter.rs:18:23
+   |
+LL |         pub(crate) fn new(host: String, port: u16) -> Self {
+   |                       ^^^
+   = help: make the field `port` `pub(crate)` and remove `port`
+   = note: if the getter is there to keep later code from depending on or changing the field, opt out at the site with `#[cfg_attr(dylint_lib = "trogon_dylint_lints", allow(redundant_field_getter, reason = "..."))]`
+
+warning: getter `value` only returns the field `0`, and protects nothing by doing so
+  --> $DIR/redundant_field_getter.rs:40:23
+   |
+LL |         pub(crate) fn value(&self) -> u16 {
+   |                       ^^^^^
+   |
+note: `new` stores each argument in a field unchanged, so a caller of `value` can already construct `Port` with any value
+  --> $DIR/redundant_field_getter.rs:36:23
+   |
+LL |         pub(crate) fn new(value: u16) -> Self {
+   |                       ^^^
+   = help: make the field `0` `pub(crate)` and remove `value`
+   = note: if the getter is there to keep later code from depending on or changing the field, opt out at the site with `#[cfg_attr(dylint_lib = "trogon_dylint_lints", allow(redundant_field_getter, reason = "..."))]`
+
+warning: getter `value` only returns the field `value`, and protects nothing by doing so
+  --> $DIR/redundant_field_getter.rs:55:23
+   |
+LL |         pub(crate) fn value(&self) -> &T {
+   |                       ^^^^^
+   |
+note: `new` stores each argument in a field unchanged, so a caller of `value` can already construct `Holder` with any value
+  --> $DIR/redundant_field_getter.rs:51:23
+   |
+LL |         pub(crate) fn new(value: T) -> Self {
+   |                       ^^^
+   = help: make the field `value` `pub(crate)` and remove `value`
+   = note: if the getter is there to keep later code from depending on or changing the field, opt out at the site with `#[cfg_attr(dylint_lib = "trogon_dylint_lints", allow(redundant_field_getter, reason = "..."))]`
+
+warning: getter `width` only returns the field `width`, and protects nothing by doing so
+  --> $DIR/redundant_field_getter.rs:69:23
+   |
+LL |         pub(crate) fn width(&self) -> u32 {
+   |                       ^^^^^
+   |
+note: every field of `Window` is already visible wherever `width` is, so a caller can write any value as a struct literal
+  --> $DIR/redundant_field_getter.rs:63:5
+   |
+LL |     pub(crate) struct Window {
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^
+   = help: read `width` directly and remove `width`
+   = note: if the getter is there to keep later code from depending on or changing the field, opt out at the site with `#[cfg_attr(dylint_lib = "trogon_dylint_lints", allow(redundant_field_getter, reason = "..."))]`
+
+warning: getter `name` only returns the field `name`, and protects nothing by doing so
+  --> $DIR/redundant_field_getter.rs:346:23
+   |
+LL |         pub(crate) fn name(&self) -> &'a str {
+   |                       ^^^^
+   |
+note: `new` stores each argument in a field unchanged, so a caller of `name` can already construct `Borrowed` with any value
+  --> $DIR/redundant_field_getter.rs:342:23
+   |
+LL |         pub(crate) fn new(name: &'a str) -> Self {
+   |                       ^^^
+   = help: make the field `name` `pub(crate)` and remove `name`
+   = note: if the getter is there to keep later code from depending on or changing the field, opt out at the site with `#[cfg_attr(dylint_lib = "trogon_dylint_lints", allow(redundant_field_getter, reason = "..."))]`
+
+warning: getter `value` only returns the field `value`, and protects nothing by doing so
+  --> $DIR/redundant_field_getter.rs:378:63
+   |
+LL |                     pub(in crate::raw_identifiers::r#type) fn value(&self) -> u16 {
+   |                                                               ^^^^^
+   |
+note: `new` stores each argument in a field unchanged, so a caller of `value` can already construct `Value` with any value
+  --> $DIR/redundant_field_getter.rs:374:63
+   |
+LL |                     pub(in crate::raw_identifiers::r#type) fn new(value: u16) -> Self {
+   |                                                               ^^^
+   = help: make the field `value` `pub(in crate::raw_identifiers::r#type)` and remove `value`
+   = note: if the getter is there to keep later code from depending on or changing the field, opt out at the site with `#[cfg_attr(dylint_lib = "trogon_dylint_lints", allow(redundant_field_getter, reason = "..."))]`
+
+warning: 7 warnings emitted
+
