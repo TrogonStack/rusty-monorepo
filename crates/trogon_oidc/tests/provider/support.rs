@@ -120,6 +120,13 @@ impl Provider {
             .collect()
     }
 
+    /// Wait until `count` requests for `path` have arrived.
+    pub async fn received(&self, path: &str, count: usize) {
+        while self.requests(path).len() < count {
+            tokio::task::yield_now().await;
+        }
+    }
+
     pub async fn client(&self) -> OidcClient {
         self.discover(&self.issuer).await.expect("discover provider")
     }
@@ -172,8 +179,9 @@ async fn serve(
             "HTTP/1.1 {status} Reply\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
             body.len()
         );
-        tls.write_all(reply.as_bytes()).await.expect("write reply");
-        tls.shutdown().await.expect("close connection");
+        // The client may have stopped waiting for the reply.
+        let _ = tls.write_all(reply.as_bytes()).await;
+        let _ = tls.shutdown().await;
     }
 }
 

@@ -195,6 +195,58 @@ async fn replaced_sole_key_is_picked_up_without_a_key_id() {
 }
 
 #[tokio::test]
+async fn abandoned_refresh_counts_toward_the_interval() {
+    let provider = Provider::new().await;
+    let old = SigningKey::new("old");
+    let new = SigningKey::new("new");
+    provider.reply(JWKS_PATH, 200, &jwks(&[&old]));
+    let client = provider.client().await;
+    let attempt = attempt(&client);
+    let claims = provider.claims(&attempt);
+    let current = old.sign(&claims);
+    let rotated = new.sign(&claims);
+    client
+        .verify_id_token(&current, &attempt)
+        .await
+        .expect("verify with the old key");
+
+    provider.reply(JWKS_PATH, 200, &jwks(&[&old, &new]));
+    tokio::select! {
+        biased;
+        () = provider.received(JWKS_PATH, 2) => {}
+        _ = client.verify_id_token(&rotated, &attempt) => panic!("the refresh was not abandoned"),
+    }
+    assert!(matches!(
+        client.verify_id_token(&rotated, &attempt).await,
+        Err(OidcError::JwksUnavailable)
+    ));
+    client
+        .verify_id_token(&current, &attempt)
+        .await
+        .expect("cached keys stay usable");
+    assert_eq!(provider.requests(JWKS_PATH).len(), 2);
+
+    pass_refresh_interval().await;
+    client
+        .verify_id_token(&rotated, &attempt)
+        .await
+        .expect("verify with the new key");
+}
+
+#[tokio::test]
+async fn abandoned_first_fetch_does_not_block_the_next_login() {
+    let provider = Provider::new().await;
+    provider.reply(JWKS_PATH, 200, &jwks(&[&SigningKey::new("current")]));
+    let client = provider.client().await;
+    tokio::select! {
+        biased;
+        () = provider.received(JWKS_PATH, 1) => {}
+        _ = client.fetch_jwks_json() => panic!("the fetch was not abandoned"),
+    }
+    client.fetch_jwks_json().await.expect("next login fetches the keys");
+}
+
+#[tokio::test]
 async fn concurrent_cold_misses_share_one_request() {
     let provider = Provider::new().await;
     provider.reply(JWKS_PATH, 200, &jwks(&[&SigningKey::new("current")]));

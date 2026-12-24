@@ -35,7 +35,8 @@ pub(crate) struct JwksSource {
     http: Client,
     uri: String,
     cache: RwLock<Option<Arc<JwksSnapshot>>>,
-    last_failure: Mutex<Option<Instant>>,
+    /// When the last request that has not succeeded was made.
+    last_unsuccessful: Mutex<Option<Instant>>,
 }
 
 impl JwksSource {
@@ -44,7 +45,7 @@ impl JwksSource {
             http,
             uri,
             cache: RwLock::default(),
-            last_failure: Mutex::default(),
+            last_unsuccessful: Mutex::default(),
         }
     }
 
@@ -76,25 +77,30 @@ impl JwksSource {
     async fn refresh(&self, seen: Option<&Arc<JwksSnapshot>>) -> Result<Arc<JwksSnapshot>, OidcError> {
         // Holding the lock across the request coalesces concurrent misses and
         // keeps an older response from replacing a newer key set.
-        let mut last_failure = self.last_failure.lock().await;
+        let mut last_unsuccessful = self.last_unsuccessful.lock().await;
         if let Some(cached) = self.cached().await {
             let already_refreshed = seen.is_none_or(|seen| !Arc::ptr_eq(seen, &cached));
             if already_refreshed || (cached.on_demand && cached.requested_at.elapsed() < JWKS_REFRESH_INTERVAL) {
                 return Ok(cached);
             }
         }
-        if last_failure.is_some_and(|failed| failed.elapsed() < JWKS_REFRESH_INTERVAL) {
+        if last_unsuccessful.is_some_and(|failed| failed.elapsed() < JWKS_REFRESH_INTERVAL) {
             return Err(OidcError::JwksUnavailable);
+        }
+        // Count an on-demand request even if its caller stops waiting for it. A
+        // regular fetch is not counted, so one abandoned login cannot block others.
+        if seen.is_some() {
+            *last_unsuccessful = Some(Instant::now());
         }
         match self.fetch(seen.is_some()).await {
             Ok(snapshot) => {
                 let snapshot = Arc::new(snapshot);
                 *self.cache.write().await = Some(Arc::clone(&snapshot));
-                *last_failure = None;
+                *last_unsuccessful = None;
                 Ok(snapshot)
             }
             Err(error) => {
-                *last_failure = Some(Instant::now());
+                *last_unsuccessful = Some(Instant::now());
                 Err(error)
             }
         }

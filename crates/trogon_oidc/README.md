@@ -51,6 +51,13 @@ The client authentication method must match the client's registration. Use
 `ClientSecretBasic` for the OpenID Connect default, and `ClientSecretPost` only
 for a client registered for `client_secret_post`.
 
+Signing keys are cached for five minutes. A token the cached set cannot verify
+because its key ID is new, or because it has no key ID and the provider replaced
+its only key, triggers one immediate refresh and then at most one every ten
+seconds. A login that uses a key published within ten seconds of such a refresh
+fails and must be started again. Providers must give a replacement key a new key
+ID: a bad signature under a known key ID is rejected without a refresh.
+
 Authentication deployment settings are validated when they are constructed.
 Applications can use the same constructors for code-defined settings, while
 JSON or YAML configuration keeps the tagged `mode` shape and runs through the
