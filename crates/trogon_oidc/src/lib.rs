@@ -56,27 +56,38 @@ pub enum BrowserAuth {
 /// Validated settings for the browser authorization-code flow.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DirectOidcConfig {
-    issuer: Issuer,
-    client_id: ClientId,
-    redirect_uri: RedirectUri,
-    client_secret_file: Option<ClientSecretFile>,
-    scopes: ScopeSet,
+    /// The OIDC issuer.
+    pub issuer: Issuer,
+    /// The registered OAuth client identifier.
+    pub client_id: ClientId,
+    /// The exact registered callback URI.
+    pub redirect_uri: RedirectUri,
+    /// The file holding the client secret, for a confidential client.
+    pub client_secret_file: Option<ClientSecretFile>,
+    /// The requested scopes.
+    pub scopes: ScopeSet,
 }
 
 /// Validated settings for a trusted reverse-proxy token boundary.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TrustedProxyConfig {
-    issuer: Issuer,
-    audience: TokenAudience,
-    token_header: TokenHeader,
-    trusted_proxy_networks: TrustedProxyNetworks,
+    /// The OIDC issuer used to verify forwarded tokens.
+    pub issuer: Issuer,
+    /// The required token audience.
+    pub audience: TokenAudience,
+    /// The header in which the proxy forwards its token.
+    pub token_header: TokenHeader,
+    /// The networks the proxy connects from.
+    pub trusted_proxy_networks: TrustedProxyNetworks,
 }
 
 /// Validated settings for API clients that send their own JWT bearer token.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct JwtConfig {
-    issuer: Issuer,
-    audiences: AudienceSet,
+    /// The OIDC issuer used to verify bearer tokens.
+    pub issuer: Issuer,
+    /// The accepted token audiences.
+    pub audiences: AudienceSet,
 }
 
 /// A validated HTTPS OIDC issuer URL.
@@ -299,31 +310,6 @@ impl DirectOidcConfig {
             scopes: ScopeSet::try_new(scopes)?,
         })
     }
-
-    /// Return the OIDC issuer.
-    pub fn issuer(&self) -> &Issuer {
-        &self.issuer
-    }
-
-    /// Return the registered OAuth client identifier.
-    pub fn client_id(&self) -> &ClientId {
-        &self.client_id
-    }
-
-    /// Return the exact registered callback URI.
-    pub fn redirect_uri(&self) -> &RedirectUri {
-        &self.redirect_uri
-    }
-
-    /// Return the optional confidential client-secret file path.
-    pub fn client_secret_file(&self) -> Option<&ClientSecretFile> {
-        self.client_secret_file.as_ref()
-    }
-
-    /// Return the requested scopes.
-    pub fn scopes(&self) -> &ScopeSet {
-        &self.scopes
-    }
 }
 
 impl TrustedProxyConfig {
@@ -345,26 +331,6 @@ impl TrustedProxyConfig {
             trusted_proxy_networks: TrustedProxyNetworks::try_new(trusted_proxy_networks)?,
         })
     }
-
-    /// Return the OIDC issuer used to verify forwarded tokens.
-    pub fn issuer(&self) -> &Issuer {
-        &self.issuer
-    }
-
-    /// Return the required token audience.
-    pub fn audience(&self) -> &TokenAudience {
-        &self.audience
-    }
-
-    /// Return the configured token header.
-    pub fn token_header(&self) -> TokenHeader {
-        self.token_header
-    }
-
-    /// Return the trusted proxy network set.
-    pub fn trusted_proxy_networks(&self) -> &TrustedProxyNetworks {
-        &self.trusted_proxy_networks
-    }
 }
 
 impl JwtConfig {
@@ -378,16 +344,6 @@ impl JwtConfig {
             issuer: Issuer::try_new(issuer)?,
             audiences: AudienceSet::try_new(audiences)?,
         })
-    }
-
-    /// Return the OIDC issuer used to verify bearer tokens.
-    pub fn issuer(&self) -> &Issuer {
-        &self.issuer
-    }
-
-    /// Return the accepted token audiences.
-    pub fn audiences(&self) -> &AudienceSet {
-        &self.audiences
     }
 }
 

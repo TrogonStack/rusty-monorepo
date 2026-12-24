@@ -21,13 +21,14 @@ The request and callback flow looks like this:
 
 ```rust,ignore
 // Application startup, retained in shared server state
-let oidc = OidcClient::discover(&config.issuer).await?;
+let config: DirectOidcConfig = load_config()?;
+let oidc = OidcClient::discover(config.issuer.as_str()).await?;
 let client_authentication = ClientAuthentication::ClientSecretBasic(ClientSecret::try_new(client_secret)?);
 
 // Login endpoint
 let attempt = oidc.authorization(
-    &config.client_id,
-    &config.redirect_uri,
+    config.client_id.as_str(),
+    config.redirect_uri.as_str(),
     &["openid", "profile", "email"],
 )?;
 session.save(oidc_attempt_key(attempt.state()), &attempt).await?;

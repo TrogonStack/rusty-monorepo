@@ -17,7 +17,7 @@ fn each_sign_in_method_constructs_with_validated_value_objects() {
     assert!(matches!(direct.browser(), Some(BrowserAuth::DirectOidc(_))));
     assert!(direct.bearer().is_none());
     assert_eq!(
-        direct.as_direct_oidc().expect("direct mode").client_id().as_str(),
+        direct.as_direct_oidc().expect("direct mode").client_id.as_str(),
         "console"
     );
 
@@ -34,7 +34,7 @@ fn each_sign_in_method_constructs_with_validated_value_objects() {
 
     let jwt = AuthConfig::jwt_only("https://issuer.example", ["api"]).expect("JWT config");
     assert!(jwt.browser().is_none());
-    assert_eq!(jwt.bearer().expect("bearer").audiences().as_slice()[0].as_str(), "api");
+    assert_eq!(jwt.bearer().expect("bearer").audiences.as_slice()[0].as_str(), "api");
 
     let restored: AuthConfig =
         serde_json::from_value(serde_json::to_value(&proxy).expect("serialize config")).expect("deserialize config");
@@ -77,7 +77,7 @@ fn authentication_config_deserialization_preserves_defaults() {
     )
     .expect("direct config");
     assert_eq!(
-        direct.as_direct_oidc().expect("direct mode").scopes().as_slice(),
+        direct.as_direct_oidc().expect("direct mode").scopes.as_slice(),
         ["openid"]
     );
 
@@ -174,11 +174,11 @@ fn browser_sign_in_and_bearer_tokens_can_be_combined() {
     )
     .expect("combined config");
     assert_eq!(
-        config.as_direct_oidc().expect("browser").issuer().as_str(),
+        config.as_direct_oidc().expect("browser").issuer.as_str(),
         "https://issuer.example"
     );
     assert_eq!(
-        config.bearer().expect("bearer").issuer().as_str(),
+        config.bearer().expect("bearer").issuer.as_str(),
         "https://machines.example"
     );
 
