@@ -14,7 +14,7 @@ use tokio_rustls::rustls::pki_types::PrivatePkcs8KeyDer;
 use tokio_rustls::rustls::ServerConfig;
 use tokio_rustls::server::TlsStream;
 use tokio_rustls::TlsAcceptor;
-use trogon_oidc::{AuthorizationAttempt, OidcClient};
+use trogon_oidc::{AuthorizationAttempt, OidcClient, OidcError};
 
 pub struct SigningKey {
     pub header: Header,
@@ -121,9 +121,11 @@ impl Provider {
     }
 
     pub async fn client(&self) -> OidcClient {
-        OidcClient::discover_with_client(self.http.clone(), &self.issuer)
-            .await
-            .expect("discover provider")
+        self.discover(&self.issuer).await.expect("discover provider")
+    }
+
+    pub async fn discover(&self, issuer: &str) -> Result<OidcClient, OidcError> {
+        OidcClient::discover_with_client(self.http.clone(), issuer).await
     }
 
     pub fn claims(&self, attempt: &AuthorizationAttempt) -> Value {

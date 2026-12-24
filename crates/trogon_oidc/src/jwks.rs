@@ -14,6 +14,8 @@ use crate::{bounded_body, successful_response, OidcError};
 /// One fetched key set, with the provider's document kept verbatim.
 pub(crate) struct JwksSnapshot {
     requested_at: Instant,
+    /// Fetched because an earlier set could not verify a token.
+    on_demand: bool,
     document: Value,
     set: JwkSet,
 }
@@ -54,8 +56,11 @@ impl JwksSource {
         self.refresh(None).await
     }
 
-    /// Return a key set newer than `seen`, or `seen` itself when it was fetched
-    /// too recently to ask the provider again.
+    /// Return a key set newer than `seen`, or `seen` itself when it already came
+    /// from such a request within the refresh interval.
+    ///
+    /// A regular fetch does not start the interval, so a rotation right after it
+    /// does not fail the login that first uses the new key.
     pub(crate) async fn newer_than(&self, seen: &Arc<JwksSnapshot>) -> Result<Arc<JwksSnapshot>, OidcError> {
         self.refresh(Some(seen)).await
     }
@@ -74,14 +79,14 @@ impl JwksSource {
         let mut last_failure = self.last_failure.lock().await;
         if let Some(cached) = self.cached().await {
             let already_refreshed = seen.is_none_or(|seen| !Arc::ptr_eq(seen, &cached));
-            if already_refreshed || cached.requested_at.elapsed() < JWKS_REFRESH_INTERVAL {
+            if already_refreshed || (cached.on_demand && cached.requested_at.elapsed() < JWKS_REFRESH_INTERVAL) {
                 return Ok(cached);
             }
         }
         if last_failure.is_some_and(|failed| failed.elapsed() < JWKS_REFRESH_INTERVAL) {
             return Err(OidcError::JwksUnavailable);
         }
-        match self.fetch().await {
+        match self.fetch(seen.is_some()).await {
             Ok(snapshot) => {
                 let snapshot = Arc::new(snapshot);
                 *self.cache.write().await = Some(Arc::clone(&snapshot));
@@ -95,7 +100,7 @@ impl JwksSource {
         }
     }
 
-    async fn fetch(&self) -> Result<JwksSnapshot, OidcError> {
+    async fn fetch(&self, on_demand: bool) -> Result<JwksSnapshot, OidcError> {
         let requested_at = Instant::now();
         let response = self.http.get(&self.uri).send().await.map_err(OidcError::Http)?;
         let response = successful_response(response)?;
@@ -104,6 +109,7 @@ impl JwksSource {
         let set = JwkSet::deserialize(&document).map_err(OidcError::Jwks)?;
         Ok(JwksSnapshot {
             requested_at,
+            on_demand,
             document,
             set,
         })

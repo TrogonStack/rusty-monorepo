@@ -1,7 +1,8 @@
 use std::time::Duration;
 
 pub(crate) const JWKS_CACHE_TTL: Duration = Duration::from_secs(300);
-/// The shortest time between JWKS requests made for unknown key IDs or after a failure.
+/// The shortest time between JWKS requests made to verify a token the cached set
+/// could not, or after a failure.
 pub(crate) const JWKS_REFRESH_INTERVAL: Duration = Duration::from_secs(10);
 pub(crate) const MAX_DISCOVERY_BYTES: usize = 1024 * 1024;
 pub(crate) const MAX_JWKS_BYTES: usize = 1024 * 1024;

@@ -15,6 +15,7 @@ use std::str::FromStr;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use ipnet::IpNet;
+use jsonwebtoken::errors::ErrorKind;
 use jsonwebtoken::{decode, decode_header, Algorithm, DecodingKey, Validation};
 use reqwest::redirect::Policy;
 use reqwest::{Client, Url};
@@ -1309,24 +1310,20 @@ impl OidcClient {
         let response = successful_response(response)?;
         let bytes = bounded_body(response, MAX_DISCOVERY_BYTES).await?;
         let metadata: ProviderMetadata = serde_json::from_slice(&bytes).map_err(OidcError::Metadata)?;
-        Self::from_metadata_with_client(http, issuer_url, metadata)
+        // OpenID Connect Discovery section 4.3 requires the exact same string.
+        if metadata.issuer != issuer {
+            return Err(OidcError::IssuerMismatch);
+        }
+        Self::from_metadata_with_client(http, metadata)
     }
 
     /// Build a client from already fetched metadata.
     pub fn from_metadata(metadata: ProviderMetadata) -> Result<Self, OidcError> {
-        let client = secure_client()?;
-        let issuer = validate_issuer(&metadata.issuer).map_err(OidcError::InvalidIssuer)?;
-        Self::from_metadata_with_client(client, issuer, metadata)
+        Self::from_metadata_with_client(secure_client()?, metadata)
     }
 
-    fn from_metadata_with_client(
-        http: Client,
-        configured_issuer: Url,
-        metadata: ProviderMetadata,
-    ) -> Result<Self, OidcError> {
-        if validate_issuer(&metadata.issuer).map_err(OidcError::InvalidIssuer)? != configured_issuer {
-            return Err(OidcError::IssuerMismatch);
-        }
+    fn from_metadata_with_client(http: Client, metadata: ProviderMetadata) -> Result<Self, OidcError> {
+        validate_issuer(&metadata.issuer).map_err(OidcError::InvalidIssuer)?;
         validate_endpoint(&metadata.authorization_endpoint).map_err(OidcError::InvalidEndpoint)?;
         validate_endpoint(&metadata.token_endpoint).map_err(OidcError::InvalidEndpoint)?;
         validate_endpoint(&metadata.jwks_uri).map_err(OidcError::InvalidEndpoint)?;
@@ -1471,7 +1468,7 @@ impl OidcClient {
         let keys = self.jwks.current().await?;
         match self.verify_id_token_with_jwks(token, &attempt.client_id, &attempt.nonce, keys.set()) {
             // The provider can start signing with a new key while the cache is fresh.
-            Err(OidcError::UnknownKeyId) => {
+            Err(error) if may_need_newer_keys(&error, token) => {
                 let keys = self.jwks.newer_than(&keys).await?;
                 self.verify_id_token_with_jwks(token, &attempt.client_id, &attempt.nonce, keys.set())
             }
@@ -1746,6 +1743,20 @@ fn algorithm_name(value: Algorithm) -> &'static str {
         Algorithm::ES256 => "ES256",
         Algorithm::RS256 => "RS256",
         _ => "",
+    }
+}
+
+/// Whether a verification failure could come from a key set that predates a key
+/// rotation.
+fn may_need_newer_keys(error: &OidcError, token: &str) -> bool {
+    match error {
+        OidcError::UnknownKeyId | OidcError::MissingKeyId => true,
+        // Without a key ID, a replaced key is only visible as a bad signature.
+        OidcError::IdTokenVerification(source) => {
+            matches!(source.kind(), ErrorKind::InvalidSignature)
+                && decode_header(token).is_ok_and(|header| header.kid.is_none())
+        }
+        _ => false,
     }
 }
 

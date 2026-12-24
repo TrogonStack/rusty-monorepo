@@ -118,6 +118,7 @@ async fn unknown_key_id_refreshes_once_per_interval() {
     let provider = Provider::new().await;
     let old = SigningKey::new("old");
     let new = SigningKey::new("new");
+    let newest = SigningKey::new("newest");
     provider.reply(JWKS_PATH, 200, &jwks(&[&old]));
     let client = provider.client().await;
     let attempt = attempt(&client);
@@ -128,12 +129,19 @@ async fn unknown_key_id_refreshes_once_per_interval() {
         .expect("verify with the old key");
 
     provider.reply(JWKS_PATH, 200, &jwks(&[&new]));
-    let rotated = new.sign(&claims);
+    client
+        .verify_id_token(&new.sign(&claims), &attempt)
+        .await
+        .expect("a rotation right after the first fetch is picked up");
+    assert_eq!(provider.requests(JWKS_PATH).len(), 2);
+
+    provider.reply(JWKS_PATH, 200, &jwks(&[&newest]));
+    let rotated = newest.sign(&claims);
     assert!(matches!(
         client.verify_id_token(&rotated, &attempt).await,
         Err(OidcError::UnknownKeyId)
     ));
-    assert_eq!(provider.requests(JWKS_PATH).len(), 1);
+    assert_eq!(provider.requests(JWKS_PATH).len(), 2);
 
     pass_refresh_interval().await;
     let (first, second) = tokio::join!(
@@ -142,12 +150,48 @@ async fn unknown_key_id_refreshes_once_per_interval() {
     );
     first.expect("verify with the new key");
     second.expect("verify with the shared refresh");
-    assert_eq!(provider.requests(JWKS_PATH).len(), 2);
+    assert_eq!(provider.requests(JWKS_PATH).len(), 3);
 
     assert!(matches!(
         client.verify_id_token(&old.sign(&claims), &attempt).await,
         Err(OidcError::UnknownKeyId)
     ));
+}
+
+#[tokio::test]
+async fn replaced_sole_key_is_picked_up_without_a_key_id() {
+    let provider = Provider::new().await;
+    let mut old = SigningKey::new("old");
+    let mut new = SigningKey::new("new");
+    old.header.kid = None;
+    new.header.kid = None;
+    provider.reply(JWKS_PATH, 200, &jwks(&[&old]));
+    let client = provider.client().await;
+    let attempt = attempt(&client);
+    let claims = provider.claims(&attempt);
+    client
+        .verify_id_token(&old.sign(&claims), &attempt)
+        .await
+        .expect("verify with the old key");
+
+    let mut expired = claims.clone();
+    expired["exp"] = json!(1);
+    assert!(matches!(
+        client.verify_id_token(&old.sign(&expired), &attempt).await,
+        Err(OidcError::IdTokenVerification(_))
+    ));
+    assert_eq!(provider.requests(JWKS_PATH).len(), 1, "claim failures do not refresh");
+
+    provider.reply(JWKS_PATH, 200, &jwks(&[&new]));
+    client
+        .verify_id_token(&new.sign(&claims), &attempt)
+        .await
+        .expect("verify with the replacement key");
+    assert!(matches!(
+        client.verify_id_token(&old.sign(&claims), &attempt).await,
+        Err(OidcError::IdTokenVerification(_))
+    ));
+    assert_eq!(provider.requests(JWKS_PATH).len(), 2);
 }
 
 #[tokio::test]
