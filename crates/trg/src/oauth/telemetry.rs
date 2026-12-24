@@ -75,23 +75,9 @@ impl AuthOutcome {
     }
 }
 
-/// The client every OAuth HTTP request rmcp makes goes through, one HTTP
-/// client span per request.
-#[derive(Clone)]
-pub struct OAuthHttp(Arc<dyn OAuthHttpClient>);
-
-impl OAuthHttp {
-    /// rmcp's default client, traced.
-    pub fn traced() -> Result<Self, AuthError> {
-        Ok(Self(Arc::new(TracedOAuthHttpClient {
-            inner: Box::new(default_oauth_http_client()?),
-        })))
-    }
-
-    pub(crate) fn client(&self) -> Arc<dyn OAuthHttpClient> {
-        self.0.clone()
-    }
-}
+#[path = "telemetry_types/__type_1_oauthhttp.rs"]
+mod __type_1_oauthhttp;
+pub use self::__type_1_oauthhttp::OAuthHttp;
 
 struct TracedOAuthHttpClient {
     inner: Box<dyn OAuthHttpClient>,
@@ -153,76 +139,13 @@ fn http_span(request: &HttpRequest) -> Span {
     )
 }
 
-/// One access to the secrets backend holding a server's OAuth credentials.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CredentialAccess {
-    Load,
-    Save,
-    Clear,
-    CheckShared,
-}
+#[path = "telemetry_types/__type_2_credentialaccess.rs"]
+mod __type_2_credentialaccess;
+pub(crate) use self::__type_2_credentialaccess::CredentialAccess;
 
-impl CredentialAccess {
-    fn span_name(self) -> &'static str {
-        match self {
-            Self::Load => "load credentials",
-            Self::Save => "save credentials",
-            Self::Clear => "clear credentials",
-            Self::CheckShared => "check shared_credentials",
-        }
-    }
-
-    pub(crate) async fn traced<T>(
-        self,
-        server: &str,
-        work: impl Future<Output = Result<T, AuthError>>,
-    ) -> Result<T, AuthError> {
-        let span = tracing::info_span!(
-            "oauth credentials",
-            "otel.name" = self.span_name(),
-            "otel.status_code" = Empty,
-            { MCP_SERVER_NAME } = server,
-            { ERROR_TYPE } = Empty,
-        );
-        let result = work.instrument(span.clone()).await;
-        if let Err(error) = &result {
-            record_error(&span, auth_error_type(error));
-        }
-        result
-    }
-}
-
-/// An OAuth step that is neither an HTTP request nor a store access.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum OAuthStep {
-    DiscoverMetadata,
-    RefreshAccessToken,
-    Authorize,
-    RegisterClient,
-    ExchangeCode,
-}
-
-impl OAuthStep {
-    fn span_name(self) -> &'static str {
-        match self {
-            Self::DiscoverMetadata => "discover oauth_metadata",
-            Self::RefreshAccessToken => "refresh access_token",
-            Self::Authorize => "authorize mcp_server",
-            Self::RegisterClient => "register oauth_client",
-            Self::ExchangeCode => "exchange oauth_code",
-        }
-    }
-
-    pub(crate) fn span(self, server: &str) -> Span {
-        tracing::info_span!(
-            "oauth step",
-            "otel.name" = self.span_name(),
-            "otel.status_code" = Empty,
-            { MCP_SERVER_NAME } = server,
-            { ERROR_TYPE } = Empty,
-        )
-    }
-}
+#[path = "telemetry_types/__type_3_oauthstep.rs"]
+mod __type_3_oauthstep;
+pub(crate) use self::__type_3_oauthstep::OAuthStep;
 
 #[cfg(test)]
 #[path = "telemetry_tests.rs"]

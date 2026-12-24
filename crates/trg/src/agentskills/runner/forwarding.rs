@@ -99,16 +99,9 @@ impl TelemetryForwarding {
     }
 }
 
-/// How a harness takes telemetry configuration, if at all.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HarnessPassthrough {
-    /// Configured through `OTEL_*` variables and its own switches.
-    EnvVars,
-    /// Configured through an `[otel]` table in its `config.toml`.
-    CodexConfig,
-    /// Exports nothing a run could forward.
-    Unsupported,
-}
+#[path = "forwarding_types/__type_1_harnesspassthrough.rs"]
+mod __type_1_harnesspassthrough;
+pub use self::__type_1_harnesspassthrough::HarnessPassthrough;
 
 impl Runner {
     pub fn telemetry_passthrough(self) -> HarnessPassthrough {
@@ -333,45 +326,9 @@ struct CodexOtelDocument {
     otel: CodexOtelSection,
 }
 
-/// The `[otel]` table a codex run is given, rendered from the same standard `OTEL_*`
-/// variables `trg` itself reads.
-#[derive(Debug, Clone, PartialEq)]
-pub struct CodexOtelConfig {
-    rendered: String,
-    exports_traces: bool,
-}
-
-impl CodexOtelConfig {
-    /// `None` when the host configures no OTLP endpoint for any signal, so a run is
-    /// never handed an `[otel]` table that points nowhere.
-    pub fn render(host: &BTreeMap<String, String>, content: ContentCapture) -> Option<Self> {
-        let section = CodexOtelSection {
-            log_user_prompt: (content != ContentCapture::NoContent).then_some(true),
-            exporter: OtlpSignal::Logs.codex_exporter(host),
-            trace_exporter: OtlpSignal::Traces.codex_exporter(host),
-            metrics_exporter: OtlpSignal::Metrics.codex_exporter(host),
-        };
-        if section.exporter.is_none() && section.trace_exporter.is_none() && section.metrics_exporter.is_none() {
-            return None;
-        }
-        let exports_traces = section.trace_exporter.is_some();
-        toml::to_string(&CodexOtelDocument { otel: section })
-            .ok()
-            .map(|rendered| Self {
-                rendered,
-                exports_traces,
-            })
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.rendered
-    }
-
-    /// Whether codex will export spans of its own once given this table.
-    pub fn exports_traces(&self) -> bool {
-        self.exports_traces
-    }
-}
+#[path = "forwarding_types/__type_2_codexotelconfig.rs"]
+mod __type_2_codexotelconfig;
+pub use self::__type_2_codexotelconfig::CodexOtelConfig;
 
 #[cfg(test)]
 #[path = "forwarding_tests.rs"]

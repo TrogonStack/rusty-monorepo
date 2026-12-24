@@ -41,34 +41,9 @@ pub enum SourceKeyError {
     Inconsistent,
 }
 
-/// A private key ready to import, with the public half it was checked against.
-pub struct SourceKey {
-    public: PublicKey,
-    transit_type: &'static str,
-    pkcs8: SecretSlice<u8>,
-}
-
-impl SourceKey {
-    pub fn public(&self) -> &PublicKey {
-        &self.public
-    }
-
-    /// The `type` Transit names this key by.
-    pub fn transit_type(&self) -> &'static str {
-        self.transit_type
-    }
-
-    /// The PKCS#8 document, which is what gets wrapped.
-    pub fn pkcs8(&self) -> &[u8] {
-        self.pkcs8.expose_secret()
-    }
-}
-
-impl std::fmt::Debug for SourceKey {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "SourceKey({}, {})", self.transit_type, self.public.type_name())
-    }
-}
+#[path = "openssh_types/__type_1_sourcekey.rs"]
+mod __type_1_sourcekey;
+pub use self::__type_1_sourcekey::SourceKey;
 
 pub fn parse(text: &str) -> Result<SourceKey, SourceKeyError> {
     // Sized for the whole input, so pushing the base64 lines can never

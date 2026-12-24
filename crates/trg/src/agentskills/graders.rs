@@ -84,13 +84,9 @@ impl<'de> Deserialize<'de> for RegexPattern {
     }
 }
 
-/// Regex flags, mapped one-to-one onto what the `regex` crate's builder
-/// offers: `i` for case-insensitive, `m` for multi-line (`^`/`$` match at
-/// line boundaries), and `s` for dot-matches-newline. Anything else is
-/// rejected rather than silently ignored.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, JsonSchema)]
-#[schemars(schema_with = "regex_flags_schema")]
-pub struct RegexFlags(String);
+#[path = "graders_types/__type_1_regexflags.rs"]
+mod __type_1_regexflags;
+pub use self::__type_1_regexflags::RegexFlags;
 
 fn regex_flags_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
     schemars::json_schema!({
@@ -99,65 +95,9 @@ fn regex_flags_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
     })
 }
 
-impl RegexFlags {
-    pub fn parse(value: impl Into<String>) -> std::result::Result<Self, String> {
-        let value = value.into();
-        if let Some(c) = value.chars().find(|c| !matches!(c, 'i' | 'm' | 's')) {
-            return Err(format!("unsupported regex flag '{c}': only i, m, and s are supported"));
-        }
-        Ok(Self(value))
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-
-    fn apply(&self, builder: &mut regex::RegexBuilder) {
-        for flag in self.0.chars() {
-            match flag {
-                'i' => {
-                    builder.case_insensitive(true);
-                }
-                'm' => {
-                    builder.multi_line(true);
-                }
-                's' => {
-                    builder.dot_matches_new_line(true);
-                }
-                other => unreachable!("flag '{other}' should have been rejected at construction"),
-            }
-        }
-    }
-}
-
-impl fmt::Display for RegexFlags {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl<'de> Deserialize<'de> for RegexFlags {
-    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        let value = String::deserialize(deserializer)?;
-        Self::parse(value).map_err(de::Error::custom)
-    }
-}
-
-/// An exact number of regex matches a `regex` grader must find.
-///
-/// Zero is refused: `negate` without a `count` already asks for the pattern
-/// to be absent, so `count: 0` would only be a second spelling of that same
-/// check, in either polarity of `negate`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
-#[schemars(schema_with = "match_count_schema")]
-pub struct MatchCount(usize);
+#[path = "graders_types/__type_2_matchcount.rs"]
+mod __type_2_matchcount;
+pub use self::__type_2_matchcount::MatchCount;
 
 fn match_count_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
     schemars::json_schema!({
@@ -166,48 +106,9 @@ fn match_count_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
     })
 }
 
-impl MatchCount {
-    pub fn parse(value: usize) -> std::result::Result<Self, String> {
-        if value == 0 {
-            return Err(
-                "count 0 duplicates what negate without a count already means; drop count and use negate to ask for zero matches"
-                    .to_string(),
-            );
-        }
-        Ok(Self(value))
-    }
-
-    pub fn get(&self) -> usize {
-        self.0
-    }
-}
-
-impl fmt::Display for MatchCount {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.0)
-    }
-}
-
-impl<'de> Deserialize<'de> for MatchCount {
-    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        let value = usize::deserialize(deserializer)?;
-        Self::parse(value).map_err(de::Error::custom)
-    }
-}
-
-/// How much one grader's result counts toward its case's score, relative to
-/// every other grader and free-text assertion in the same case.
-///
-/// Always positive. A grader worth nothing to the score belongs out of the
-/// case entirely, scored with `arm: with_only` rather than weighted to zero,
-/// and a negative weight has no share of a score to subtract from, so
-/// neither reading is one this type can hold.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, JsonSchema)]
-#[schemars(schema_with = "grader_weight_schema")]
-pub struct GraderWeight(f64);
+#[path = "graders_types/__type_3_graderweight.rs"]
+mod __type_3_graderweight;
+pub use self::__type_3_graderweight::GraderWeight;
 
 fn grader_weight_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
     schemars::json_schema!({
@@ -216,233 +117,33 @@ fn grader_weight_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
     })
 }
 
-impl GraderWeight {
-    pub const fn unweighted() -> Self {
-        Self(1.0)
-    }
+#[path = "graders_types/__type_4_matchcase.rs"]
+mod __type_4_matchcase;
+pub use self::__type_4_matchcase::MatchCase;
 
-    pub fn parse(weight: f64) -> std::result::Result<Self, String> {
-        if !weight.is_finite() {
-            return Err("grader weight must be a finite number".to_string());
-        }
-        if weight <= 0.0 {
-            return Err(
-                "grader weight must be greater than zero: a grader worth nothing to the score belongs out of the case (declare 'arm': 'with_only' instead of weighting it to zero), and a negative weight has no share of a score to subtract from"
-                    .to_string(),
-            );
-        }
-        Ok(Self(weight))
-    }
+#[path = "graders_types/__type_5_gradetarget.rs"]
+mod __type_5_gradetarget;
+pub use self::__type_5_gradetarget::GradeTarget;
 
-    pub fn value(self) -> f64 {
-        self.0
-    }
-}
-
-impl Default for GraderWeight {
-    fn default() -> Self {
-        Self::unweighted()
-    }
-}
-
-impl<'de> Deserialize<'de> for GraderWeight {
-    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        let value = f64::deserialize(deserializer)?;
-        Self::parse(value).map_err(de::Error::custom)
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum MatchCase {
-    #[default]
-    Insensitive,
-    Sensitive,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum GradeTarget {
-    #[default]
-    FinalText,
-    Transcript,
-    AnyOutput,
-    File(RelativeSkillPath),
-    /// The set of files the run created under `outputs/`, one per line. Backed by
-    /// the same index the report itself is built from, so "the agent created a
-    /// file called X" is checkable without walking the directory a second time.
-    CreatedFiles,
-    /// The contents of every file under `outputs/` whose path matches a glob, in
-    /// path order and each labelled with the path it came from.
-    ///
-    /// This narrows `any_output`, it does not widen it: the same tree, restricted
-    /// to the files the pattern names. A pattern that matches nothing is a target
-    /// that is missing rather than one that is empty.
-    Files(GlobPattern),
-    /// Every call the run made against its MCP mocks, rendered one per line as
-    /// `<server>.<tool> <input>`, the input as compact JSON with object keys in
-    /// sorted order. The `expect` violations the mock server also logs are left
-    /// out, since a run already reports each one as its own failing assertion.
-    ///
-    /// This is the only target that grades the request rather than the answer: the
-    /// other targets all describe what the agent produced, and this one describes
-    /// what it asked for. A run that hosted mocks and called none of them is an
-    /// empty target, so `negate` still means what it says; a run that hosted no
-    /// mock server at all cannot answer the question either way.
-    MockCalls,
-}
-
-impl fmt::Display for GradeTarget {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::FinalText => f.write_str("final text"),
-            Self::Transcript => f.write_str("transcript"),
-            Self::AnyOutput => f.write_str("any output file"),
-            Self::File(path) => write!(f, "file '{path}'"),
-            Self::CreatedFiles => f.write_str("created files"),
-            Self::Files(pattern) => write!(f, "output files matching '{pattern}'"),
-            Self::MockCalls => f.write_str("mock calls"),
-        }
-    }
-}
-
-/// Whether an `llm` grader's `target` came from the author or from the field's
-/// default.
-///
-/// A bare `GradeTarget` cannot answer that question: `#[serde(default)]` fills
-/// the field in either case, so by the time the grader is deserialized, an
-/// omitted `target` and one written out as `final_text` look identical. That
-/// distinction decides whether re-serializing the grader writes `target` back
-/// out or leaves it omitted the way the author wrote it, so it has to survive
-/// deserialization as part of the value.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub enum TargetDeclaration {
-    #[default]
-    Default,
-    Named(GradeTarget),
-}
-
-impl TargetDeclaration {
-    pub fn resolve(&self) -> GradeTarget {
-        match self {
-            Self::Default => GradeTarget::default(),
-            Self::Named(target) => target.clone(),
-        }
-    }
-
-    pub fn is_explicit(&self) -> bool {
-        matches!(self, Self::Named(_))
-    }
-}
-
-impl<'de> Deserialize<'de> for TargetDeclaration {
-    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        GradeTarget::deserialize(deserializer).map(Self::Named)
-    }
-}
-
-impl Serialize for TargetDeclaration {
-    fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
-    where
-        S: serde::Serializer,
-    {
-        self.resolve().serialize(serializer)
-    }
-}
+#[path = "graders_types/__type_6_targetdeclaration.rs"]
+mod __type_6_targetdeclaration;
+pub use self::__type_6_targetdeclaration::TargetDeclaration;
 
 fn is_default_target(target: &TargetDeclaration) -> bool {
     !target.is_explicit()
 }
 
-/// Which arm of a with-skill versus without-skill comparison a grader is
-/// allowed to score in.
-///
-/// A check that presupposes the skill can only ever pass where the skill is
-/// present, so scoring it would credit the skill for its own premise and widen
-/// the reported gap between the arms by exactly the number of such checks.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum GraderArm {
-    /// Let the grader decide: one that presupposes the skill is reported but
-    /// never scored, and everything else is scored.
-    #[default]
-    Auto,
-    /// Report the result in both arms and score it in neither.
-    WithOnly,
-    /// Score in both arms even though the grader presupposes the skill, which
-    /// is how a "the skill must not be engaged" expectation is written.
-    Both,
-}
+#[path = "graders_types/__type_7_graderarm.rs"]
+mod __type_7_graderarm;
+pub use self::__type_7_graderarm::GraderArm;
 
-impl GraderArm {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Auto => "auto",
-            Self::WithOnly => "with_only",
-            Self::Both => "both",
-        }
-    }
-}
+#[path = "graders_types/__type_8_toolreference.rs"]
+mod __type_8_toolreference;
+pub use self::__type_8_toolreference::ToolReference;
 
-/// A tool a `tool_order` pair names: either just its name, or its name
-/// together with a pattern the call's arguments must match.
-///
-/// Folding the qualified shape into an object rather than adding a second
-/// `input_match` field to `ToolOrderCheck` is what lets `before` and `after`
-/// each carry their own pattern independently.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(untagged)]
-pub enum ToolReference {
-    Named(ToolName),
-    WithInputMatch { tool: ToolName, input_match: RegexPattern },
-}
-
-impl ToolReference {
-    fn tool(&self) -> &ToolName {
-        match self {
-            Self::Named(tool) => tool,
-            Self::WithInputMatch { tool, .. } => tool,
-        }
-    }
-
-    fn input_match(&self) -> Option<&RegexPattern> {
-        match self {
-            Self::Named(_) => None,
-            Self::WithInputMatch { input_match, .. } => Some(input_match),
-        }
-    }
-}
-
-impl fmt::Display for ToolReference {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.input_match() {
-            Some(pattern) => write!(f, "'{}'{}", self.tool(), naming(pattern)),
-            None => write!(f, "'{}'", self.tool()),
-        }
-    }
-}
-
-/// What a `tool_order` grader checks: either a whole ordered subsequence, or
-/// that one tool ran before another.
-///
-/// The two shapes are pulled apart rather than folded into optional fields on
-/// one struct, because "tools" and "before"/"after" answer different
-/// questions, and a case that set both, or only one of the pair, would be
-/// ambiguous about which question it meant.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ToolOrderCheck {
-    Subsequence(Vec<ToolName>),
-    Pair {
-        before: ToolReference,
-        after: ToolReference,
-    },
-}
+#[path = "graders_types/__type_9_toolordercheck.rs"]
+mod __type_9_toolordercheck;
+pub use self::__type_9_toolordercheck::ToolOrderCheck;
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 struct DeclaredToolOrderCheck {
@@ -455,167 +156,19 @@ struct DeclaredToolOrderCheck {
     after: Option<ToolReference>,
 }
 
-impl ToolOrderCheck {
-    fn parse(declared: DeclaredToolOrderCheck) -> std::result::Result<Self, String> {
-        match (declared.tools, declared.before, declared.after) {
-            (Some(tools), None, None) => Ok(Self::Subsequence(tools)),
-            (None, Some(before), Some(after)) => Ok(Self::Pair { before, after }),
-            (None, None, None) => Err("tool_order needs either 'tools' or a 'before'/'after' pair".to_string()),
-            (None, Some(_), None) | (None, None, Some(_)) => {
-                Err("tool_order's 'before' and 'after' must both be given, or neither".to_string())
-            }
-            (Some(_), _, _) => Err("tool_order accepts 'tools' or 'before'/'after', not both".to_string()),
-        }
-    }
+#[path = "graders_types/__type_10_baselinereference.rs"]
+mod __type_10_baselinereference;
+pub use self::__type_10_baselinereference::BaselineReference;
 
-    fn declare(&self) -> DeclaredToolOrderCheck {
-        match self {
-            Self::Subsequence(tools) => DeclaredToolOrderCheck {
-                tools: Some(tools.clone()),
-                before: None,
-                after: None,
-            },
-            Self::Pair { before, after } => DeclaredToolOrderCheck {
-                tools: None,
-                before: Some(before.clone()),
-                after: Some(after.clone()),
-            },
-        }
-    }
-}
-
-impl Serialize for ToolOrderCheck {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
-        self.declare().serialize(serializer)
-    }
-}
-
-impl<'de> Deserialize<'de> for ToolOrderCheck {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
-        let declared = DeclaredToolOrderCheck::deserialize(deserializer)?;
-        Self::parse(declared).map_err(serde::de::Error::custom)
-    }
-}
-
-impl JsonSchema for ToolOrderCheck {
-    fn schema_name() -> std::borrow::Cow<'static, str> {
-        DeclaredToolOrderCheck::schema_name()
-    }
-
-    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        DeclaredToolOrderCheck::json_schema(generator)
-    }
-}
-
-/// The reference output a `baseline` grader holds a run against, read off disk
-/// while the grader is evaluated rather than when the judge is called.
-///
-/// Reading it here buys what `schema_validation` buys by opening its schema first:
-/// a case naming a reference that is missing or blank is an authoring error the
-/// first time it is graded, instead of a run that reads as a regression for as long
-/// as the judge happens to agree with it. It also means no judge is ever billed for
-/// a comparison that had nothing on the other side.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BaselineReference {
-    declared: String,
-    text: String,
-}
-
-impl BaselineReference {
-    pub fn read(declared: &RelativeSkillPath, resolved: &Path) -> std::result::Result<Self, String> {
-        let text = std::fs::read_to_string(resolved)
-            .map_err(|e| format!("baseline reference '{}' cannot be read: {e}", resolved.display()))?;
-        if text.trim().is_empty() {
-            return Err(format!(
-                "baseline reference '{declared}' is blank, and every output is at least as good as nothing"
-            ));
-        }
-        Ok(Self {
-            declared: declared.to_string(),
-            text,
-        })
-    }
-
-    pub fn declared(&self) -> &str {
-        &self.declared
-    }
-
-    pub fn text(&self) -> &str {
-        &self.text
-    }
-}
-
-/// Whether a text grader compares text as the run wrote it, or folded first.
-///
-/// Folding is the default because a model that writes `2.1.0-M1` with a
-/// non-breaking hyphen, or quotes a phrase in curly quotes, has still written
-/// what the case asked for, and a check that fails on the typography reports
-/// the font rather than the skill. Folding applies NFKC, then maps the hyphen
-/// and dash variants to `-` and the curly quotes to their ASCII forms.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, JsonSchema)]
-#[schemars(schema_with = "text_normalization_schema")]
-pub enum TextNormalization {
-    #[default]
-    Folded,
-    Exact,
-}
+#[path = "graders_types/__type_11_textnormalization.rs"]
+mod __type_11_textnormalization;
+pub use self::__type_11_textnormalization::TextNormalization;
 
 fn text_normalization_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
     schemars::json_schema!({
         "type": "boolean",
         "default": true
     })
-}
-
-impl TextNormalization {
-    pub fn is_default(&self) -> bool {
-        *self == Self::default()
-    }
-
-    /// For substring search, where a line break the model wrapped a phrase at is
-    /// no different from the space the case wrote, so whitespace runs collapse.
-    pub fn for_search<'a>(self, text: &'a str) -> Cow<'a, str> {
-        match self {
-            Self::Exact => Cow::Borrowed(text),
-            Self::Folded => {
-                let mut folded = String::with_capacity(text.len());
-                let mut in_whitespace = false;
-                for c in fold_characters(text) {
-                    if c.is_whitespace() {
-                        if !in_whitespace {
-                            folded.push(' ');
-                        }
-                        in_whitespace = true;
-                    } else {
-                        folded.push(c);
-                        in_whitespace = false;
-                    }
-                }
-                unchanged_or_owned(text, folded)
-            }
-        }
-    }
-
-    /// What a `contains` or `identifier` grader should compare with, given the
-    /// text it looks for. A needle that itself carries a character folding would
-    /// rewrite, such as an em dash, is asking about that character, so folding
-    /// both sides would turn "must not contain an em dash" into "must not
-    /// contain a hyphen". Such a needle is matched exactly.
-    pub fn for_needle(self, needle: &str) -> Self {
-        match self {
-            Self::Folded if !fold_characters(needle).eq(needle.chars()) => Self::Exact,
-            other => other,
-        }
-    }
-
-    /// For regex, where a pattern may anchor on line breaks, so whitespace is
-    /// left as written.
-    pub fn for_pattern<'a>(self, text: &'a str) -> Cow<'a, str> {
-        match self {
-            Self::Exact => Cow::Borrowed(text),
-            Self::Folded => unchanged_or_owned(text, fold_characters(text).collect()),
-        }
-    }
 }
 
 fn fold_characters(text: &str) -> impl Iterator<Item = char> + '_ {
@@ -678,26 +231,9 @@ impl<'a> ComparedText<'a> {
     }
 }
 
-impl Serialize for TextNormalization {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
-        serializer.serialize_bool(matches!(self, Self::Folded))
-    }
-}
-
-impl<'de> Deserialize<'de> for TextNormalization {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
-        Ok(match bool::deserialize(deserializer)? {
-            true => Self::Folded,
-            false => Self::Exact,
-        })
-    }
-}
-
-/// One token an `identifier` grader looks for as a whole name, so that
-/// `rubric` is not found inside `rubrics` or `getRubric`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
-#[schemars(schema_with = "identifier_schema")]
-pub struct Identifier(String);
+#[path = "graders_types/__type_12_identifier.rs"]
+mod __type_12_identifier;
+pub use self::__type_12_identifier::Identifier;
 
 fn identifier_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
     schemars::json_schema!({
@@ -707,66 +243,13 @@ fn identifier_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
     })
 }
 
-impl Identifier {
-    pub fn parse(value: impl Into<String>) -> std::result::Result<Self, String> {
-        let value = value.into();
-        if value.is_empty() {
-            return Err("identifier must not be empty".to_string());
-        }
-        if value.chars().any(char::is_whitespace) {
-            return Err(format!(
-                "identifier '{value}' holds whitespace; an identifier is one token, so use contains for a phrase"
-            ));
-        }
-        Ok(Self(value))
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-
-    /// Byte offsets of every whole-token occurrence in `text`. A side of the
-    /// identifier that ends in a name character only matches where the text does
-    /// not carry on with one, which is the same rule as a regex `\b`.
-    fn occurrences_in(needle: &str, text: &str) -> Vec<usize> {
-        let starts_with_name = needle.chars().next().is_some_and(is_name_char);
-        let ends_with_name = needle.chars().next_back().is_some_and(is_name_char);
-        text.match_indices(needle)
-            .filter(|(start, found)| {
-                let before = text[..*start].chars().next_back();
-                let after = text[start + found.len()..].chars().next();
-                !(starts_with_name && before.is_some_and(is_name_char))
-                    && !(ends_with_name && after.is_some_and(is_name_char))
-            })
-            .map(|(start, _)| start)
-            .collect()
-    }
-}
-
 fn is_name_char(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 
-impl fmt::Display for Identifier {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl<'de> Deserialize<'de> for Identifier {
-    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        let value = String::deserialize(deserializer)?;
-        Self::parse(value).map_err(de::Error::custom)
-    }
-}
-
-/// How many whole-token occurrences an `identifier` grader accepts, with the
-/// same rules `tool_used` holds its call counts to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct OccurrenceBounds(CallBounds);
+#[path = "graders_types/__type_13_occurrencebounds.rs"]
+mod __type_13_occurrencebounds;
+pub use self::__type_13_occurrencebounds::OccurrenceBounds;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema)]
 struct DeclaredOccurrenceBounds {
@@ -782,61 +265,6 @@ fn at_least_one() -> usize {
     1
 }
 
-impl OccurrenceBounds {
-    pub fn parse(min: usize, max: Option<usize>) -> std::result::Result<Self, String> {
-        match max {
-            Some(max) if max < min => Err(format!(
-                "max {max} is below min {min}, so no number of occurrences satisfies it"
-            )),
-            None if min == 0 => {
-                Err("min 0 without max accepts every run; give max to say the identifier must not appear".to_string())
-            }
-            _ => CallBounds::parse(min, max).map(Self),
-        }
-    }
-
-    pub fn admits(&self, occurrences: usize) -> bool {
-        self.0.admits(occurrences)
-    }
-
-    pub fn is_at_least_once(&self) -> bool {
-        self.0 == CallBounds::at_least_once()
-    }
-}
-
-impl fmt::Display for OccurrenceBounds {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0.fmt(f)
-    }
-}
-
-impl Serialize for OccurrenceBounds {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
-        DeclaredOccurrenceBounds {
-            min: self.0.min(),
-            max: self.0.max(),
-        }
-        .serialize(serializer)
-    }
-}
-
-impl<'de> Deserialize<'de> for OccurrenceBounds {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
-        let declared = DeclaredOccurrenceBounds::deserialize(deserializer)?;
-        Self::parse(declared.min, declared.max).map_err(de::Error::custom)
-    }
-}
-
-impl JsonSchema for OccurrenceBounds {
-    fn schema_name() -> std::borrow::Cow<'static, str> {
-        DeclaredOccurrenceBounds::schema_name()
-    }
-
-    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        DeclaredOccurrenceBounds::json_schema(generator)
-    }
-}
-
 fn case_sensitive() -> MatchCase {
     MatchCase::Sensitive
 }
@@ -845,287 +273,17 @@ fn is_case_sensitive(case: &MatchCase) -> bool {
     *case == MatchCase::Sensitive
 }
 
-/// Where a run's final text first carries tool-call markup.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ToolCallMarkup {
-    marker: &'static str,
-    offset: usize,
-}
+#[path = "graders_types/__type_14_toolcallmarkup.rs"]
+mod __type_14_toolcallmarkup;
+pub use self::__type_14_toolcallmarkup::ToolCallMarkup;
 
-impl ToolCallMarkup {
-    pub fn find_in(text: &str) -> Option<Self> {
-        let lowered = text.to_ascii_lowercase();
-        TOOL_CALL_MARKUP
-            .iter()
-            .filter_map(|marker| lowered.find(marker).map(|offset| Self { marker, offset }))
-            .min_by_key(|found| found.offset)
-    }
-}
+#[path = "graders_types/__type_15_grader.rs"]
+mod __type_15_grader;
+pub use self::__type_15_grader::Grader;
 
-impl fmt::Display for ToolCallMarkup {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "tool-call markup '{}' at byte {}",
-            self.marker.trim_end(),
-            self.offset
-        )
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum Grader {
-    Regex {
-        pattern: RegexPattern,
-        #[serde(default)]
-        target: GradeTarget,
-        #[serde(default)]
-        negate: bool,
-        #[serde(default, skip_serializing_if = "RegexFlags::is_empty")]
-        flags: RegexFlags,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        count: Option<MatchCount>,
-        #[serde(default, skip_serializing_if = "TextNormalization::is_default")]
-        normalize: TextNormalization,
-    },
-    Contains {
-        text: NonEmptyString,
-        #[serde(default)]
-        target: GradeTarget,
-        #[serde(default)]
-        case: MatchCase,
-        #[serde(default)]
-        negate: bool,
-        #[serde(default, skip_serializing_if = "TextNormalization::is_default")]
-        normalize: TextNormalization,
-    },
-    /// Is a name present as a whole token, rather than as part of a longer one?
-    Identifier {
-        identifier: Identifier,
-        #[serde(default)]
-        target: GradeTarget,
-        #[serde(default = "case_sensitive", skip_serializing_if = "is_case_sensitive")]
-        #[schemars(extend("default" = "sensitive"))]
-        case: MatchCase,
-        #[serde(default, skip_serializing_if = "TextNormalization::is_default")]
-        normalize: TextNormalization,
-        #[serde(flatten)]
-        occurrences: OccurrenceBounds,
-    },
-    FileExists {
-        path: GlobPattern,
-        #[serde(default = "default_exists", skip_serializing_if = "is_default_exists")]
-        exists: bool,
-    },
-    ToolUsed {
-        tool: ToolName,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        input_match: Option<RegexPattern>,
-        #[serde(flatten)]
-        calls: CallBounds,
-    },
-    ToolOrder {
-        #[serde(flatten)]
-        check: ToolOrderCheck,
-    },
-    SkillUsed {
-        #[serde(default, skip_serializing_if = "is_not_negated")]
-        #[schemars(extend("default" = false))]
-        negate: bool,
-    },
-    /// Fails when the final text carries tool-call markup and the run made no
-    /// real tool call at all. Any real call passes it; the markup is not matched
-    /// against the calls the run made.
-    NoFakeToolCalls,
-    Llm {
-        criterion: NonEmptyString,
-        #[serde(default, skip_serializing_if = "is_default_target")]
-        #[schemars(with = "GradeTarget", extend("default" = "final_text"))]
-        target: TargetDeclaration,
-    },
-    ValidJson {
-        #[serde(default)]
-        target: GradeTarget,
-    },
-    SchemaValidation {
-        schema: RelativeSkillPath,
-        #[serde(default)]
-        target: GradeTarget,
-    },
-    // `target` is a plain `GradeTarget` rather than the `TargetDeclaration` the `llm`
-    // grader carries, because a comparison always serializes its target: there is no
-    // case here where the field should be omitted for having been left at its
-    // default, which is the only distinction `TargetDeclaration` exists to preserve.
-    /// Is this run at least as good as a reference output the suite already accepts?
-    Baseline {
-        reference: RelativeSkillPath,
-        criterion: NonEmptyString,
-        #[serde(default)]
-        target: GradeTarget,
-    },
-}
-
-impl Grader {
-    pub fn kind(&self) -> &'static str {
-        match self {
-            Self::Regex { .. } => "regex",
-            Self::Contains { .. } => "contains",
-            Self::Identifier { .. } => "identifier",
-            Self::FileExists { .. } => "file_exists",
-            Self::ToolUsed { .. } => "tool_used",
-            Self::ToolOrder { .. } => "tool_order",
-            Self::SkillUsed { .. } => "skill_used",
-            Self::NoFakeToolCalls => "no_fake_tool_calls",
-            Self::Llm { .. } => "llm",
-            Self::ValidJson { .. } => "valid_json",
-            Self::SchemaValidation { .. } => "schema_validation",
-            Self::Baseline { .. } => "baseline",
-        }
-    }
-
-    /// What this grader reads, for the graders that read something. `file_exists`
-    /// and the transcript graders answer from the run itself rather than from a
-    /// target, so they name none.
-    pub fn target(&self) -> Option<GradeTarget> {
-        match self {
-            Self::Regex { target, .. }
-            | Self::Contains { target, .. }
-            | Self::Identifier { target, .. }
-            | Self::ValidJson { target }
-            | Self::SchemaValidation { target, .. }
-            | Self::Baseline { target, .. } => Some(target.clone()),
-            Self::Llm { target, .. } => Some(target.resolve()),
-            Self::FileExists { .. }
-            | Self::ToolUsed { .. }
-            | Self::ToolOrder { .. }
-            | Self::SkillUsed { .. }
-            | Self::NoFakeToolCalls => None,
-        }
-    }
-
-    /// A human-readable restatement, so a typed grader can still populate the
-    /// `assertion` field that the grading artifact and its consumers expect.
-    pub fn describe(&self) -> String {
-        match self {
-            Self::Regex {
-                pattern,
-                target,
-                negate,
-                flags,
-                count,
-                normalize,
-            } => {
-                let verb = if *negate { "does not match" } else { "matches" };
-                let exact = exact_suffix(*normalize);
-                match count {
-                    Some(n) => format!("{target} {verb} regex /{pattern}/{flags} exactly {n} time(s){exact}"),
-                    None => format!("{target} {verb} regex /{pattern}/{flags}{exact}"),
-                }
-            }
-            Self::Contains {
-                text,
-                target,
-                case,
-                negate,
-                normalize,
-            } => {
-                let verb = if *negate { "does not contain" } else { "contains" };
-                let suffix = match case {
-                    MatchCase::Sensitive => " (case sensitive)",
-                    MatchCase::Insensitive => "",
-                };
-                format!("{target} {verb} '{text}'{suffix}{}", exact_suffix(*normalize))
-            }
-            Self::Identifier {
-                identifier,
-                target,
-                case,
-                normalize,
-                occurrences,
-            } => {
-                let counted = match occurrences.is_at_least_once() {
-                    true => format!("{target} names identifier '{identifier}'"),
-                    false => format!("{target} names identifier '{identifier}' {occurrences}"),
-                };
-                let suffix = match case {
-                    MatchCase::Sensitive => "",
-                    MatchCase::Insensitive => " (case insensitive)",
-                };
-                format!("{counted}{suffix}{}", exact_suffix(*normalize))
-            }
-            Self::FileExists { path, exists } => match exists {
-                true => format!("file '{path}' exists"),
-                false => format!("file '{path}' does not exist"),
-            },
-            Self::ToolUsed {
-                tool,
-                input_match,
-                calls,
-            } => {
-                let counted = match calls.max() {
-                    None if calls.min() == 1 => format!("tool '{tool}' was used"),
-                    _ => format!("tool '{tool}' was used {calls}"),
-                };
-                match input_match {
-                    Some(pattern) => format!("{counted}{}", naming(pattern)),
-                    None => counted,
-                }
-            }
-            Self::ToolOrder { check } => match check {
-                ToolOrderCheck::Subsequence(tools) => {
-                    let names = tools.iter().map(ToolName::as_str).collect::<Vec<_>>().join(" then ");
-                    format!("tools were used in order: {names}")
-                }
-                ToolOrderCheck::Pair { before, after } => {
-                    format!("tool {before} was used before tool {after}")
-                }
-            },
-            Self::SkillUsed { negate } => match negate {
-                true => "the skill was not engaged".to_string(),
-                false => "the skill was engaged".to_string(),
-            },
-            Self::NoFakeToolCalls => {
-                "final text carries no tool-call markup unless the run made a real tool call".to_string()
-            }
-            Self::Llm { criterion, target } => match target.resolve() {
-                GradeTarget::FinalText => criterion.to_string(),
-                other => format!("{other}: {criterion}"),
-            },
-            Self::ValidJson { target } => format!("{target} is valid json"),
-            Self::SchemaValidation { schema, target } => format!("{target} validates against schema '{schema}'"),
-            Self::Baseline {
-                reference,
-                criterion,
-                target,
-            } => format!("{target} is at least as good as baseline '{reference}' on: {criterion}"),
-        }
-    }
-
-    pub fn needs_tool_visibility(&self) -> bool {
-        matches!(
-            self,
-            Self::ToolUsed { .. } | Self::ToolOrder { .. } | Self::SkillUsed { .. } | Self::NoFakeToolCalls
-        )
-    }
-
-    /// Whether the staging of the skill, rather than how well the run did the
-    /// work it was asked to do, decides the verdict. Skill engagement is the
-    /// harness-agnostic example, and the only one trg can recognise without
-    /// being told: a tool-name check is specific to one harness's vocabulary, so
-    /// it has to be marked by hand.
-    ///
-    /// A negated engagement check is settled by the arm just as much as a plain
-    /// one. There is no skill to engage in the without-skill arm, so "not
-    /// engaged" holds there for a run that did nothing at all.
-    pub fn presupposes_the_skill(&self) -> bool {
-        matches!(self, Self::SkillUsed { .. })
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
-#[schemars(schema_with = "grader_name_schema")]
-pub struct GraderName(String);
+#[path = "graders_types/__type_16_gradername.rs"]
+mod __type_16_gradername;
+pub use self::__type_16_gradername::GraderName;
 
 fn grader_name_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
     schemars::json_schema!({
@@ -1134,49 +292,9 @@ fn grader_name_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
     })
 }
 
-impl GraderName {
-    pub fn parse(value: impl Into<String>) -> std::result::Result<Self, String> {
-        let value = value.into();
-        if value.trim().is_empty() {
-            return Err("grader name must not be empty".to_string());
-        }
-        Ok(Self(value))
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-impl fmt::Display for GraderName {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl<'de> Deserialize<'de> for GraderName {
-    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        let value = String::deserialize(deserializer)?;
-        Self::parse(value).map_err(de::Error::custom)
-    }
-}
-
-/// A grader as a case declares it, together with the arm scope that decides
-/// whether its result counts toward the score.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct CaseGrader {
-    #[serde(flatten)]
-    pub grader: Grader,
-    #[serde(default, skip_serializing_if = "is_default_arm")]
-    pub arm: GraderArm,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub name: Option<GraderName>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub weight: Option<GraderWeight>,
-}
+#[path = "graders_types/__type_17_casegrader.rs"]
+mod __type_17_casegrader;
+pub use self::__type_17_casegrader::CaseGrader;
 
 fn exact_suffix(normalize: TextNormalization) -> &'static str {
     match normalize {
@@ -1201,293 +319,25 @@ fn is_default_arm(arm: &GraderArm) -> bool {
     *arm == GraderArm::default()
 }
 
-impl CaseGrader {
-    pub fn new(grader: Grader) -> Self {
-        Self {
-            grader,
-            arm: GraderArm::default(),
-            name: None,
-            weight: None,
-        }
-    }
+#[path = "graders_types/__type_18_graderoutcome.rs"]
+mod __type_18_graderoutcome;
+pub use self::__type_18_graderoutcome::GraderOutcome;
 
-    pub fn counts_toward_score(&self) -> bool {
-        self.exclusion_reason().is_none()
-    }
+#[path = "graders_types/__type_19_gradeinput.rs"]
+mod __type_19_gradeinput;
+pub use self::__type_19_gradeinput::GradeInput;
 
-    /// The weight to score this grader's result at, `unweighted` when the
-    /// case did not declare one, so undeclared weight always resolves to the
-    /// value that reproduces today's plain average.
-    pub fn effective_weight(&self) -> GraderWeight {
-        self.weight.unwrap_or_default()
-    }
+#[path = "graders_types/__type_20_imagemediatype.rs"]
+mod __type_20_imagemediatype;
+pub use self::__type_20_imagemediatype::ImageMediaType;
 
-    /// Why this grader is reported but not scored, when that is the case.
-    pub fn exclusion_reason(&self) -> Option<String> {
-        match self.arm {
-            GraderArm::Both => None,
-            GraderArm::WithOnly => Some(format!(
-                "declared 'arm': '{}', so it is reported in both arms and scored in neither",
-                GraderArm::WithOnly.as_str()
-            )),
-            GraderArm::Auto if self.grader.presupposes_the_skill() => Some(format!(
-                "'{}' is settled by whether the skill was staged rather than by the run, so it is reported in both arms and scored in neither; declare 'arm': '{}' to score it anyway",
-                self.grader.kind(),
-                GraderArm::Both.as_str()
-            )),
-            GraderArm::Auto => None,
-        }
-    }
-}
+#[path = "graders_types/__type_21_unobservabletarget.rs"]
+mod __type_21_unobservabletarget;
+pub use self::__type_21_unobservabletarget::UnobservableTarget;
 
-impl From<Grader> for CaseGrader {
-    fn from(grader: Grader) -> Self {
-        Self::new(grader)
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum GraderOutcome {
-    Passed {
-        evidence: String,
-    },
-    Failed {
-        evidence: String,
-    },
-    /// The property cannot be observed on this runner, so neither pass nor fail
-    /// would be an honest answer.
-    Unsupported {
-        reason: String,
-    },
-    /// The grader is a judgement call and must be handed to the LLM grader.
-    Deferred {
-        criterion: String,
-        target: TargetDeclaration,
-    },
-    /// The grader is a judgement call about two outputs rather than one, so the
-    /// judge is asked a different question, from a different prompt, about material
-    /// this evaluation already read off disk. Kept apart from `Deferred` so that no
-    /// caller can hand the judge a comparison with nothing to compare against.
-    Comparison {
-        criterion: String,
-        target: GradeTarget,
-        reference: BaselineReference,
-    },
-    /// The case, not the run, is malformed: a named schema is missing, unreadable, or
-    /// not itself a valid JSON Schema document. Distinct from `Unsupported`, which
-    /// means the property is unobservable on this particular runner; this means the
-    /// assertion could never be checked on any runner until the case is fixed.
-    AuthoringError {
-        reason: String,
-    },
-}
-
-impl GraderOutcome {
-    fn from_bool(passed: bool, evidence: String) -> Self {
-        if passed {
-            Self::Passed { evidence }
-        } else {
-            Self::Failed { evidence }
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy)]
-pub struct GradeInput<'a> {
-    pub final_text: &'a str,
-    pub run_dir: &'a Path,
-    pub workspace_dir: &'a Path,
-    pub outputs_dir: &'a Path,
-    pub raw_transcript: &'a str,
-    pub transcript: Option<&'a NormalizedTranscript>,
-    pub skill_dir: &'a Path,
-    /// The paths this run created under `outputs/`, as already indexed for the
-    /// report. Backs `GradeTarget::CreatedFiles` without a second directory walk.
-    pub created_files: &'a [String],
-}
-
-/// The image formats a `file` target can hand the judge as a picture rather
-/// than as text, detected from the file extension.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ImageMediaType {
-    Png,
-    Jpeg,
-    Gif,
-    Webp,
-}
-
-impl ImageMediaType {
-    fn from_extension(path: &Path) -> Option<Self> {
-        match path
-            .extension()
-            .and_then(|e| e.to_str())
-            .map(str::to_lowercase)
-            .as_deref()
-        {
-            Some("png") => Some(Self::Png),
-            Some("jpg") | Some("jpeg") => Some(Self::Jpeg),
-            Some("gif") => Some(Self::Gif),
-            Some("webp") => Some(Self::Webp),
-            _ => None,
-        }
-    }
-
-    pub fn mime(self) -> &'static str {
-        match self {
-            Self::Png => "image/png",
-            Self::Jpeg => "image/jpeg",
-            Self::Gif => "image/gif",
-            Self::Webp => "image/webp",
-        }
-    }
-}
-
-/// Why a run cannot answer a question about a target at all, as opposed to
-/// answering it in the negative.
-///
-/// A missing target is still a verdict about the agent: it was asked for something
-/// and did not produce it. This is the other case, where nothing about the run was
-/// ever going to fill the target in, and neither a pass nor a fail would be about
-/// the skill under test.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct UnobservableTarget(String);
-
-impl UnobservableTarget {
-    fn new(reason: impl Into<String>) -> Self {
-        Self(reason.into())
-    }
-
-    pub fn reason(&self) -> &str {
-        &self.0
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum TargetContent {
-    Text(String),
-    Image { media_type: ImageMediaType, bytes: Vec<u8> },
-    Missing(String),
-}
-
-impl TargetContent {
-    pub(crate) fn from_path(path: &Path) -> Self {
-        if let Some(media_type) = ImageMediaType::from_extension(path) {
-            return match std::fs::read(path) {
-                Ok(bytes) => Self::Image { media_type, bytes },
-                Err(e) => Self::Missing(format!("cannot read '{}': {e}", path.display())),
-            };
-        }
-        match std::fs::read_to_string(path) {
-            Ok(text) => Self::Text(text),
-            Err(e) => Self::Missing(format!("cannot read '{}': {e}", path.display())),
-        }
-    }
-}
-
-impl<'a> GradeInput<'a> {
-    /// Declared outputs win, then whatever the agent left in its working
-    /// directory, then the run directory for files placed there out of band.
-    /// An unfound path reports as the workspace candidate, since that is where
-    /// the agent was asked to write.
-    pub fn resolve(&self, path: impl AsRef<Path>) -> PathBuf {
-        let path = path.as_ref();
-        let workspace_candidate = self.workspace_dir.join(path);
-        for candidate in [
-            self.outputs_dir.join(path),
-            workspace_candidate.clone(),
-            self.run_dir.join(path),
-        ] {
-            if candidate.exists() {
-                return candidate;
-            }
-        }
-        workspace_candidate
-    }
-
-    /// What this run staged, as the run itself recorded it. A run whose transcript
-    /// could not be read is treated as one that staged somewhere unrecorded, since
-    /// that is the reading that cannot credit the agent with the harness's work.
-    fn staged_skill(&self) -> StagedSkill {
-        self.transcript
-            .map(|transcript| transcript.staged_skill.clone())
-            .unwrap_or_default()
-    }
-
-    pub(crate) fn target_content(&self, target: &GradeTarget) -> TargetContent {
-        match target {
-            GradeTarget::FinalText => TargetContent::Text(self.final_text.to_string()),
-            GradeTarget::Transcript => TargetContent::Text(self.raw_transcript.to_string()),
-            GradeTarget::File(path) => TargetContent::from_path(&self.resolve(path)),
-            GradeTarget::AnyOutput => {
-                let mut parts = vec![self.final_text.to_string()];
-                collect_text(self.outputs_dir, &mut parts);
-                TargetContent::Text(parts.join("\n"))
-            }
-            GradeTarget::CreatedFiles => TargetContent::Text(self.created_files.join("\n")),
-            GradeTarget::Files(pattern) => self.matching_outputs(pattern),
-            GradeTarget::MockCalls => match self.mock_calls() {
-                Ok(Some(calls)) => TargetContent::Text(calls.into_text()),
-                Ok(None) => TargetContent::Missing(NO_MOCK_SERVER_REASON.to_string()),
-                Err(e) => TargetContent::Missing(format!("cannot read '{}': {e}", self.mock_calls_log().display())),
-            },
-        }
-    }
-
-    /// Why this run cannot be asked about `target`, if it cannot.
-    ///
-    /// Asked ahead of reading the target rather than folded into `TargetContent`,
-    /// because every reader of that type has to turn what it finds into a pass or a
-    /// fail, and this is the case where neither is honest.
-    pub(crate) fn unobservable(&self, target: &GradeTarget) -> Option<UnobservableTarget> {
-        match target {
-            // Only an absent log is unobservable. A log that is there but unreadable is a
-            // broken artifact of a run that did host a mock server, and withdrawing the
-            // check from the score would report that as a control the harness never
-            // offered, so it is left to the grader to fail on like any other.
-            GradeTarget::MockCalls => match self.mock_calls() {
-                Ok(None) => Some(UnobservableTarget::new(NO_MOCK_SERVER_REASON)),
-                Ok(Some(_)) | Err(_) => None,
-            },
-            _ => None,
-        }
-    }
-
-    fn mock_calls_log(&self) -> PathBuf {
-        self.run_dir.join(MOCK_CALLS_LOG_NAME)
-    }
-
-    /// The mock call log this run left behind.
-    ///
-    /// A mock server writes the log once it has loaded its mocks, so no log at all means
-    /// none ever came up: the case declares no mocks, or the harness cannot host one and
-    /// trg declined to start the run, or the server died before it could answer anything.
-    fn mock_calls(&self) -> io::Result<Option<RenderedMockCalls>> {
-        RenderedMockCalls::read(&self.mock_calls_log())
-    }
-
-    /// Reads the output files a glob names, in path order so the same run grades
-    /// the same way twice, each labelled so a verdict about one file is
-    /// attributable to it.
-    ///
-    /// Only `outputs/` is walked, which is the tree `any_output` covers. Searching
-    /// the workspace too would make a narrowed target read more than the wide one,
-    /// and would hand the judge the agent's scratch files and the skill the harness
-    /// staged alongside the work being graded.
-    fn matching_outputs(&self, pattern: &GlobPattern) -> TargetContent {
-        let regex = pattern.within_outputs().compile();
-        let mut matched = Vec::new();
-        collect_matching(self.outputs_dir, self.outputs_dir, &regex, &mut matched);
-        if matched.is_empty() {
-            return TargetContent::Missing(format!("no file under outputs/ matches '{pattern}'"));
-        }
-        matched.sort_by(|(left, _), (right, _)| left.cmp(right));
-        let parts: Vec<String> = matched
-            .into_iter()
-            .map(|(relative, body)| format!("=== {relative} ===\n{body}"))
-            .collect();
-        TargetContent::Text(parts.join("\n\n"))
-    }
-}
+#[path = "graders_types/__type_22_targetcontent.rs"]
+mod __type_22_targetcontent;
+pub use self::__type_22_targetcontent::TargetContent;
 
 /// Walks `dir` for files whose path relative to `base` matches `regex`.
 ///

@@ -95,62 +95,17 @@ impl WorkspaceScaffold {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ScaffoldDigest(String);
+#[path = "workspace_scaffold_types/__type_1_scaffolddigest.rs"]
+mod __type_1_scaffolddigest;
+pub use self::__type_1_scaffolddigest::ScaffoldDigest;
 
-impl ScaffoldDigest {
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
+#[path = "workspace_scaffold_types/__type_2_scaffoldpermission.rs"]
+mod __type_2_scaffoldpermission;
+pub use self::__type_2_scaffoldpermission::ScaffoldPermission;
 
-/// Whether the operator agreed to run a case's scaffold as themselves.
-///
-/// The script is author-supplied code that runs with the operator's own reach, so nothing
-/// runs it on the strength of a manifest alone. Withholding is the default because the
-/// answer has to be given by whoever is accountable for it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ScaffoldPermission {
-    #[default]
-    Withheld,
-    Granted,
-}
-
-impl ScaffoldPermission {
-    pub fn granted(allowed: bool) -> Self {
-        if allowed {
-            Self::Granted
-        } else {
-            Self::Withheld
-        }
-    }
-
-    pub fn is_granted(self) -> bool {
-        matches!(self, Self::Granted)
-    }
-}
-
-#[derive(Debug, Error)]
-pub enum ScaffoldError {
-    #[error(
-        "case declares a workspace scaffold '{script}', which runs author-supplied code as you; \
-         pass --allow-scaffold to run it"
-    )]
-    Withheld { script: String },
-    #[error("workspace scaffold '{script}' could not be run: {source}")]
-    Unreadable {
-        script: String,
-        #[source]
-        source: std::io::Error,
-    },
-    #[error("workspace scaffold '{script}' failed{}{}", exit_detail(*exit_code), stderr_detail(stderr))]
-    Rejected {
-        script: String,
-        exit_code: Option<i32>,
-        stderr: String,
-    },
-}
+#[path = "workspace_scaffold_types/__type_3_scaffolderror.rs"]
+mod __type_3_scaffolderror;
+pub use self::__type_3_scaffolderror::ScaffoldError;
 
 fn exit_detail(exit_code: Option<i32>) -> String {
     exit_code

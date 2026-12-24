@@ -67,47 +67,13 @@ impl<'de> Deserialize<'de> for CompanionSkill {
     }
 }
 
-#[derive(Debug, Error)]
-pub enum CompanionError {
-    #[error("companion skill '{declared}' is not a skill directory: {source}")]
-    NotASkill {
-        declared: String,
-        #[source]
-        source: super::errors::SkillError,
-    },
-    #[error(
-        "companion skills '{first}' and '{second}' both stage as '{directory}', so one would \
-         overwrite the other and the run would be handed fewer skills to choose between than \
-         the case declares"
-    )]
-    Collides {
-        first: String,
-        second: String,
-        directory: String,
-    },
-    #[error(
-        "companion skill '{declared}' stages as '{directory}', which is where the skill under \
-         test is staged, so it would replace the skill the case is measuring"
-    )]
-    ShadowsSkillUnderTest { declared: String, directory: String },
-}
+#[path = "companion_skills_types/__type_1_companionerror.rs"]
+mod __type_1_companionerror;
+pub use self::__type_1_companionerror::CompanionError;
 
-/// One companion's source directory and the workspace directory it is staged in.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StagedCompanion {
-    source: PathBuf,
-    directory: StagedSkillDir,
-}
-
-impl StagedCompanion {
-    pub fn source(&self) -> &Path {
-        &self.source
-    }
-
-    pub fn directory(&self) -> &StagedSkillDir {
-        &self.directory
-    }
-}
+#[path = "companion_skills_types/__type_2_stagedcompanion.rs"]
+mod __type_2_stagedcompanion;
+pub use self::__type_2_stagedcompanion::StagedCompanion;
 
 /// Where each declared companion comes from and where it goes, or the first reason none of
 /// them can be staged.
@@ -159,14 +125,9 @@ pub fn resolve_companions(
     Ok(staged)
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CompanionDigest(String);
-
-impl CompanionDigest {
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
+#[path = "companion_skills_types/__type_3_companiondigest.rs"]
+mod __type_3_companiondigest;
+pub use self::__type_3_companiondigest::CompanionDigest;
 
 /// What the companions hold, as something a cache key can be built from.
 ///

@@ -89,532 +89,93 @@ impl SkillStaging {
     }
 }
 
-/// How much of the operator's machine a run's harness subprocess is allowed to see.
-///
-/// A run that inherits the operator's environment is not reproducible: the harness picks
-/// up whatever skills, instructions, MCP servers, and settings happen to be installed for
-/// that user, and both arms of a comparison are shifted by them.
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Hash,
-    Default,
-    clap::ValueEnum,
-    Serialize,
-    Deserialize,
-    JsonSchema,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum EnvironmentPolicy {
-    /// Pass the operator's environment through untouched.
-    #[value(name = "inherited")]
-    Inherited,
-    /// Replace the environment with an allowlist, and leave the harness config home alone.
-    #[value(name = "scrubbed")]
-    Scrubbed,
-    /// Scrub, and additionally give the run its own `HOME` and harness config home.
-    ///
-    /// The strongest guarantee, and the default. It needs the harness to be able to
-    /// authenticate without its host config home, which in practice means credentials
-    /// reachable from the environment or from the auth files linked in for the run.
-    #[default]
-    #[value(name = "isolated")]
-    Isolated,
-}
+#[path = "report_types/__type_1_environmentpolicy.rs"]
+mod __type_1_environmentpolicy;
+pub use self::__type_1_environmentpolicy::EnvironmentPolicy;
 
-impl EnvironmentPolicy {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Inherited => "inherited",
-            Self::Scrubbed => "scrubbed",
-            Self::Isolated => "isolated",
-        }
-    }
-}
+#[path = "report_types/__type_2_permissiongrant.rs"]
+mod __type_2_permissiongrant;
+pub use self::__type_2_permissiongrant::PermissionGrant;
 
-/// How much a run's harness subprocess may do to its workspace without asking first.
-///
-/// Every run passes one of these to its harness explicitly. A harness that is left to
-/// decide for itself falls back to whatever permission settings happen to be saved on the
-/// operator's machine, and a run shaped by the operator's machine is not a measurement of
-/// the skill: the same suite can score differently on two machines, and a run under an
-/// isolated environment has no saved settings to fall back on at all. There is deliberately
-/// no variant meaning "pass no grant and let the harness decide": that gap is the defect
-/// this type exists to make unrepresentable.
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Hash,
-    Default,
-    clap::ValueEnum,
-    Serialize,
-    Deserialize,
-    JsonSchema,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum PermissionGrant {
-    /// Let a run write inside its workspace without prompting, and nothing wider.
-    ///
-    /// The narrowest grant that still lets a run deliver its work unattended.
-    #[default]
-    #[value(name = "workspace_write")]
-    WorkspaceWrite,
-    /// Let a run act without prompting anywhere, including outside its workspace.
-    ///
-    /// Needed only when a case's task cannot be completed under workspace_write.
-    #[value(name = "unrestricted")]
-    Unrestricted,
-}
+#[path = "report_types/__type_3_scenariokind.rs"]
+mod __type_3_scenariokind;
+pub use self::__type_3_scenariokind::ScenarioKind;
 
-impl PermissionGrant {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::WorkspaceWrite => "workspace_write",
-            Self::Unrestricted => "unrestricted",
-        }
-    }
-}
+#[path = "report_types/__type_4_buildreportoptions.rs"]
+mod __type_4_buildreportoptions;
+pub use self::__type_4_buildreportoptions::BuildReportOptions;
 
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, clap::ValueEnum, Serialize, Deserialize, JsonSchema,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum ScenarioKind {
-    #[value(name = "with_skill")]
-    WithSkill,
-    #[value(name = "without_skill")]
-    WithoutSkill,
-    #[value(name = "old_skill")]
-    OldSkill,
-}
+#[path = "report_types/__type_5_reportbundle.rs"]
+mod __type_5_reportbundle;
+pub use self::__type_5_reportbundle::ReportBundle;
 
-impl ScenarioKind {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::WithSkill => "with_skill",
-            Self::WithoutSkill => "without_skill",
-            Self::OldSkill => "old_skill",
-        }
-    }
-}
+#[path = "report_types/__type_6_reportdocument.rs"]
+mod __type_6_reportdocument;
+pub use self::__type_6_reportdocument::ReportDocument;
 
-#[derive(Debug, Clone)]
-pub struct BuildReportOptions {
-    pub report_id: Option<String>,
-    pub generated_at: Option<String>,
-    pub iteration: Option<u32>,
-    /// What the operator asked for, or `None` when they said nothing and each case decides.
-    pub attempts: Option<AttemptCount>,
-    /// Filesystem path used to read the old skill directory (for hashing).
-    pub old_skill_path: Option<PathBuf>,
-    /// User-supplied path recorded in report metadata.
-    pub user_old_skill_path: Option<PathBuf>,
-    /// CLI runner kind when `--runner` is set (e.g. `codex`, `claude-code`).
-    pub runner: Option<String>,
-    /// Resolved runner binary path from the pre-run availability probe.
-    pub runner_binary: Option<String>,
-    /// Runner `--version` output captured during the availability probe.
-    pub runner_version: Option<String>,
-    /// How the skill is staged into each run workspace.
-    pub skill_staging: SkillStaging,
-    /// How much of the operator's machine each run is allowed to see.
-    pub environment: EnvironmentPolicy,
-    /// What a run's harness subprocess was asked to do, and what it actually enforced.
-    pub permission: PermissionOutcome,
-    /// The operator's ceiling on which tools a run's harness may reach for.
-    ///
-    /// `None` means the operator set no ceiling; a case can still narrow the grant on
-    /// its own even when this is `None`.
-    pub allowed_tools: Option<ToolGrant>,
-    /// Which of the suite's cases this run covers.
-    pub cases: CaseSelection,
-    /// Directory, relative to the skill root, the suite is resolved from.
-    pub eval_dir: EvalDirName,
-    /// Whether each run's harness exports its own telemetry.
-    pub telemetry_forwarding: TelemetryForwarding,
-}
+#[path = "report_types/__type_7_budgetreport.rs"]
+mod __type_7_budgetreport;
+pub use self::__type_7_budgetreport::BudgetReport;
 
-impl Default for BuildReportOptions {
-    fn default() -> Self {
-        Self {
-            report_id: None,
-            generated_at: None,
-            iteration: None,
-            attempts: Some(AttemptCount::single()),
-            old_skill_path: None,
-            user_old_skill_path: None,
-            runner: None,
-            runner_binary: None,
-            runner_version: None,
-            skill_staging: SkillStaging::default(),
-            environment: EnvironmentPolicy::default(),
-            permission: PermissionOutcome::default(),
-            allowed_tools: None,
-            cases: CaseSelection::default(),
-            eval_dir: EvalDirName::default(),
-            telemetry_forwarding: TelemetryForwarding::Off,
-        }
-    }
-}
+#[path = "report_types/__type_8_reportsection.rs"]
+mod __type_8_reportsection;
+pub use self::__type_8_reportsection::ReportSection;
 
-#[derive(Debug, Clone)]
-pub struct ReportBundle {
-    pub report_id: String,
-    pub skill_name: String,
-    pub document: ReportDocument,
-    pub workspace_dirs: Vec<String>,
-}
+#[path = "report_types/__type_9_producersection.rs"]
+mod __type_9_producersection;
+pub use self::__type_9_producersection::ProducerSection;
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-pub struct ReportDocument {
-    pub report: ReportSection,
-    pub suite: SuiteSection,
-    pub dimensions: DimensionsSection,
-    pub runs: Vec<RunRecord>,
-    pub assertion_results: Vec<serde_json::Value>,
-    pub summaries: SummariesSection,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub improvement_feedback: Vec<ImprovementFeedbackRecord>,
-    pub comparisons: Vec<serde_json::Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub iteration_summary: Option<super::benchmark::IterationSummary>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub budget: Option<BudgetReport>,
-}
+#[path = "report_types/__type_10_cisection.rs"]
+mod __type_10_cisection;
+pub use self::__type_10_cisection::CiSection;
 
-/// What a pass spent against its ceiling.
-///
-/// Absent when the pass was given no runner at all, since nothing could have been spent
-/// and no ceiling could have bound it. Present whenever the pass was given one, including
-/// a pass every run of which was served from cache: that pass really did cost nothing, and
-/// a reader tracking spend wants to read the zero rather than watch the section come and
-/// go with the state of a cache. Present, with `ceiling_usd` absent, when a runner ran
-/// without `--max-cost-usd`: there was nothing to be admitted against, but a reader still
-/// wants to know what the pass cost.
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-pub struct BudgetReport {
-    /// Only ever a finite amount greater than zero, since a ceiling of zero or less could
-    /// admit nothing and would make the pass unrunnable rather than bounded.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(extend("exclusiveMinimum" = 0.0))]
-    pub ceiling_usd: Option<f64>,
-    /// A number only when the harness that ran the pass publishes a price for a run.
-    /// A harness that publishes none leaves a ledger holding zero, and writing that zero
-    /// here would report a free pass instead of an unpriced one.
-    pub spent: PassSpend,
-    pub exhausted: bool,
-    pub runs_skipped: usize,
-}
+#[path = "report_types/__type_11_suitesection.rs"]
+mod __type_11_suitesection;
+pub use self::__type_11_suitesection::SuiteSection;
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-pub struct ReportSection {
-    pub id: String,
-    pub generated_at: String,
-    pub iteration: u32,
-    pub producer: ProducerSection,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub runner: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub runner_binary: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub runner_version: Option<String>,
-    /// Deliberately does not track `EnvironmentPolicy::default()`. This field was added
-    /// after the fact, `scrubbed` was the behaviour at the time, and reading a bundle that
-    /// recorded no policy as the strongest one would claim an isolation guarantee the run
-    /// never had.
-    #[serde(default = "environment_before_it_was_recorded")]
-    pub environment: EnvironmentPolicy,
-    #[serde(default)]
-    pub permission: PermissionOutcome,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub allowed_tools: Option<ToolGrant>,
-    /// Whether each run's harness was handed what it needs to export its own telemetry,
-    /// which lets a run reach a collector its environment policy alone would not.
-    #[serde(default, skip_serializing_if = "forwarding_is_off")]
-    pub telemetry_forwarding: TelemetryForwarding,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub ci: Option<CiSection>,
-    /// The suite span of the pass that produced this report. Absent when tracing was off.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub trace: Option<SpanReference>,
-}
+#[path = "report_types/__type_12_dimensionssection.rs"]
+mod __type_12_dimensionssection;
+pub use self::__type_12_dimensionssection::DimensionsSection;
 
-impl ReportSection {
-    pub fn span_reference(&self) -> Option<&SpanReference> {
-        self.trace.as_ref()
-    }
-}
+#[path = "report_types/__type_13_gradingstrategy.rs"]
+mod __type_13_gradingstrategy;
+pub use self::__type_13_gradingstrategy::GradingStrategy;
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-pub struct ProducerSection {
-    pub name: String,
-    pub version: String,
-}
+#[path = "report_types/__type_14_judgesettings.rs"]
+mod __type_14_judgesettings;
+pub use self::__type_14_judgesettings::JudgeSettings;
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-pub struct CiSection {
-    pub provider: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub run_id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub run_attempt: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub workflow: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub job: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub commit: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub git_ref: Option<String>,
-}
+#[path = "report_types/__type_15_graderchoice.rs"]
+mod __type_15_graderchoice;
+pub use self::__type_15_graderchoice::GraderChoice;
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-pub struct SuiteSection {
-    pub skill_name: String,
-    pub skill_path: String,
-    pub skill_hash: String,
-    pub evals_path: String,
-    pub evals_hash: String,
-    /// The directory the suite was actually resolved from. Recorded so a later reader
-    /// (grading, next-iteration) can find the same suite this run did without a flag of
-    /// its own; absent on a report written before this field existed, in which case it
-    /// means the default.
-    #[serde(default)]
-    pub eval_dir: EvalDirName,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub old_skill_path: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub old_skill_hash: Option<String>,
-    /// Absent when the run covered every case the suite declares.
-    ///
-    /// `evals_hash` covers the whole file either way, so without this a narrowed run and a
-    /// full one are indistinguishable to a reader comparing two reports.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub case_selection: Option<CaseSelectionRecord>,
-}
+#[path = "report_types/__type_16_evalcasedimension.rs"]
+mod __type_16_evalcasedimension;
+pub use self::__type_16_evalcasedimension::EvalCaseDimension;
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-pub struct DimensionsSection {
-    pub eval_cases: Vec<EvalCaseDimension>,
-    pub assertions: Vec<AssertionDimension>,
-    pub skill_revisions: Vec<SkillRevisionDimension>,
-    pub model_configs: Vec<ModelConfigDimension>,
-    pub scenarios: Vec<ScenarioDimension>,
-    /// The distinct grading strategies actually applied to this report.
-    ///
-    /// `eval grade` can run more than once over the same bundle, a rerun under a
-    /// different judge included, and each distinct strategy is recorded once here. This
-    /// is not the graders an eval case declares in its suite; those show up in
-    /// `assertions` by way of each case's `assertion_ids`.
-    pub grading_strategies: Vec<GradingStrategy>,
-}
+#[path = "report_types/__type_17_assertiondimension.rs"]
+mod __type_17_assertiondimension;
+pub use self::__type_17_assertiondimension::AssertionDimension;
 
-/// One grading strategy that was used to produce the results in this report.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct GradingStrategy {
-    #[serde(flatten)]
-    pub grader: GraderChoice,
-    /// Whether the pass that used this strategy rejected an ungradeable assertion
-    /// instead of recording it as ungraded.
-    pub strict: bool,
-}
+#[path = "report_types/__type_18_skillrevisiondimension.rs"]
+mod __type_18_skillrevisiondimension;
+pub use self::__type_18_skillrevisiondimension::SkillRevisionDimension;
 
-/// The judge a grading pass resolved, when it resolved one.
-///
-/// Shared by `Llm`, where a judge is always resolved, and `Auto`, where whether one was
-/// resolved depends on what the suite declares, so there is one definition of what
-/// "which judge" means rather than a copy living inside each variant.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct JudgeSettings {
-    pub provider: JudgeProvider,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub model: Option<String>,
-    pub votes: JudgeVotes,
-}
+#[path = "report_types/__type_19_modelcapturestatus.rs"]
+mod __type_19_modelcapturestatus;
+pub use self::__type_19_modelcapturestatus::ModelCaptureStatus;
 
-/// The grading method a pass chose, and only the settings that method uses.
-///
-/// A record shaped as a flat bag of optional fields lets a script grader's `command`
-/// and an LLM judge's `provider` and `model` sit side by side, empty rather than
-/// absent, on a pass that used neither. Tagging the choice keeps each field with the
-/// only mode it means anything for. `Auto` carries its judge as an option rather than
-/// a bare `Llm`-shaped record: an auto pass over a suite of typed graders never
-/// resolves one, and that absence has to read as absent, not as a judge whose fields
-/// happen to be empty.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "mode", rename_all = "snake_case")]
-pub enum GraderChoice {
-    Auto {
-        #[serde(skip_serializing_if = "Option::is_none")]
-        judge: Option<JudgeSettings>,
-    },
-    None,
-    Llm {
-        #[serde(flatten)]
-        judge: JudgeSettings,
-    },
-    Script {
-        #[serde(skip_serializing_if = "Option::is_none")]
-        command: Option<String>,
-    },
-}
+#[path = "report_types/__type_20_modelconfigdimension.rs"]
+mod __type_20_modelconfigdimension;
+pub use self::__type_20_modelconfigdimension::ModelConfigDimension;
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-pub struct EvalCaseDimension {
-    pub id: String,
-    pub slug: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub description: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub priority: Option<EvalPriority>,
-    pub prompt: String,
-    pub expected_output: String,
-    pub files: Vec<String>,
-    pub assertion_ids: Vec<String>,
-}
+#[path = "report_types/__type_21_scenariodimension.rs"]
+mod __type_21_scenariodimension;
+pub use self::__type_21_scenariodimension::ScenarioDimension;
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-pub struct AssertionDimension {
-    pub id: String,
-    pub eval_case_id: String,
-    pub text: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-pub struct SkillRevisionDimension {
-    pub id: String,
-    pub skill_hash: String,
-}
-
-/// Whether every run recorded against a model config resolved to a known model.
-///
-/// A report scaffolded before any run has executed cannot yet know what its runs will
-/// resolve to, and a runner default that no runner reports back never becomes known at
-/// all, so this is recomputed from the runs actually on the bundle rather than assumed at
-/// scaffold time.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum ModelCaptureStatus {
-    /// Every run recorded against this config resolved to a known model.
-    Complete,
-    /// At least one run recorded against this config has no known model, typically
-    /// because no run has executed yet or because one fell back to a runner default.
-    ///
-    /// `partial` is accepted as an alias so a `report.json` an older build wrote still
-    /// loads; the schema and anything this process writes only ever emit `incomplete`.
-    #[serde(alias = "partial")]
-    Incomplete,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-pub struct ModelConfigDimension {
-    pub id: String,
-    pub capture_status: ModelCaptureStatus,
-    pub label: String,
-    pub parameters: serde_json::Map<String, serde_json::Value>,
-    pub parameter_sources: serde_json::Map<String, serde_json::Value>,
-    pub extra: serde_json::Map<String, serde_json::Value>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-pub struct ScenarioDimension {
-    pub id: ScenarioKind,
-    pub kind: ScenarioKind,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-pub struct RunRecord {
-    pub id: String,
-    pub eval_case_id: String,
-    pub eval_slug: String,
-    /// The case's train/test split, read back from the bundle rather than the manifest,
-    /// so a downstream command sees the split a run was actually recorded under even if
-    /// the suite has since been edited.
-    #[serde(default)]
-    pub split: EvalSplit,
-    pub scenario_id: ScenarioKind,
-    pub iteration: u32,
-    pub model_config_id: String,
-    pub skill_revision_id: String,
-    pub attempt: u32,
-    pub status: String,
-    #[serde(default = "default_runner_invocations")]
-    pub runner_invocations: u32,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub failure_kind: Option<String>,
-    pub paths: RunPaths,
-    pub mirror_path: String,
-    /// The model this run actually executed under, once the case's own choice and the
-    /// operator's `--runner-model` are combined.
-    ///
-    /// `dimensions.model_configs` carries one label for the whole report, so without this a
-    /// reader of a suite where cases pick their own models cannot tell which run used which,
-    /// and would read every run as having used the operator's model.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub runner_model: Option<ModelName>,
-    /// Where `runner_model` came from, once the case's own choice and the operator's
-    /// `--runner-model` are combined. `None` until the run has been resolved against a
-    /// runner; `runner_model` being `None` alongside `Some(RunnerDefault)` means the
-    /// harness picked its own default, which no runner reports back.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub runner_model_source: Option<ModelSource>,
-    /// The tool grant this run was actually given, once the operator's ceiling and the
-    /// case's own declaration are combined. `None` means unrestricted.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tool_grant: Option<ToolGrant>,
-    pub artifacts: Vec<serde_json::Value>,
-    pub metrics: RunMetrics,
-    pub cache: Option<RunCacheInfo>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub skill_integrity: Option<SkillIntegrityReport>,
-    /// Read-only fixture paths whose staged copy did not match its source after the run.
-    ///
-    /// Kept apart from `skill_integrity` because that field describes the skill directory,
-    /// not the fixtures staged alongside it, and because grading needs to fail a case over
-    /// this without also having to interpret a report meant as diagnostic-only.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub read_only_fixture_violations: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub warnings: Vec<String>,
-    /// Every `expect` mismatch the mock server logged against a call this run made, read
-    /// back from `mock-calls.jsonl` after the run finished.
-    ///
-    /// A violation never stops the mock from answering the call, so it cannot fail the run
-    /// on its own; grading turns each one into an ordinary failing assertion instead. A run
-    /// that declared no mocks, or violated nothing, serializes exactly as it did before
-    /// this field existed.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub mock_violations: Vec<crate::agentskills::mocks::MockViolation>,
-    /// This run's own pass rate over its scored assertions, `None` until graded
-    /// or when grading scored nothing. Distinct from any suite-wide pass rate:
-    /// a run with a low score here can be hidden inside a suite average that
-    /// still looks healthy.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(range(min = 0.0, max = 1.0))]
-    pub case_score: Option<f64>,
-    /// The span this run executed under, so a later `grade` or `compare` can link to it.
-    /// Absent when tracing was off for the pass.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub trace: Option<SpanReference>,
-    /// The span this run was last graded under, so a later `compare` can link to it.
-    /// Absent until graded, or when tracing was off for the grading pass.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub grade_trace: Option<SpanReference>,
-}
+#[path = "report_types/__type_22_runrecord.rs"]
+mod __type_22_runrecord;
+pub use self::__type_22_runrecord::RunRecord;
 
 fn default_runner_invocations() -> u32 {
     1
@@ -628,40 +189,9 @@ fn environment_before_it_was_recorded() -> EnvironmentPolicy {
     EnvironmentPolicy::Scrubbed
 }
 
-/// Why a run never reached the harness.
-///
-/// A run stopped for one of these reasons has no workspace and no transcript, so every
-/// reader that must tell an executed run from an unexecuted one asks `RunRecord::started`
-/// rather than testing a failure kind of its own. Adding a reason here therefore teaches
-/// every such reader at once, which is what the cost ceiling and the unsupported control
-/// each failed to do for the other.
-#[derive(Debug, Clone, PartialEq)]
-pub enum RunNotStarted {
-    CostCeilingExhausted {
-        spent_usd: f64,
-        ceiling_usd: f64,
-    },
-    ControlUnsupported {
-        control: HarnessControl,
-        runner: Runner,
-    },
-    /// The runner drives a tool allowlist, but the effective grant narrowed to nothing
-    /// the runner's own flag can express: an empty value is not how any harness denies
-    /// every tool, and no runner's help text says what it does with one, so trg refuses
-    /// to guess rather than invoke the harness on an unrepresentable grant.
-    ToolGrantUnrepresentable {
-        runner: Runner,
-    },
-    /// The runner drives this control by writing into its config home, and the run was
-    /// told to use a config home it does not own. Injecting there would leave whatever the
-    /// operator already configured in force alongside what the case declared, so the run
-    /// would not be the run the report describes.
-    ControlNeedsRunOwnedConfigHome {
-        control: HarnessControl,
-        runner: Runner,
-        environment: EnvironmentPolicy,
-    },
-}
+#[path = "report_types/__type_23_runnotstarted.rs"]
+mod __type_23_runnotstarted;
+pub use self::__type_23_runnotstarted::RunNotStarted;
 
 /// The failure kinds a run carries when trg decided not to invoke the harness.
 ///
@@ -689,163 +219,17 @@ impl NotStartedKind {
     }
 }
 
-impl RunNotStarted {
-    fn kind(&self) -> NotStartedKind {
-        match self {
-            Self::CostCeilingExhausted { .. } => NotStartedKind::CostCeiling,
-            Self::ControlUnsupported { .. }
-            | Self::ToolGrantUnrepresentable { .. }
-            | Self::ControlNeedsRunOwnedConfigHome { .. } => NotStartedKind::UnsupportedControl,
-        }
-    }
+#[path = "report_types/__type_24_skillintegrityreport.rs"]
+mod __type_24_skillintegrityreport;
+pub use self::__type_24_skillintegrityreport::SkillIntegrityReport;
 
-    fn warning(&self) -> String {
-        match self {
-            Self::CostCeilingExhausted { spent_usd, ceiling_usd } => format!(
-                "the pass has spent ${spent_usd:.2} against a ${ceiling_usd:.2} cost ceiling, so this run was not started"
-            ),
-            Self::ControlUnsupported { control, runner } => {
-                format!("{}, so this run was not started", runner.unsupported_reason(*control))
-            }
-            Self::ToolGrantUnrepresentable { runner } => format!(
-                "the {} harness has no way to express denying every tool, so this run was not started",
-                runner.display_name()
-            ),
-            Self::ControlNeedsRunOwnedConfigHome {
-                control,
-                runner,
-                environment,
-            } => format!(
-                "the {} harness offers no flag that excludes the operator's own {}, so trg only declares them in a config home the run owns, which `--environment isolated` creates and `--environment {}` does not, so this run was not started",
-                runner.display_name(),
-                control.label(),
-                environment.as_str()
-            ),
-        }
-    }
-}
+#[path = "report_types/__type_25_runpaths.rs"]
+mod __type_25_runpaths;
+pub use self::__type_25_runpaths::RunPaths;
 
-impl RunRecord {
-    pub fn span_reference(&self) -> Option<&SpanReference> {
-        self.trace.as_ref()
-    }
-
-    pub fn grade_span_reference(&self) -> Option<&SpanReference> {
-        self.grade_trace.as_ref()
-    }
-
-    /// How this attempt counts toward its case's pass@k and pass^k, when it counts at all.
-    ///
-    /// An attempt the harness failed, timed out, or stopped at a cap is a draw that did
-    /// not pass, whatever its assertions say: grading still scores a started run, and a
-    /// run that wrote a correct answer and then looped past its cap would otherwise read
-    /// as a pass here and as a loss in the iteration summary. A completed attempt counts
-    /// by its own score. A skipped or not yet graded attempt counts as nothing.
-    pub fn k_attempt_outcome(&self) -> Option<bool> {
-        match self.status.as_str() {
-            "failed" | "timeout" | "budget_exhausted" => Some(false),
-            _ => self.case_score.map(|score| score >= 1.0),
-        }
-    }
-
-    /// The one way a run is recorded as never having reached the harness.
-    pub fn not_started(&mut self, reason: RunNotStarted) {
-        self.status = RUN_STATUS_SKIPPED.to_string();
-        self.failure_kind = Some(reason.kind().as_str().to_string());
-        self.warnings.push(reason.warning());
-    }
-
-    /// Whether the harness was invoked for this run at all.
-    ///
-    /// A run that was not has no workspace and no transcript, so grading it would read
-    /// the absence as a wrong answer and fail every assertion, turning a decision trg
-    /// made into a reported regression.
-    pub fn started(&self) -> bool {
-        self.failure_kind.as_deref().and_then(NotStartedKind::parse).is_none()
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-pub struct SkillIntegrityReport {
-    pub tampered: bool,
-    pub tampered_files: Vec<String>,
-}
-
-impl SkillIntegrityReport {
-    pub fn changed(files: Vec<String>) -> Self {
-        Self {
-            tampered: !files.is_empty(),
-            tampered_files: files,
-        }
-    }
-
-    /// What to report when the directory could not be read again.
-    ///
-    /// A hash that never came back is not an answer, and a report that says the skill was
-    /// unchanged would be claiming a comparison nobody made. The directory a run was
-    /// scored against is gone or unreadable, which is the finding.
-    pub fn unverifiable() -> Self {
-        Self {
-            tampered: true,
-            tampered_files: Vec::new(),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-pub struct RunPaths {
-    pub workspace: String,
-    pub outputs: String,
-}
-
-/// How many of a run's tokens its harness billed twice over: once to notice the content at
-/// all, and again either to read a cached copy back at a discount or to write a fresh copy
-/// into the cache at a premium.
-///
-/// Absent entirely (`RunMetrics::cached_tokens` is `None`) when the harness never reports
-/// cache activity at all. That is a different claim from a harness that checked and cached
-/// nothing: collapsing the two would tell a reader chasing cost that every silent harness
-/// ran cache-free, when the true answer is that nobody looked. `read_tokens` and
-/// `write_tokens` price in opposite directions, so a harness that names only one of them
-/// (codex's `cached_input_tokens`, cursor-agent's `cacheReadTokens`) leaves the other side
-/// `None` rather than folding it in at 0, which would claim a write count the harness never
-/// gave.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub struct CacheTokens {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    read_tokens: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    write_tokens: Option<u64>,
-}
-
-impl CacheTokens {
-    /// Refuses a value naming neither side, since that carries no information a caller
-    /// could not already read from the whole field being absent.
-    pub fn parse(read_tokens: Option<u64>, write_tokens: Option<u64>) -> std::result::Result<Self, String> {
-        if read_tokens.is_none() && write_tokens.is_none() {
-            return Err(
-                "cache tokens must report a read count, a write count, or both: naming neither is the same claim as the field being absent"
-                    .to_string(),
-            );
-        }
-        Ok(Self {
-            read_tokens,
-            write_tokens,
-        })
-    }
-
-    /// Tokens served from a cached entry, billed at a discount. `None` when this harness
-    /// never reports reads, not when it reported reading zero.
-    pub fn read_tokens(self) -> Option<u64> {
-        self.read_tokens
-    }
-
-    /// Tokens spent writing a fresh entry into the cache, billed at a premium. `None` when
-    /// this harness never reports writes, not when it reported writing zero.
-    pub fn write_tokens(self) -> Option<u64> {
-        self.write_tokens
-    }
-}
+#[path = "report_types/__type_26_cachetokens.rs"]
+mod __type_26_cachetokens;
+pub use self::__type_26_cachetokens::CacheTokens;
 
 #[derive(Deserialize)]
 struct RawCacheTokens {
@@ -855,75 +239,9 @@ struct RawCacheTokens {
     write_tokens: Option<u64>,
 }
 
-impl<'de> Deserialize<'de> for CacheTokens {
-    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        let raw = RawCacheTokens::deserialize(deserializer)?;
-        Self::parse(raw.read_tokens, raw.write_tokens).map_err(de::Error::custom)
-    }
-}
-
-/// Written by hand rather than derived because the derived shape admits `{}` and a pair of
-/// explicit nulls, which `Deserialize` then refuses. A schema looser than its own parser is
-/// worse here than elsewhere: `eval verify --mode strict` would call such an artifact
-/// conformant and the next command to read it would fail on the same bytes.
-impl JsonSchema for CacheTokens {
-    fn schema_name() -> std::borrow::Cow<'static, str> {
-        "CacheTokens".into()
-    }
-
-    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        schemars::json_schema!({
-            "type": "object",
-            "description": "How many of a run's tokens its harness billed twice over. Absent entirely when the harness never reports cache activity, which is a different claim from a harness that checked and cached nothing. At least one side must be named: a value naming neither carries no information the field being absent does not already carry.",
-            "properties": {
-                "read_tokens": {
-                    "type": ["integer", "null"],
-                    "format": "uint64",
-                    "minimum": 0
-                },
-                "write_tokens": {
-                    "type": ["integer", "null"],
-                    "format": "uint64",
-                    "minimum": 0
-                }
-            },
-            "anyOf": [
-                {
-                    "required": ["read_tokens"],
-                    "properties": { "read_tokens": { "type": "integer" } }
-                },
-                {
-                    "required": ["write_tokens"],
-                    "properties": { "write_tokens": { "type": "integer" } }
-                }
-            ]
-        })
-    }
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct RunMetrics {
-    pub duration_ms: Option<u64>,
-    pub exit_code: Option<i32>,
-    /// The tokens every harness agrees to count the same way: input plus output, never a
-    /// cached count folded in. See `cached_tokens` for what each harness billed again.
-    pub total_tokens: Option<u64>,
-    pub input_tokens: Option<u64>,
-    pub output_tokens: Option<u64>,
-    pub cached_tokens: Option<CacheTokens>,
-    /// What this run cost, or why nobody can say.
-    ///
-    /// A bare number here could not tell a harness that prices nothing from a harness
-    /// that priced everything but this run, so a reader totalling a mixed history counted
-    /// the first as a run that cost nothing.
-    pub cost: Option<RunCost>,
-    /// Turn and per-tool counts read off the run's transcript; absent for a run that
-    /// left no transcript, and for every run recorded before these were measured.
-    pub transcript: Option<TranscriptMetrics>,
-}
+#[path = "report_types/__type_27_runmetrics.rs"]
+mod __type_27_runmetrics;
+pub use self::__type_27_runmetrics::RunMetrics;
 
 #[derive(Deserialize)]
 struct DeclaredRunMetrics {
@@ -998,65 +316,13 @@ impl<'a> From<&'a RunMetrics> for SerializedRunMetrics<'a> {
     }
 }
 
-impl Serialize for RunMetrics {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
-        SerializedRunMetrics::from(self).serialize(serializer)
-    }
-}
+#[path = "report_types/__type_28_summariessection.rs"]
+mod __type_28_summariessection;
+pub use self::__type_28_summariessection::SummariesSection;
 
-impl JsonSchema for RunMetrics {
-    fn schema_name() -> std::borrow::Cow<'static, str> {
-        "RunMetrics".into()
-    }
-
-    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        SerializedRunMetrics::json_schema(generator)
-    }
-}
-
-impl<'de> Deserialize<'de> for RunMetrics {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
-        let declared = DeclaredRunMetrics::deserialize(deserializer)?;
-        Ok(Self {
-            duration_ms: declared.duration_ms,
-            exit_code: declared.exit_code,
-            total_tokens: declared.total_tokens,
-            input_tokens: declared.input_tokens,
-            output_tokens: declared.output_tokens,
-            cached_tokens: declared.cached_tokens,
-            cost: declared
-                .cost
-                .or_else(|| declared.cost_usd.map(|usd| RunCost::Priced { usd })),
-            transcript: declared.transcript,
-        })
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-pub struct SummariesSection {
-    pub by_scenario: Vec<ScenarioSummary>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub human_feedback: Option<HumanFeedbackSummary>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-pub struct ScenarioSummary {
-    pub scenario_id: ScenarioKind,
-    pub total_runs: usize,
-    pub passed_runs: usize,
-    pub skipped_runs: usize,
-    pub failed_runs: usize,
-    /// Fraction of this scenario's cases where at least one attempt passed every scored
-    /// assertion ("pass@k", best-of-N), pooled with a Wilson interval across the cases
-    /// this scenario graded. Easy to mistake for `pass_pow_k`: the two agree only when a
-    /// case was drawn once.
-    #[serde(default)]
-    pub pass_at_k: ScoredRate,
-    /// Fraction of this scenario's cases where every attempt passed ("pass^k"), the
-    /// matched aggregate `pass_at_k` is often mistaken for.
-    #[serde(default)]
-    pub pass_pow_k: ScoredRate,
-}
+#[path = "report_types/__type_29_scenariosummary.rs"]
+mod __type_29_scenariosummary;
+pub use self::__type_29_scenariosummary::ScenarioSummary;
 
 pub fn build_report_bundle(
     fs: &impl FileSystem,
@@ -1199,11 +465,9 @@ pub fn build_report_bundle(
     })
 }
 
-#[derive(Debug, Clone, Default)]
-pub struct WriteReportOptions {
-    pub force: bool,
-    pub iteration: u32,
-}
+#[path = "report_types/__type_30_writereportoptions.rs"]
+mod __type_30_writereportoptions;
+pub use self::__type_30_writereportoptions::WriteReportOptions;
 
 pub fn write_report_bundle(out_root: &Path, bundle: &ReportBundle, options: WriteReportOptions) -> Result<PathBuf> {
     let report_dir = out_root.join(&bundle.skill_name).join(&bundle.report_id);

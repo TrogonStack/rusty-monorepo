@@ -111,41 +111,15 @@ impl<'de> Deserialize<'de> for EvalDirName {
     }
 }
 
-#[derive(Error, Debug)]
-pub enum EvalError {
-    #[error("IO error: {0}")]
-    Io(#[from] std::io::Error),
-
-    #[error("JSON parsing error: {0}")]
-    Json(#[from] serde_json::Error),
-
-    #[error("Validation failed: {0}")]
-    Validation(ValidationErrors),
-
-    #[error("Validation failed: feedback: {0}")]
-    Feedback(#[source] Box<super::feedback::FeedbackError>),
-}
-
-impl EvalError {
-    /// Which kind of red this failure is, so a caller does not have to re-derive it.
-    ///
-    /// A validation failure is a finding about the thing being checked, and is the answer
-    /// the check was asked for. Failing to read or parse the artifacts is not an answer at
-    /// all: the check never reached the thing it was supposed to measure, so pointing
-    /// anyone at the skill over it would be pointing them at something nothing looked at.
-    pub fn reported_as(&self) -> ExitCode {
-        match self {
-            Self::Validation(_) | Self::Feedback(_) => ExitCode::GateFailed,
-            Self::Io(_) | Self::Json(_) => ExitCode::InfrastructureFailure,
-        }
-    }
-}
+#[path = "evals_types/__type_1_evalerror.rs"]
+mod __type_1_evalerror;
+pub use self::__type_1_evalerror::EvalError;
 
 pub type Result<T> = std::result::Result<T, EvalError>;
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, JsonSchema)]
-#[schemars(schema_with = "eval_case_id_schema")]
-pub struct EvalCaseId(String);
+#[path = "evals_types/__type_2_evalcaseid.rs"]
+mod __type_2_evalcaseid;
+pub use self::__type_2_evalcaseid::EvalCaseId;
 
 fn eval_case_id_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
     schemars::json_schema!({
@@ -157,108 +131,15 @@ fn eval_case_id_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
     })
 }
 
-impl EvalCaseId {
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-impl fmt::Display for EvalCaseId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl<'de> Deserialize<'de> for EvalCaseId {
-    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        struct EvalCaseIdVisitor;
-
-        impl Visitor<'_> for EvalCaseIdVisitor {
-            type Value = EvalCaseId;
-
-            fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-                formatter.write_str("a non-empty string or non-negative integer")
-            }
-
-            fn visit_str<E>(self, value: &str) -> std::result::Result<Self::Value, E>
-            where
-                E: de::Error,
-            {
-                let trimmed = value.trim();
-                if trimmed.is_empty() {
-                    return Err(E::custom("eval id must not be empty"));
-                }
-
-                Ok(EvalCaseId(trimmed.to_string()))
-            }
-
-            fn visit_string<E>(self, value: String) -> std::result::Result<Self::Value, E>
-            where
-                E: de::Error,
-            {
-                self.visit_str(&value)
-            }
-
-            fn visit_u64<E>(self, value: u64) -> std::result::Result<Self::Value, E>
-            where
-                E: de::Error,
-            {
-                Ok(EvalCaseId(value.to_string()))
-            }
-
-            fn visit_i64<E>(self, value: i64) -> std::result::Result<Self::Value, E>
-            where
-                E: de::Error,
-            {
-                if value < 0 {
-                    return Err(E::custom("eval id must be non-negative"));
-                }
-
-                Ok(EvalCaseId(value.to_string()))
-            }
-        }
-
-        deserializer.deserialize_any(EvalCaseIdVisitor)
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, JsonSchema)]
-#[schemars(schema_with = "non_empty_string_schema")]
-pub struct NonEmptyString(String);
+#[path = "evals_types/__type_3_nonemptystring.rs"]
+mod __type_3_nonemptystring;
+pub use self::__type_3_nonemptystring::NonEmptyString;
 
 fn non_empty_string_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
     schemars::json_schema!({
         "type": "string",
         "minLength": 1
     })
-}
-
-impl NonEmptyString {
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-impl fmt::Display for NonEmptyString {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl<'de> Deserialize<'de> for NonEmptyString {
-    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        let value = String::deserialize(deserializer)?;
-        if value.trim().is_empty() {
-            return Err(de::Error::custom("must be a non-empty string"));
-        }
-        Ok(NonEmptyString(value))
-    }
 }
 
 /// Rejects an absolute path or one that escapes the directory it is declared
@@ -281,102 +162,13 @@ pub(crate) fn validate_relative_path(noun: &str, value: &str) -> std::result::Re
     Ok(())
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, JsonSchema)]
-pub struct RelativeSkillPath(String);
+#[path = "evals_types/__type_4_relativeskillpath.rs"]
+mod __type_4_relativeskillpath;
+pub use self::__type_4_relativeskillpath::RelativeSkillPath;
 
-impl RelativeSkillPath {
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-
-    pub fn as_path(&self) -> &Path {
-        Path::new(&self.0)
-    }
-}
-
-impl AsRef<Path> for RelativeSkillPath {
-    fn as_ref(&self) -> &Path {
-        self.as_path()
-    }
-}
-
-impl fmt::Display for RelativeSkillPath {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl<'de> Deserialize<'de> for RelativeSkillPath {
-    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        let value = String::deserialize(deserializer)?;
-        validate_relative_path("path", &value).map_err(de::Error::custom)?;
-        Ok(RelativeSkillPath(value))
-    }
-}
-
-/// A path relative to the skill directory that may use glob wildcards.
-///
-/// The supported dialect is deliberately small: `*` matches within one path
-/// segment, `**` matches across segments (including zero of them), and `?`
-/// matches a single character other than `/`. Character classes and brace
-/// alternation (`[`, `]`, `{`, `}`) are rejected outright rather than given a
-/// meaning the eval author did not ask for.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, JsonSchema)]
-pub struct GlobPattern(String);
-
-impl GlobPattern {
-    pub fn parse(value: impl Into<String>) -> std::result::Result<Self, String> {
-        let value = value.into();
-        validate_relative_path("pattern", &value)?;
-        if let Some(c) = value.chars().find(|c| matches!(c, '[' | ']' | '{' | '}' | '\\')) {
-            return Err(format!(
-                "pattern '{value}' must not contain '{c}': only *, **, and ? are supported"
-            ));
-        }
-        let normalized = normalize_glob(&value);
-        if normalized.is_empty() {
-            return Err(format!("pattern '{value}' names no path"));
-        }
-        Ok(GlobPattern(normalized))
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-
-    /// True when the pattern names an exact path with no wildcard.
-    pub fn is_literal(&self) -> bool {
-        !self.0.contains(['*', '?'])
-    }
-
-    pub fn as_literal_path(&self) -> Option<&Path> {
-        self.is_literal().then(|| Path::new(self.0.as_str()))
-    }
-
-    /// The same pattern as it reads from inside the output directory.
-    ///
-    /// `outputs/` is a spelling of that directory, not a path segment that is
-    /// always there to walk into: grading resolves the output tree beside the
-    /// workspace in one run layout and inside it in another, so a pattern naming
-    /// `outputs/` matches nothing at all in the first. Dropping the prefix before
-    /// matching against the output tree makes the pattern answer the same way in
-    /// both, which is how a literal `outputs/...` path is already resolved.
-    pub fn within_outputs(&self) -> Self {
-        match self.0.strip_prefix("outputs/") {
-            Some(rest) if !rest.is_empty() => Self(rest.to_string()),
-            _ => self.clone(),
-        }
-    }
-
-    /// Compiles the glob into a regex anchored to a full match against a
-    /// `/`-separated relative path.
-    pub fn compile(&self) -> Regex {
-        Regex::new(&format!("^{}$", glob_to_regex_source(&self.0))).expect("glob was validated at construction")
-    }
-}
+#[path = "evals_types/__type_5_globpattern.rs"]
+mod __type_5_globpattern;
+pub use self::__type_5_globpattern::GlobPattern;
 
 /// Drops the `./` segments `validate_relative_path` allows, so a pattern has one
 /// spelling by the time it is compiled. The walk that a glob is matched against
@@ -419,60 +211,13 @@ fn glob_to_regex_source(glob: &str) -> String {
     out
 }
 
-impl AsRef<Path> for GlobPattern {
-    fn as_ref(&self) -> &Path {
-        Path::new(&self.0)
-    }
-}
+#[path = "evals_types/__type_6_fixturemutability.rs"]
+mod __type_6_fixturemutability;
+pub use self::__type_6_fixturemutability::FixtureMutability;
 
-impl fmt::Display for GlobPattern {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl<'de> Deserialize<'de> for GlobPattern {
-    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        let value = String::deserialize(deserializer)?;
-        Self::parse(value).map_err(de::Error::custom)
-    }
-}
-
-/// Whether a fixture's copy in the workspace may be changed by a run.
-///
-/// A run that is handed a read-only fixture is being asked whether it can do its job
-/// without touching a file it has no business changing. Writable stays the default so
-/// every fixture declared before this existed keeps its original meaning.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum FixtureMutability {
-    #[default]
-    Writable,
-    ReadOnly,
-}
-
-impl FixtureMutability {
-    pub fn is_read_only(self) -> bool {
-        matches!(self, Self::ReadOnly)
-    }
-}
-
-/// A `files` entry on an `EvalCase`.
-///
-/// The wire form stays a bare string for the common, writable case: a suite authored
-/// before read-only fixtures existed must keep parsing, and must keep round-tripping
-/// as a string rather than being rewritten into the object form the first time the
-/// suite is saved back out. Only a fixture that opts into `read_only` pays for the
-/// object form.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, JsonSchema)]
-#[schemars(schema_with = "eval_fixture_schema")]
-pub struct EvalFixture {
-    path: RelativeSkillPath,
-    mutability: FixtureMutability,
-}
+#[path = "evals_types/__type_7_evalfixture.rs"]
+mod __type_7_evalfixture;
+pub use self::__type_7_evalfixture::EvalFixture;
 
 fn eval_fixture_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
     schemars::json_schema!({
@@ -492,335 +237,33 @@ fn eval_fixture_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
     })
 }
 
-impl EvalFixture {
-    pub fn path(&self) -> &RelativeSkillPath {
-        &self.path
-    }
+#[path = "evals_types/__type_8_conversationhistory.rs"]
+mod __type_8_conversationhistory;
+pub use self::__type_8_conversationhistory::ConversationHistory;
 
-    pub fn as_str(&self) -> &str {
-        self.path.as_str()
-    }
+#[path = "evals_types/__type_9_evalpriority.rs"]
+mod __type_9_evalpriority;
+pub use self::__type_9_evalpriority::EvalPriority;
 
-    pub fn as_path(&self) -> &Path {
-        self.path.as_path()
-    }
+#[path = "evals_types/__type_10_evalsplit.rs"]
+mod __type_10_evalsplit;
+pub use self::__type_10_evalsplit::EvalSplit;
 
-    pub fn is_read_only(&self) -> bool {
-        self.mutability.is_read_only()
-    }
-}
-
-impl fmt::Display for EvalFixture {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt::Display::fmt(&self.path, f)
-    }
-}
-
-impl<'de> Deserialize<'de> for EvalFixture {
-    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        struct EvalFixtureVisitor;
-
-        impl<'de> Visitor<'de> for EvalFixtureVisitor {
-            type Value = EvalFixture;
-
-            fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-                formatter.write_str("a relative path string, or an object with \"path\" and optional \"mode\"")
-            }
-
-            fn visit_str<E>(self, value: &str) -> std::result::Result<Self::Value, E>
-            where
-                E: de::Error,
-            {
-                let path = RelativeSkillPath::deserialize(de::value::StrDeserializer::new(value))?;
-                Ok(EvalFixture {
-                    path,
-                    mutability: FixtureMutability::Writable,
-                })
-            }
-
-            fn visit_string<E>(self, value: String) -> std::result::Result<Self::Value, E>
-            where
-                E: de::Error,
-            {
-                self.visit_str(&value)
-            }
-
-            fn visit_map<A>(self, map: A) -> std::result::Result<Self::Value, A::Error>
-            where
-                A: de::MapAccess<'de>,
-            {
-                #[derive(Deserialize)]
-                #[serde(rename_all = "snake_case", deny_unknown_fields)]
-                struct EvalFixtureObject {
-                    path: RelativeSkillPath,
-                    #[serde(default)]
-                    mode: FixtureMutability,
-                }
-
-                let object = EvalFixtureObject::deserialize(de::value::MapAccessDeserializer::new(map))?;
-                Ok(EvalFixture {
-                    path: object.path,
-                    mutability: object.mode,
-                })
-            }
-        }
-
-        deserializer.deserialize_any(EvalFixtureVisitor)
-    }
-}
-
-impl Serialize for EvalFixture {
-    fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
-    where
-        S: serde::Serializer,
-    {
-        match self.mutability {
-            // A writable fixture must keep serializing as a bare string: rewriting it into
-            // object form the first time a suite round-trips through this type would change
-            // the file on disk for every suite that has never heard of read-only fixtures.
-            FixtureMutability::Writable => serializer.serialize_str(self.path.as_str()),
-            FixtureMutability::ReadOnly => {
-                let mut state = serializer.serialize_struct("EvalFixture", 2)?;
-                state.serialize_field("path", &self.path)?;
-                state.serialize_field("mode", &self.mutability)?;
-                state.end()
-            }
-        }
-    }
-}
-
-#[cfg(test)]
-impl EvalFixture {
-    pub fn writable(path: RelativeSkillPath) -> Self {
-        EvalFixture {
-            path,
-            mutability: FixtureMutability::Writable,
-        }
-    }
-
-    pub fn read_only(path: RelativeSkillPath) -> Self {
-        EvalFixture {
-            path,
-            mutability: FixtureMutability::ReadOnly,
-        }
-    }
-}
-
-/// A transcript a case would resume before its own prompt is sent.
-///
-/// No installed harness can adopt an arbitrary, case-authored transcript as history it
-/// did not itself produce (see `HarnessControl::ConversationSeeding`), so this exists to
-/// let a case say what it is asking for honestly rather than not at all: a run whose case
-/// sets this is skipped, naming the reason, instead of silently starting a fresh
-/// conversation and answering a different question than the one the case asked.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
-pub struct ConversationHistory(RelativeSkillPath);
-
-impl ConversationHistory {
-    pub fn transcript(&self) -> &RelativeSkillPath {
-        &self.0
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum EvalPriority {
-    Low,
-    Normal,
-    High,
-    Critical,
-}
-
-/// Which side of the train/test boundary a case belongs to.
-///
-/// A suite that never withholds a case from training cannot tell a skill that got
-/// better from one that learned the suite, and every overfitting check depends on a
-/// split existing. A case declares its side as a typed field rather than a tag
-/// convention, so nothing downstream has to trust that a tag was spelled consistently.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum EvalSplit {
-    #[default]
-    Train,
-    Test,
-}
-
-impl EvalSplit {
-    pub const ALL: [Self; 2] = [Self::Train, Self::Test];
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Train => "train",
-            Self::Test => "test",
-        }
-    }
-}
-
-/// Whether a case's prompt names the skill that is staged for it.
-///
-/// A prompt that names the skill asks how well a run uses a skill it has already
-/// been handed. It cannot also ask whether the skill's own description wins the
-/// run's routing decision, because the prompt made that decision for the run.
-/// Those are two different questions, so a case has to say which one it asks.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum SkillDisclosure {
-    /// Name the skill, the directory it is staged in, and its description.
-    #[default]
-    Announced,
-    /// Stage the skill where a listing of the workspace shows it and say nothing
-    /// about it, so both arms of a comparison get the same prompt and a run has
-    /// to reach for the skill on its own.
-    Unannounced,
-}
-
-impl SkillDisclosure {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Announced => "announced",
-            Self::Unannounced => "unannounced",
-        }
-    }
-
-    pub fn announces_the_skill(self) -> bool {
-        matches!(self, Self::Announced)
-    }
-}
+#[path = "evals_types/__type_11_skilldisclosure.rs"]
+mod __type_11_skilldisclosure;
+pub use self::__type_11_skilldisclosure::SkillDisclosure;
 
 fn is_announced(disclosure: &SkillDisclosure) -> bool {
     disclosure.announces_the_skill()
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct EvalSuite {
-    pub skill_name: NonEmptyString,
-    /// The suite author's own claim about which directory this manifest was found in.
-    ///
-    /// Optional, and checked rather than trusted: a suite is located by the eval
-    /// directory `trg` was already told to use (`--eval-dir`, or the default), never by
-    /// this field, so it exists to catch the manifest and the caller disagreeing about
-    /// where the suite lives rather than to redirect discovery. See
-    /// `case_directories::resolve_eval_suite`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub eval_dir: Option<EvalDirName>,
-    #[serde(deserialize_with = "deserialize_evals")]
-    pub evals: Vec<EvalCase>,
-}
+#[path = "evals_types/__type_12_evalsuite.rs"]
+mod __type_12_evalsuite;
+pub use self::__type_12_evalsuite::EvalSuite;
 
-#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct EvalCase {
-    pub id: EvalCaseId,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub name: Option<NonEmptyString>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub description: Option<NonEmptyString>,
-    pub prompt: NonEmptyString,
-    pub expected_output: NonEmptyString,
-    #[serde(default)]
-    pub files: Vec<EvalFixture>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tags: Option<Vec<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub priority: Option<EvalPriority>,
-    #[serde(default)]
-    pub split: EvalSplit,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub timeout_secs: Option<u32>,
-    /// How many times this case is drawn, for a case whose stability is the question or
-    /// whose cost makes the suite default too expensive.
-    ///
-    /// Yields to an explicit `--attempts`, so an operator can still force a cheap smoke
-    /// pass or a deep one over a whole suite. Absent means the case takes the pass default.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub attempts: Option<AttemptCount>,
-
-    /// The model this case wants, for a case whose question is about one model in
-    /// particular.
-    ///
-    /// Overrides `--runner-model` rather than narrowing it: unlike a tool grant, a model is
-    /// not an authority the operator is capping, so there is nothing for a case to exceed.
-    /// Absent means the case takes whatever the operator asked for.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub model: Option<ModelName>,
-    /// Variables this case adds to its own run's environment, for a case whose inputs
-    /// cannot be expressed as a file in the workspace.
-    ///
-    /// The sanctioned hole in the isolation `--environment` otherwise holds shut, which is
-    /// why the names are confined to `EVAL_*`: a case that could name `PATH` or a
-    /// credential variable would be rewriting the environment the policy promised rather
-    /// than adding its own inputs to it. Absent means the run sees only what the policy
-    /// admits.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub env: Option<CaseEnv>,
-    /// Text appended to the harness's own system prompt for this case, for a case whose
-    /// question is about how the agent was instructed rather than about what it was asked.
-    ///
-    /// A harness that offers no way to append one cannot answer the question a case using
-    /// this is asking, so such a run is recorded as not started rather than run without it:
-    /// a run missing the instruction it was supposed to carry is not a weaker answer, it is
-    /// an answer to a different question.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub append_system_prompt: Option<SystemPromptAppendix>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub expected_output_files: Option<Vec<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub grader_hints: Option<HashMap<String, serde_json::Value>>,
-    #[serde(
-        default,
-        deserialize_with = "deserialize_case_graders",
-        skip_serializing_if = "Vec::is_empty"
-    )]
-    pub graders: Vec<CaseGrader>,
-    #[serde(default, skip_serializing_if = "is_announced")]
-    pub skill_disclosure: SkillDisclosure,
-    /// Other skill directories staged beside the one under test, present only to be passed
-    /// over. See [`CompanionSkill`].
-    ///
-    /// Only an unannounced case may declare them, and a case that declares them anyway is
-    /// refused when the suite loads rather than at the point one would have been staged.
-    /// An announced prompt names the skill and the directory it sits in, so it has already
-    /// made the routing decision a distractor exists to leave open; staging one would put a
-    /// skill in the workspace that the prompt ruled out before the run began. Refusing it
-    /// where the suite is read means both authoring layouts are covered by one check and
-    /// the case never costs a run to find out, which the run-time refusals cannot claim:
-    /// those exist for facts only the chosen harness can supply.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub companion_skills: Vec<CompanionSkill>,
-    /// The state this case is asking about, for a case that is not asking about an empty
-    /// directory.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub scaffold: Option<WorkspaceScaffold>,
-    /// A transcript this case would resume before its own prompt, for a case that is not
-    /// asking about a first turn. See [`ConversationHistory`].
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub conversation_history: Option<ConversationHistory>,
-    /// This case's own ceiling on what its run's harness may reach for.
-    ///
-    /// Narrows whatever the operator granted at the CLI; it can never widen it. Absent
-    /// means the case adds no ceiling of its own, leaving the operator's grant whole.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub allowed_tools: Option<ToolGrant>,
-}
-
-impl EvalCase {
-    /// Whether the case declares any grader at all.
-    pub fn has_checks(&self) -> bool {
-        !self.graders.is_empty()
-    }
-
-    /// Whether any of the case's checks is about the run reaching for the skill,
-    /// which is the one question an announcing prompt answers for it.
-    pub fn checks_skill_engagement(&self) -> bool {
-        self.graders
-            .iter()
-            .any(|declared| declared.grader.presupposes_the_skill())
-    }
-}
+#[path = "evals_types/__type_13_evalcase.rs"]
+mod __type_13_evalcase;
+pub use self::__type_13_evalcase::EvalCase;
 
 pub fn parse_eval_suite(content: &str) -> Result<EvalSuite> {
     let value: serde_json::Value = serde_json::from_str(content)?;
@@ -914,59 +357,29 @@ where
     Ok(graders)
 }
 
-#[derive(Debug, Clone, Copy, Default)]
-pub struct EvalCheckOptions {
-    pub require_graders: bool,
-    pub max_fixture_bytes: Option<u64>,
-}
+#[path = "evals_types/__type_14_evalcheckoptions.rs"]
+mod __type_14_evalcheckoptions;
+pub use self::__type_14_evalcheckoptions::EvalCheckOptions;
 
-#[derive(Debug, Clone, Copy, Default)]
-pub struct EvalLintOptions {
-    pub allow_empty_graders: bool,
-    pub max_fixture_bytes: Option<u64>,
-}
+#[path = "evals_types/__type_15_evallintoptions.rs"]
+mod __type_15_evallintoptions;
+pub use self::__type_15_evallintoptions::EvalLintOptions;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct EvalLintWarning {
-    pub eval_id: String,
-    pub message: String,
-}
+#[path = "evals_types/__type_16_evallintwarning.rs"]
+mod __type_16_evallintwarning;
+pub use self::__type_16_evallintwarning::EvalLintWarning;
 
-#[derive(Debug, Clone, Serialize, JsonSchema)]
-pub struct EvalCheckReport {
-    pub skill_name: String,
-    pub eval_count: usize,
-    pub file_count: usize,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub workspace: Option<WorkspaceCheckReport>,
-}
+#[path = "evals_types/__type_17_evalcheckreport.rs"]
+mod __type_17_evalcheckreport;
+pub use self::__type_17_evalcheckreport::EvalCheckReport;
 
-#[derive(Debug, Clone, Copy, Default)]
-pub struct WorkspaceCheckOptions {
-    pub require_grading: bool,
-    pub fail_on_failed_assertions: bool,
-}
+#[path = "evals_types/__type_18_workspacecheckoptions.rs"]
+mod __type_18_workspacecheckoptions;
+pub use self::__type_18_workspacecheckoptions::WorkspaceCheckOptions;
 
-#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
-pub struct WorkspaceCheckReport {
-    pub grading_files: usize,
-    pub timing_files: usize,
-    /// Scored results only: results the runner could not answer are counted in
-    /// `unsupported_assertions`, results that presuppose the skill in
-    /// `excluded_assertions`, and neither reaches `pass_rate`.
-    pub assertion_results: usize,
-    pub passed_assertions: usize,
-    pub failed_assertions: usize,
-    #[serde(default)]
-    pub unsupported_assertions: usize,
-    #[serde(default)]
-    pub excluded_assertions: usize,
-    #[serde(default)]
-    pub ungraded_assertions: usize,
-    /// `null` when the workspace produced no scored assertion at all, so an
-    /// unobservable runner is not reported as a total failure.
-    pub pass_rate: Option<f64>,
-}
+#[path = "evals_types/__type_19_workspacecheckreport.rs"]
+mod __type_19_workspacecheckreport;
+pub use self::__type_19_workspacecheckreport::WorkspaceCheckReport;
 
 pub fn load_eval_suite(fs: &impl FileSystem, skill_path: &Path, eval_dir: &EvalDirName) -> Result<EvalSuite> {
     super::case_directories::resolve_eval_suite(fs, skill_path, eval_dir).map(|compiled| compiled.suite)
@@ -1400,32 +813,9 @@ fn validate_non_empty(value: &str, field: &str, errors: &mut ValidationErrors) {
     }
 }
 
-/// Where verification looks for the companion artifacts of a run.
-///
-/// `eval grade` writes `grading.json` into the run directory rather than the
-/// workspace, because the verdict is about the run and not about the files the
-/// agent happened to leave behind. Pointing `verify` at the workspace is the
-/// documented habit, so a workspace path widens to its run directory instead of
-/// reporting a graded run as ungraded.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ArtifactSearchRoot(PathBuf);
-
-impl ArtifactSearchRoot {
-    const WORKSPACE_DIR_NAME: &'static str = "workspace";
-
-    pub fn for_workspace(path: &Path) -> Self {
-        if path.file_name().and_then(|name| name.to_str()) == Some(Self::WORKSPACE_DIR_NAME) {
-            if let Some(run_dir) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
-                return Self(run_dir.to_path_buf());
-            }
-        }
-        Self(path.to_path_buf())
-    }
-
-    pub fn as_path(&self) -> &Path {
-        &self.0
-    }
-}
+#[path = "evals_types/__type_20_artifactsearchroot.rs"]
+mod __type_20_artifactsearchroot;
+pub use self::__type_20_artifactsearchroot::ArtifactSearchRoot;
 
 pub fn collect_named_files(root: &Path, file_name: &str, matches: &mut Vec<PathBuf>) -> std::io::Result<()> {
     walk_named_files(root, file_name, matches)?;

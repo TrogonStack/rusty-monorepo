@@ -65,186 +65,33 @@ impl From<super::feedback::FeedbackError> for GraderAgreementError {
     }
 }
 
-/// The lower bound `--min-agreement` gates on.
-///
-/// Distinct from `HeadroomThreshold` despite the identical `(0, 1]` shape: a headroom
-/// threshold names a ceiling a with_skill arm has run out of room below, and this names a
-/// floor an LLM grader's trustworthiness is not allowed to fall under. Folding the two
-/// together would make one of the two read the other's doc comment.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
-#[serde(transparent)]
-pub struct AgreementThreshold(f64);
+#[path = "grader_agreement_types/__type_1_agreementthreshold.rs"]
+mod __type_1_agreementthreshold;
+pub use self::__type_1_agreementthreshold::AgreementThreshold;
 
-impl AgreementThreshold {
-    pub fn parse(value: f64) -> std::result::Result<Self, String> {
-        if !value.is_finite() || value <= 0.0 || value > 1.0 {
-            return Err(format!("a minimum agreement of {value} is not a proportion in (0, 1]"));
-        }
-        Ok(Self(value))
-    }
+#[path = "grader_agreement_types/__type_2_agreementbucket.rs"]
+mod __type_2_agreementbucket;
+pub use self::__type_2_agreementbucket::AgreementBucket;
 
-    pub fn value(self) -> f64 {
-        self.0
-    }
-}
+#[path = "grader_agreement_types/__type_3_agreementbygraderkind.rs"]
+mod __type_3_agreementbygraderkind;
+pub use self::__type_3_agreementbygraderkind::AgreementByGraderKind;
 
-impl<'de> Deserialize<'de> for AgreementThreshold {
-    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        let raw = f64::deserialize(deserializer)?;
-        Self::parse(raw).map_err(serde::de::Error::custom)
-    }
-}
+#[path = "grader_agreement_types/__type_4_disagreement.rs"]
+mod __type_4_disagreement;
+pub use self::__type_4_disagreement::Disagreement;
 
-impl JsonSchema for AgreementThreshold {
-    fn schema_name() -> std::borrow::Cow<'static, str> {
-        "AgreementThreshold".into()
-    }
+#[path = "grader_agreement_types/__type_5_unlabeledassertion.rs"]
+mod __type_5_unlabeledassertion;
+pub use self::__type_5_unlabeledassertion::UnlabeledAssertion;
 
-    /// Written by hand rather than derived, and kept as strict as `Deserialize`, for the
-    /// same reason `HeadroomThreshold` is: a schema looser than its own parser would call
-    /// a document conformant that its own builder would have refused to produce.
-    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        schemars::json_schema!({
-            "description": "The LLM-grader agreement interval's lower bound must be at least this proportion. Greater than 0 and at most 1.",
-            "type": "number",
-            "exclusiveMinimum": 0.0,
-            "maximum": 1.0
-        })
-    }
-}
+#[path = "grader_agreement_types/__type_6_coveragesummary.rs"]
+mod __type_6_coveragesummary;
+pub use self::__type_6_coveragesummary::CoverageSummary;
 
-impl fmt::Display for AgreementThreshold {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.0)
-    }
-}
-
-impl FromStr for AgreementThreshold {
-    type Err = String;
-
-    #[cfg_attr(
-        dylint_lib = "trogon_dylint_lints",
-        expect(
-            discarded_error_source,
-            reason = "The established command-line parser contract returns a field-specific String validation message instead of a source-bearing error"
-        )
-    )]
-    fn from_str(value: &str) -> std::result::Result<Self, Self::Err> {
-        let parsed: f64 = value
-            .trim()
-            .parse()
-            .map_err(|_| format!("'{value}' is not a minimum agreement"))?;
-        Self::parse(parsed)
-    }
-}
-
-/// Agreement counted over a set of (run, assertion) pairs a grader scored and a human
-/// also labelled.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct AgreementBucket {
-    pub agreements: usize,
-    pub disagreements: usize,
-    /// `agreements / (agreements + disagreements)`. Absent when nothing in this bucket
-    /// has both a grader verdict and a human label yet.
-    #[schemars(range(min = 0.0, max = 1.0))]
-    pub agreement_rate: Option<f64>,
-    /// The Wilson 95% interval around `agreement_rate`. Absent for the same reason.
-    pub interval: Option<Interval>,
-}
-
-impl AgreementBucket {
-    fn from_counts(agreements: usize, disagreements: usize) -> Self {
-        let proportion = Proportion::observed(agreements, disagreements);
-        Self {
-            agreements,
-            disagreements,
-            agreement_rate: proportion.map(Proportion::rate),
-            interval: proportion.map(Proportion::interval),
-        }
-    }
-
-    fn empty() -> Self {
-        Self::from_counts(0, 0)
-    }
-}
-
-/// One grader kind's agreement bucket, for every kind that can appear in a `case.graders`
-/// entry. `needs_llm` and `none` are deliberately excluded: the former never survives
-/// grading and the latter marks run-integrity results (mock and read-only-fixture
-/// violations) that carry no stable assertion id to label in the first place.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct AgreementByGraderKind {
-    pub mechanical: AgreementBucket,
-    pub declarative: AgreementBucket,
-    pub script: AgreementBucket,
-    pub llm: AgreementBucket,
-}
-
-impl AgreementByGraderKind {
-    fn empty() -> Self {
-        Self {
-            mechanical: AgreementBucket::empty(),
-            declarative: AgreementBucket::empty(),
-            script: AgreementBucket::empty(),
-            llm: AgreementBucket::empty(),
-        }
-    }
-
-    fn bucket_mut(&mut self, kind: GraderKind) -> Option<&mut AgreementBucket> {
-        match kind {
-            GraderKind::Mechanical => Some(&mut self.mechanical),
-            GraderKind::Declarative => Some(&mut self.declarative),
-            GraderKind::Script => Some(&mut self.script),
-            GraderKind::Llm => Some(&mut self.llm),
-            GraderKind::NeedsLlm | GraderKind::None => None,
-        }
-    }
-}
-
-/// A grader's call and a human's call on the same assertion, disagreeing.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct Disagreement {
-    pub run_id: String,
-    pub assertion_id: String,
-    pub grader_kind: GraderKind,
-    pub grader_passed: bool,
-    pub grader_evidence: String,
-    pub human_verdict: HumanVerdict,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub human_rationale: Option<String>,
-    /// How a judge panel split, when the grader that produced this call was a panel.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub votes: Option<JudgeVoteTally>,
-}
-
-/// A scored assertion nobody has labelled yet, named so an author knows exactly which
-/// `eval feedback label` call would close the gap.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct UnlabeledAssertion {
-    pub run_id: String,
-    pub assertion_id: String,
-    pub grader_kind: GraderKind,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct CoverageSummary {
-    /// Scored assertions across every run, regardless of whether a human labelled them.
-    pub graded_assertions: usize,
-    /// The subset of `graded_assertions` a human has recorded a verdict for.
-    pub labeled_assertions: usize,
-    pub unlabeled: Vec<UnlabeledAssertion>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct GraderAgreementDocument {
-    pub overall: AgreementBucket,
-    pub by_grader_kind: AgreementByGraderKind,
-    pub disagreements: Vec<Disagreement>,
-    pub coverage: CoverageSummary,
-}
+#[path = "grader_agreement_types/__type_7_graderagreementdocument.rs"]
+mod __type_7_graderagreementdocument;
+pub use self::__type_7_graderagreementdocument::GraderAgreementDocument;
 
 /// Joins every run's `grading.json` against its `feedback.json` human labels and builds
 /// the full agreement report.
@@ -384,17 +231,6 @@ fn record_verdict(
 /// recompute once at the end than to keep in sync one increment at a time.
 fn finalize_bucket(bucket: AgreementBucket) -> AgreementBucket {
     AgreementBucket::from_counts(bucket.agreements, bucket.disagreements)
-}
-
-impl AgreementByGraderKind {
-    fn finalized(self) -> Self {
-        Self {
-            mechanical: finalize_bucket(self.mechanical),
-            declarative: finalize_bucket(self.declarative),
-            script: finalize_bucket(self.script),
-            llm: finalize_bucket(self.llm),
-        }
-    }
 }
 
 pub fn write_grader_agreement(report_dir: &Path, document: &GraderAgreementDocument) -> Result<()> {

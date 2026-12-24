@@ -213,163 +213,33 @@ impl Runner {
     }
 }
 
-pub struct EvalRunRequest<'a> {
-    pub eval: &'a EvalCase,
-    pub scenario: ScenarioKind,
-    pub skill_md: &'a str,
-    pub skill_path: &'a Path,
-    pub eval_dir: EvalDirName,
-    pub old_skill_md: Option<&'a str>,
-    pub old_skill_path: Option<&'a Path>,
-    pub workspace_dir: &'a Path,
-    pub transcript_path: &'a Path,
-    pub stderr_path: &'a Path,
-    pub runner_model: Option<&'a str>,
-    pub timeout_secs: Option<u64>,
-    pub skill_staging: SkillStaging,
-    pub environment: EnvironmentPolicy,
-    pub permission: PermissionGrant,
-    pub scaffold_permission: ScaffoldPermission,
-    /// The tool grant this run was actually given, once the operator's ceiling and the
-    /// case's own declaration are combined. `None` means unrestricted: nobody asked for
-    /// a tool allowlist. A runner that does not drive `ToolAllowlist` is never handed a
-    /// `Some` here; a case or operator that asks for one against such a runner is
-    /// refused earlier, before a runner is ever invoked.
-    pub tool_grant: Option<ToolGrant>,
-    /// Where the generated mock server table lives, in each format a harness reads, when
-    /// the case declares mocks and the runner drives `McpServers`. Runners that do not
-    /// drive that control simply ignore it; a case that declares mocks against one of those
-    /// runners is refused earlier, before a runner is ever invoked.
-    pub mcp_config: Option<MaterializedMcpConfig>,
-    /// Whether the harness is handed what it needs to export its own telemetry.
-    pub telemetry_forwarding: TelemetryForwarding,
-    /// How many tool calls and turns the run may take before it is stopped.
-    pub caps: RunCaps,
-}
+#[path = "mod_types/__type_1_evalrunrequest.rs"]
+mod __type_1_evalrunrequest;
+pub use self::__type_1_evalrunrequest::EvalRunRequest;
 
-impl EvalRunRequest<'_> {
-    /// The run's own directory, which holds its transcript and, when isolated, its `HOME`.
-    pub fn run_dir(&self) -> &Path {
-        self.transcript_path.parent().unwrap_or(self.workspace_dir)
-    }
-}
+#[path = "mod_types/__type_2_runstatus.rs"]
+mod __type_2_runstatus;
+pub use self::__type_2_runstatus::RunStatus;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RunStatus {
-    Completed,
-    Failed,
-    Timeout,
-    /// Stopped for going past one of the run's caps on tool calls or turns.
-    BudgetExhausted,
-}
+#[path = "mod_types/__type_3_evalrunoutcome.rs"]
+mod __type_3_evalrunoutcome;
+pub use self::__type_3_evalrunoutcome::EvalRunOutcome;
 
-impl RunStatus {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Completed => "completed",
-            Self::Failed => "failed",
-            Self::Timeout => "timeout",
-            Self::BudgetExhausted => RUN_STATUS_BUDGET_EXHAUSTED,
-        }
-    }
-}
+#[path = "mod_types/__type_4_capturedprocess.rs"]
+mod __type_4_capturedprocess;
+pub use self::__type_4_capturedprocess::CapturedProcess;
 
-#[derive(Debug, Clone)]
-pub struct EvalRunOutcome {
-    pub status: RunStatus,
-    pub failure_kind: Option<&'static str>,
-    pub duration_ms: u64,
-    pub exit_code: Option<i32>,
-    /// What the harness said about this run's tokens, including any field it wrote in a
-    /// shape that is not a count. The two travel together so a caller cannot publish the
-    /// counts and leave the contradiction behind.
-    pub tokens: HarnessTokenUsage,
-    pub cost: Option<RunCost>,
-    pub final_text: String,
-    /// Read-only fixture paths whose staged copy no longer matches its source.
-    pub read_only_fixture_violations: Vec<String>,
-}
-
-impl EvalRunOutcome {
-    pub fn is_transient_failure(&self) -> bool {
-        matches!(self.status, RunStatus::Timeout)
-            || (matches!(self.status, RunStatus::Failed) && self.failure_kind == Some(FAILURE_KIND_RUNNER))
-    }
-}
-
-#[derive(Debug)]
-pub struct CapturedProcess {
-    pub stdout: Vec<u8>,
-    /// When each line of `stdout` arrived.
-    pub stdout_timeline: StdoutTimeline,
-    pub started_at: SystemTime,
-    pub pid: u32,
-    pub stderr: Vec<u8>,
-    pub exit_code: Option<i32>,
-    pub timed_out: bool,
-    /// The cap the harness went past, when one of the run's caps is what stopped it.
-    pub cap_reached: Option<RunCap>,
-    /// When the harness was seen exiting, or was killed at its time limit or a cap.
-    pub ended_at: SystemTime,
-    pub duration_ms: u64,
-}
-
-#[derive(Error, Debug)]
-pub enum RunnerError {
-    #[error("IO error: {0}")]
-    Io(#[from] std::io::Error),
-
-    #[error("JSON parsing error: {0}")]
-    Json(#[from] serde_json::Error),
-
-    #[error("scenario '{0}' is not supported by this runner")]
-    UnsupportedScenario(String),
-
-    #[error("failed to spawn '{program}': {source}")]
-    Spawn { program: String, source: std::io::Error },
-
-    #[error("'{program}' produced invalid output: {detail}")]
-    InvalidOutput { program: String, detail: String },
-
-    #[error("'{program}' produced invalid output: {detail}")]
-    InvalidOutputSource {
-        program: String,
-        detail: String,
-        source: Box<dyn std::error::Error + Send + Sync>,
-    },
-}
+#[path = "mod_types/__type_5_runnererror.rs"]
+mod __type_5_runnererror;
+pub use self::__type_5_runnererror::RunnerError;
 
 pub fn capture_subprocess(command: &mut Command, timeout: Option<Duration>) -> Result<CapturedProcess, RunnerError> {
     capture_capped(command, timeout, None)
 }
 
-/// The caps a harness is killed for going past, read off its stdout as it runs. A cap the
-/// harness enforces itself is left to the harness, so the run ends the way it chose to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CapWatch {
-    runner: Runner,
-    caps: RunCaps,
-}
-
-impl CapWatch {
-    pub fn of(runner: Runner, caps: RunCaps) -> Option<Self> {
-        Self::unassisted(
-            runner,
-            RunCaps {
-                turns: caps
-                    .turns
-                    .filter(|_| runner.support(HarnessControl::TurnCap).flag().is_none()),
-                ..caps
-            },
-        )
-    }
-
-    /// Watches every cap, for a process that speaks `runner`'s stream but was handed none
-    /// of the flags `runner` would enforce a cap through.
-    pub fn unassisted(runner: Runner, caps: RunCaps) -> Option<Self> {
-        (!caps.is_unbounded()).then_some(Self { runner, caps })
-    }
-}
+#[path = "mod_types/__type_6_capwatch.rs"]
+mod __type_6_capwatch;
+pub use self::__type_6_capwatch::CapWatch;
 
 pub fn capture_capped(
     command: &mut Command,
@@ -632,11 +502,9 @@ fn runner_unavailable_error(program: &str, install_hint: &str, output: &std::pro
     EvalError::Io(std::io::Error::new(std::io::ErrorKind::NotFound, message))
 }
 
-#[derive(Debug)]
-pub struct PreparedRun {
-    pub prompt: String,
-    pub environment: RunEnvironment,
-}
+#[path = "mod_types/__type_7_preparedrun.rs"]
+mod __type_7_preparedrun;
+pub use self::__type_7_preparedrun::PreparedRun;
 
 pub fn prepare_workspace(request: &EvalRunRequest, runner: Runner) -> Result<PreparedRun, RunnerError> {
     in_step("prepare workspace", || {
@@ -1177,19 +1045,9 @@ pub fn write_runner_invocation_metadata(
     std::fs::write(run_dir.join("env.json"), serde_json::to_string_pretty(&env)?)
 }
 
-#[derive(Debug, Clone, Default)]
-pub struct TimingFile {
-    pub duration_ms: u64,
-    pub exit_code: Option<i32>,
-    pub total_tokens: Option<u64>,
-    pub input_tokens: Option<u64>,
-    pub output_tokens: Option<u64>,
-    pub cached_tokens: Option<CacheTokens>,
-    /// What this run cost, or why nobody can say. Absent when the harness prices its runs
-    /// and did not price this one, which is a different fact from a harness that prices
-    /// none of them.
-    pub cost: Option<RunCost>,
-}
+#[path = "mod_types/__type_8_timingfile.rs"]
+mod __type_8_timingfile;
+pub use self::__type_8_timingfile::TimingFile;
 
 /// The shape a run's timing is written in, which is the shape every earlier release still
 /// reads. `cost_usd` was that release's whole vocabulary for cost, so a run that carries a
@@ -1236,22 +1094,6 @@ impl<'a> From<&'a TimingFile> for SerializedTimingFile<'a> {
     }
 }
 
-impl Serialize for TimingFile {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        SerializedTimingFile::from(self).serialize(serializer)
-    }
-}
-
-impl JsonSchema for TimingFile {
-    fn schema_name() -> std::borrow::Cow<'static, str> {
-        "TimingFile".into()
-    }
-
-    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        SerializedTimingFile::json_schema(generator)
-    }
-}
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct DeclaredTimingFile {
@@ -1273,23 +1115,6 @@ struct DeclaredTimingFile {
     /// a number here.
     #[serde(default)]
     cost_usd: Option<f64>,
-}
-
-impl<'de> Deserialize<'de> for TimingFile {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let declared = DeclaredTimingFile::deserialize(deserializer)?;
-        Ok(Self {
-            duration_ms: declared.duration_ms,
-            exit_code: declared.exit_code,
-            total_tokens: declared.total_tokens,
-            input_tokens: declared.input_tokens,
-            output_tokens: declared.output_tokens,
-            cached_tokens: declared.cached_tokens,
-            cost: declared
-                .cost
-                .or_else(|| declared.cost_usd.map(|usd| RunCost::Priced { usd })),
-        })
-    }
 }
 
 pub fn write_timing_file(timing_path: &Path, outcome: &EvalRunOutcome) -> std::io::Result<()> {

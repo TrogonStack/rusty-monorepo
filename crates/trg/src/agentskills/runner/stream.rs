@@ -18,12 +18,9 @@ struct LineArrival {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StdoutTimeline(Vec<LineArrival>);
 
-/// One line of stdout, without its terminator, and when it arrived.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct StampedLine<'a> {
-    pub text: &'a [u8],
-    pub at: SystemTime,
-}
+#[path = "stream_types/__type_1_stampedline.rs"]
+mod __type_1_stampedline;
+pub use self::__type_1_stampedline::StampedLine;
 
 impl StdoutTimeline {
     /// Pairs each stamp with its line in `stdout`, the bytes this timeline was read with.

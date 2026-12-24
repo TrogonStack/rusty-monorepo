@@ -40,78 +40,13 @@ pub enum SecretCommands {
     Mirror(MirrorArgs),
 }
 
-/// What every subcommand needs whatever it addresses.
-#[derive(Args)]
-pub struct CommonArgs {
-    /// The `[secrets.backends.<name>]` entry to address
-    #[arg(long)]
-    pub backend: String,
+#[path = "secret_types/__type_1_commonargs.rs"]
+mod __type_1_commonargs;
+pub use self::__type_1_commonargs::CommonArgs;
 
-    /// Output format. For `get`, whose result is the secret itself, `json`
-    /// carries the value in the document exactly as `text` writes it to
-    /// stdout; neither is the safer one to log.
-    #[arg(long, value_enum, default_value_t = OutputFormat::Text)]
-    pub output_format: OutputFormat,
-}
-
-/// One value's address, in whichever vocabulary its backend speaks.
-///
-/// There are three vocabularies, each with a spelling of its own: `--path`
-/// with `--key`, `--ref`, or `--secret`. `clap` is what keeps them apart, so
-/// a half-written or blended address is refused before any of this runs:
-/// `--path` and `--key` require each other, and `--ref` and `--secret` conflict
-/// with every other address flag, as does `--name`, which takes the place of
-/// all of them. What clap cannot know is which vocabulary the named backend
-/// speaks, since that is declared in the config rather than typed on the
-/// command line. [`SecretVar::resolve_at`] settles that, which is the same
-/// call config load makes, so the two surfaces cannot drift on what they
-/// accept.
-#[derive(Args)]
-pub struct AddressArgs {
-    /// The entry within that backend, relative to its configured prefix.
-    /// Given together with `--key`
-    #[arg(
-        long,
-        requires = "key",
-        conflicts_with_all = ["reference", "secret", "name"],
-        required_unless_present_any = ["reference", "secret", "name"]
-    )]
-    pub path: Option<String>,
-
-    /// The field within that entry. Given together with `--path`
-    #[arg(long, requires = "path", conflicts_with_all = ["reference", "secret", "name"])]
-    pub key: Option<String>,
-
-    /// A 1Password secret reference, as `Copy Secret Reference` yields it
-    #[arg(
-        long = "ref",
-        value_name = "op://...",
-        conflicts_with_all = ["path", "key", "secret", "name"]
-    )]
-    pub reference: Option<String>,
-
-    /// The id of a Secret Manager secret, which holds one value and so has no
-    /// `--key`
-    #[arg(
-        long,
-        value_name = "SECRET_ID",
-        conflicts_with_all = ["path", "key", "reference", "name"]
-    )]
-    pub secret: Option<String>,
-}
-
-impl AddressArgs {
-    /// The address the flags spell, or `None` when none was given, which clap
-    /// only allows when `--name` stands in for it.
-    fn raw_address(&self) -> Option<RawAddress> {
-        address_from_flags(
-            self.path.as_deref(),
-            self.key.as_deref(),
-            self.reference.as_deref(),
-            self.secret.as_deref(),
-        )
-    }
-}
+#[path = "secret_types/__type_2_addressargs.rs"]
+mod __type_2_addressargs;
+pub use self::__type_2_addressargs::AddressArgs;
 
 /// The one place the address flags become the vocabulary a table would use,
 /// shared by every command that takes them. The combinations clap refuses
@@ -134,32 +69,9 @@ fn address_from_flags(
     }
 }
 
-#[derive(Args)]
-pub struct GetArgs {
-    /// A secret declared under `[secrets.vars.<name>]`, read with the address
-    /// and fallbacks it declares. Takes the place of every address flag
-    #[arg(long, value_name = "NAME", value_parser = SecretName::parse)]
-    pub name: Option<SecretName>,
-
-    /// The `[secrets.backends.<name>]` entry to address
-    #[arg(long, required_unless_present = "name", conflicts_with = "name")]
-    pub backend: Option<String>,
-
-    /// Output format. `json` carries the value in the document exactly as
-    /// `text` writes it to stdout; neither is the safer one to log.
-    #[arg(long, value_enum, default_value_t = OutputFormat::Text)]
-    pub output_format: OutputFormat,
-
-    #[command(flatten)]
-    pub address: AddressArgs,
-
-    /// Another address to read when this one cannot answer, written as the
-    /// inline table a config holds, for example `'{ backend = "op", ref =
-    /// "op://<vault>/<item>/<field>" }'`. Repeat to add more, tried in order.
-    /// Which backend answered is reported on stderr, never on stdout.
-    #[arg(long = "fallback", value_name = "TABLE", value_parser = parse_fallback, conflicts_with = "name")]
-    pub fallbacks: Vec<RawSecretVar>,
-}
+#[path = "secret_types/__type_3_getargs.rs"]
+mod __type_3_getargs;
+pub use self::__type_3_getargs::GetArgs;
 
 /// One `--fallback`, read the way a config would read the same table, so the
 /// flag cannot accept an address the config would refuse.
@@ -173,94 +85,21 @@ fn parse_fallback(text: &str) -> Result<RawSecretVar, String> {
         .map_err(|e| e.message().to_string())
 }
 
-impl GetArgs {
-    fn raw(&self) -> Option<RawSecretVar> {
-        Some(RawSecretVar::new(self.backend.clone()?, self.address.raw_address()?))
-    }
-}
+#[path = "secret_types/__type_4_putargs.rs"]
+mod __type_4_putargs;
+pub use self::__type_4_putargs::PutArgs;
 
-/// `put` takes no `--ref`, because the only backend addressed that way is
-/// read-only: there is no reference this command could act on.
-///
-/// The two vocabularies it does take are held apart as for [`AddressArgs`]:
-/// `--path` and `--key` require each other and `--secret` conflicts with both,
-/// and one of the two is required.
-#[derive(Args)]
-pub struct PutArgs {
-    #[command(flatten)]
-    pub common: CommonArgs,
+#[path = "secret_types/__type_5_mirrorargs.rs"]
+mod __type_5_mirrorargs;
+pub use self::__type_5_mirrorargs::MirrorArgs;
 
-    /// The entry within that backend, relative to its configured prefix.
-    /// Given together with `--key`
-    #[arg(
-        long,
-        requires = "key",
-        conflicts_with = "secret",
-        required_unless_present = "secret"
-    )]
-    pub path: Option<String>,
+#[path = "secret_types/__type_6_mirroraction.rs"]
+mod __type_6_mirroraction;
+pub use self::__type_6_mirroraction::MirrorAction;
 
-    /// The field within that entry. Given together with `--path`
-    #[arg(long, requires = "path", conflicts_with = "secret")]
-    pub key: Option<String>,
-
-    /// The id of a Secret Manager secret, which holds one value and so has no
-    /// `--key`
-    #[arg(long, value_name = "SECRET_ID", conflicts_with_all = ["path", "key"])]
-    pub secret: Option<String>,
-}
-
-impl PutArgs {
-    fn raw(&self) -> Result<RawSecretVar, String> {
-        address_from_flags(self.path.as_deref(), self.key.as_deref(), None, self.secret.as_deref())
-            .map(|address| RawSecretVar::new(self.common.backend.clone(), address))
-            .ok_or_else(|| "give `--path` and `--key`, or `--secret`".to_string())
-    }
-}
-
-/// A mirror writes only when asked to, because the targets it overwrites are
-/// the ones other things already read from. Without `apply` nothing is written
-/// and each target reports what it would do.
-#[derive(Args)]
-#[command(args_conflicts_with_subcommands = true)]
-pub struct MirrorArgs {
-    #[command(subcommand)]
-    pub action: Option<MirrorAction>,
-
-    #[command(flatten)]
-    pub selection: MirrorSelection,
-}
-
-#[derive(Subcommand)]
-pub enum MirrorAction {
-    /// Write the targets
-    Apply(MirrorSelection),
-}
-
-#[derive(Args)]
-pub struct MirrorSelection {
-    /// A mirror to run, by the name it is declared under. Repeat to run more.
-    /// All of them when none is given
-    #[arg(long = "name", value_name = "NAME")]
-    pub names: Vec<String>,
-
-    /// Output format. Neither carries a value, only what each target did
-    #[arg(long, value_enum, default_value_t = OutputFormat::Text)]
-    pub output_format: OutputFormat,
-}
-
-impl MirrorArgs {
-    fn apply(&self) -> bool {
-        matches!(self.action, Some(MirrorAction::Apply(_)))
-    }
-
-    fn selection(&self) -> &MirrorSelection {
-        match &self.action {
-            Some(MirrorAction::Apply(selection)) => selection,
-            None => &self.selection,
-        }
-    }
-}
+#[path = "secret_types/__type_7_mirrorselection.rs"]
+mod __type_7_mirrorselection;
+pub use self::__type_7_mirrorselection::MirrorSelection;
 
 impl SecretCommands {
     #[cfg_attr(

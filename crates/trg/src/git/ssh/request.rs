@@ -34,77 +34,17 @@ pub enum RequestError {
     Unrecognized(String),
 }
 
-/// The `-O` options of a sign, validated.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct SignOptions {
-    hash: HashAlgorithm,
-    raw: Vec<String>,
-}
+#[path = "request_types/__type_1_signoptions.rs"]
+mod __type_1_signoptions;
+pub use self::__type_1_signoptions::SignOptions;
 
-impl SignOptions {
-    pub fn parse(options: impl IntoIterator<Item = String>) -> Result<Self, RequestError> {
-        let mut parsed = Self::default();
-        for option in options {
-            match option.split_once('=') {
-                Some(("hashalg", name)) => {
-                    parsed.hash =
-                        HashAlgorithm::parse(name).ok_or_else(|| RequestError::UnsupportedHash(name.to_string()))?;
-                }
-                _ => return Err(RequestError::InvalidOption(option)),
-            }
-            parsed.raw.push(option);
-        }
-        Ok(parsed)
-    }
+#[path = "request_types/__type_2_signrequest.rs"]
+mod __type_2_signrequest;
+pub use self::__type_2_signrequest::SignRequest;
 
-    pub fn hash(&self) -> HashAlgorithm {
-        self.hash
-    }
-
-    /// The options as given, to hand on to `ssh-keygen`.
-    pub fn raw(&self) -> &[String] {
-        &self.raw
-    }
-}
-
-/// A validated sign request.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SignRequest {
-    pub namespace: Namespace,
-    pub key_file: PathBuf,
-    pub options: SignOptions,
-    pub files: Vec<PathBuf>,
-}
-
-impl SignRequest {
-    pub fn new(
-        namespace: Option<String>,
-        key_file: Option<PathBuf>,
-        options: Vec<String>,
-        files: Vec<PathBuf>,
-    ) -> Result<Self, RequestError> {
-        let namespace = Namespace::new(namespace.ok_or(RequestError::MissingNamespace)?)
-            .map_err(|EmptyNamespaceError| RequestError::MissingNamespace)?;
-        let key_file = key_file.ok_or(RequestError::MissingKey)?;
-        if files.is_empty() {
-            return Err(RequestError::MissingFile);
-        }
-        Ok(Self {
-            namespace,
-            key_file,
-            options: SignOptions::parse(options)?,
-            files,
-        })
-    }
-}
-
-/// What `trg git ssh sign` was asked to do with the arguments git gave it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Invocation {
-    Sign(Result<SignRequest, RequestError>),
-    /// Every other `ssh-keygen -Y` mode, which is `ssh-keygen`'s to answer.
-    Passthrough(Vec<OsString>),
-}
+#[path = "request_types/__type_3_invocation.rs"]
+mod __type_3_invocation;
+pub use self::__type_3_invocation::Invocation;
 
 /// Reads the arguments as `ssh-keygen` would. A command line with no `-Y` is
 /// a sign, so the flags can be typed by hand.

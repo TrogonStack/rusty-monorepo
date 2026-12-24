@@ -26,94 +26,13 @@ pub enum JudgeApi {
     AnthropicMessages,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, clap::ValueEnum, Serialize, Deserialize, JsonSchema)]
-pub enum JudgeProvider {
-    #[default]
-    #[value(name = "openai")]
-    #[serde(rename = "openai")]
-    OpenAi,
-    #[value(name = "anthropic")]
-    #[serde(rename = "anthropic")]
-    Anthropic,
-    /// Any endpoint speaking the OpenAI chat-completions protocol, addressed
-    /// through `TRG_JUDGE_BASE_URL` and `TRG_JUDGE_API_KEY`.
-    #[value(name = "compatible")]
-    #[serde(rename = "compatible")]
-    Compatible,
-}
+#[path = "judge_types/__type_1_judgeprovider.rs"]
+mod __type_1_judgeprovider;
+pub use self::__type_1_judgeprovider::JudgeProvider;
 
-impl JudgeProvider {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::OpenAi => "openai",
-            Self::Anthropic => "anthropic",
-            Self::Compatible => "compatible",
-        }
-    }
-
-    pub fn api(self) -> JudgeApi {
-        match self {
-            Self::OpenAi | Self::Compatible => JudgeApi::OpenAiChatCompletions,
-            Self::Anthropic => JudgeApi::AnthropicMessages,
-        }
-    }
-
-    fn default_base_url(self) -> Option<&'static str> {
-        match self {
-            Self::OpenAi => Some("https://api.openai.com/v1"),
-            Self::Anthropic => Some("https://api.anthropic.com/v1"),
-            Self::Compatible => None,
-        }
-    }
-
-    fn default_api_key_env(self) -> &'static str {
-        match self {
-            Self::OpenAi => "OPENAI_API_KEY",
-            Self::Anthropic => "ANTHROPIC_API_KEY",
-            Self::Compatible => API_KEY_ENV,
-        }
-    }
-}
-
-/// A judge model identifier that is known to be non-blank.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct JudgeModel(String);
-
-impl JudgeModel {
-    pub fn new(value: impl Into<String>) -> Option<Self> {
-        let value = value.into();
-        if value.trim().is_empty() {
-            return None;
-        }
-        Some(Self(value))
-    }
-
-    /// The model to judge with: the flag when one was passed, and the environment
-    /// otherwise.
-    ///
-    /// The endpoint and the credential already come from the environment when no flag
-    /// names them, and the model is the remaining reason a judged pass needs a second
-    /// flag on every invocation. It is read here rather than defaulted to a built-in
-    /// identifier because a model name compiled into a release outlives the model.
-    pub fn resolve_from(env: &impl JudgeEnv, flag: Option<&str>) -> Option<Self> {
-        flag.and_then(Self::new)
-            .or_else(|| env.non_empty(MODEL_ENV).and_then(Self::new))
-    }
-
-    pub fn resolve(flag: Option<&str>) -> Option<Self> {
-        Self::resolve_from(&ProcessEnv, flag)
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-impl std::fmt::Display for JudgeModel {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
+#[path = "judge_types/__type_2_judgemodel.rs"]
+mod __type_2_judgemodel;
+pub use self::__type_2_judgemodel::JudgeModel;
 
 /// Where the environment variables a judge is addressed through are read from.
 ///
@@ -130,116 +49,17 @@ pub trait JudgeEnv {
     }
 }
 
-pub struct ProcessEnv;
+#[path = "judge_types/__type_3_processenv.rs"]
+mod __type_3_processenv;
+pub use self::__type_3_processenv::ProcessEnv;
 
-impl JudgeEnv for ProcessEnv {
-    fn var(&self, key: &str) -> Option<String> {
-        std::env::var(key).ok()
-    }
-}
+#[path = "judge_types/__type_4_judgeendpoint.rs"]
+mod __type_4_judgeendpoint;
+pub use self::__type_4_judgeendpoint::JudgeEndpoint;
 
-/// A resolved endpoint and credential, ready to be called.
-#[derive(Clone)]
-pub struct JudgeEndpoint {
-    pub provider: JudgeProvider,
-    pub model: JudgeModel,
-    pub base_url: String,
-    api_key: SecretString,
-}
-
-impl std::fmt::Debug for JudgeEndpoint {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("JudgeEndpoint")
-            .field("provider", &self.provider)
-            .field("model", &self.model)
-            .field("base_url", &self.base_url)
-            .finish_non_exhaustive()
-    }
-}
-
-impl JudgeEndpoint {
-    /// Resolves the endpoint from the provider defaults and the process
-    /// environment.
-    ///
-    /// `field` names the flag the caller is validating, so `compare
-    /// --judge-model` and `grade --grader-model` each report against their own
-    /// flag.
-    pub fn resolve(provider: JudgeProvider, model: &JudgeModel, field: &str) -> Result<Self, EvalError> {
-        Self::resolve_from(&ProcessEnv, provider, model, field)
-    }
-
-    pub fn resolve_from(
-        env: &impl JudgeEnv,
-        provider: JudgeProvider,
-        model: &JudgeModel,
-        field: &str,
-    ) -> Result<Self, EvalError> {
-        let base_url = match env.non_empty(BASE_URL_ENV) {
-            Some(value) => value.trim_end_matches('/').to_string(),
-            None => provider
-                .default_base_url()
-                .ok_or_else(|| {
-                    invalid(
-                        field,
-                        format!(
-                            "provider '{}' has no built-in endpoint, so {BASE_URL_ENV} must be set",
-                            provider.as_str()
-                        ),
-                    )
-                })?
-                .to_string(),
-        };
-
-        let key_env = provider.default_api_key_env();
-        let api_key = env
-            .non_empty(API_KEY_ENV)
-            .or_else(|| env.non_empty(key_env))
-            .ok_or_else(|| {
-                invalid(
-                    field,
-                    format!(
-                        "{key_env} (or {API_KEY_ENV}) must be set to judge with provider '{}'",
-                        provider.as_str()
-                    ),
-                )
-            })?;
-
-        Ok(Self {
-            provider,
-            model: model.clone(),
-            base_url,
-            api_key: SecretString::from(api_key),
-        })
-    }
-
-    pub fn url(&self) -> String {
-        match self.provider.api() {
-            JudgeApi::OpenAiChatCompletions => format!("{}/chat/completions", self.base_url),
-            JudgeApi::AnthropicMessages => format!("{}/messages", self.base_url),
-        }
-    }
-}
-
-/// A picture attached to a judge request, already carrying the encoding both
-/// providers' vision content parts require.
-///
-/// Built from `graders::ImageMediaType` plus the file's bytes rather than a
-/// path, so a request can be assembled (and, in tests, inspected) without a
-/// filesystem in the loop.
-#[derive(Debug, Clone)]
-pub struct ImageAttachment {
-    media_type: ImageMediaType,
-    base64_data: String,
-}
-
-impl ImageAttachment {
-    pub fn new(media_type: ImageMediaType, bytes: &[u8]) -> Self {
-        Self {
-            media_type,
-            base64_data: base64_encode(bytes),
-        }
-    }
-}
+#[path = "judge_types/__type_5_imageattachment.rs"]
+mod __type_5_imageattachment;
+pub use self::__type_5_imageattachment::ImageAttachment;
 
 fn base64_encode(bytes: &[u8]) -> String {
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -265,31 +85,9 @@ fn base64_encode(bytes: &[u8]) -> String {
     out
 }
 
-/// One judging turn: a system instruction, the payload to judge, and
-/// optionally a picture the payload refers to.
-#[derive(Debug, Clone)]
-pub struct JudgeRequest {
-    pub system: String,
-    pub user: String,
-    pub image: Option<ImageAttachment>,
-    pub max_tokens: u32,
-}
-
-impl JudgeRequest {
-    pub fn new(system: impl Into<String>, user: impl Into<String>) -> Self {
-        Self {
-            system: system.into(),
-            user: user.into(),
-            image: None,
-            max_tokens: 1024,
-        }
-    }
-
-    pub fn with_image(mut self, image: ImageAttachment) -> Self {
-        self.image = Some(image);
-        self
-    }
-}
+#[path = "judge_types/__type_6_judgerequest.rs"]
+mod __type_6_judgerequest;
+pub use self::__type_6_judgerequest::JudgeRequest;
 
 /// The `content` value of the user turn: a bare string when there is nothing
 /// to look at beyond the text, or a provider-shaped array of content parts
@@ -403,74 +201,13 @@ pub fn extract_content(api: JudgeApi, payload: &serde_json::Value) -> Option<Str
         .map(str::to_string)
 }
 
-/// Token counts a judge endpoint reported for one turn, normalized to the
-/// GenAI conventions: `input_tokens` includes the cached tokens, which the
-/// cache fields then break out.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct JudgeUsage {
-    pub input_tokens: Option<u64>,
-    pub output_tokens: Option<u64>,
-    pub cache_read_input_tokens: Option<u64>,
-    pub cache_write_input_tokens: Option<u64>,
-}
+#[path = "judge_types/__type_7_judgeusage.rs"]
+mod __type_7_judgeusage;
+pub use self::__type_7_judgeusage::JudgeUsage;
 
-impl JudgeUsage {
-    pub fn from_payload(api: JudgeApi, payload: &serde_json::Value) -> Self {
-        let count = |pointer: &str| payload.pointer(pointer).and_then(serde_json::Value::as_u64);
-        match api {
-            JudgeApi::OpenAiChatCompletions => Self {
-                input_tokens: count("/usage/prompt_tokens"),
-                output_tokens: count("/usage/completion_tokens"),
-                cache_read_input_tokens: count("/usage/prompt_tokens_details/cached_tokens"),
-                cache_write_input_tokens: None,
-            },
-            JudgeApi::AnthropicMessages => {
-                let cache_read = count("/usage/cache_read_input_tokens");
-                let cache_write = count("/usage/cache_creation_input_tokens");
-                Self {
-                    input_tokens: count("/usage/input_tokens")
-                        .map(|uncached| uncached + cache_read.unwrap_or(0) + cache_write.unwrap_or(0)),
-                    output_tokens: count("/usage/output_tokens"),
-                    cache_read_input_tokens: cache_read,
-                    cache_write_input_tokens: cache_write,
-                }
-            }
-        }
-    }
-}
-
-/// What a judge endpoint answered one turn with: the text callers parse their
-/// verdict from, and what the endpoint said about the call itself.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct JudgeReply {
-    pub content: String,
-    pub response_model: Option<JudgeModel>,
-    pub response_id: Option<String>,
-    pub finish_reason: Option<String>,
-    pub usage: JudgeUsage,
-}
-
-impl JudgeReply {
-    pub fn from_payload(api: JudgeApi, payload: &serde_json::Value) -> Option<Self> {
-        let text = |pointer: &str| {
-            payload
-                .pointer(pointer)
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_string)
-        };
-        let finish_reason = match api {
-            JudgeApi::OpenAiChatCompletions => text("/choices/0/finish_reason"),
-            JudgeApi::AnthropicMessages => text("/stop_reason"),
-        };
-        Some(Self {
-            content: extract_content(api, payload)?,
-            response_model: text("/model").and_then(JudgeModel::new),
-            response_id: text("/id"),
-            finish_reason,
-            usage: JudgeUsage::from_payload(api, payload),
-        })
-    }
-}
+#[path = "judge_types/__type_8_judgereply.rs"]
+mod __type_8_judgereply;
+pub use self::__type_8_judgereply::JudgeReply;
 
 /// Sends one judging turn and returns the model's reply.
 ///

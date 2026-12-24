@@ -71,225 +71,33 @@ pub enum MocksError {
     UnresolvedInputPlaceholder(#[from] UnresolvedInputPlaceholderError),
 }
 
-/// The only way substituting `{{input....}}` can fail: the mock's text names a field the
-/// call did not carry.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("{server}/{tool}: `{{{{input.{dotted_path}}}}}` has no matching value in the call input")]
-pub struct UnresolvedInputPlaceholderError {
-    pub server: ServerName,
-    pub tool: ToolName,
-    pub dotted_path: String,
-}
+#[path = "mocks_types/__type_1_unresolvedinputplaceholdererror.rs"]
+mod __type_1_unresolvedinputplaceholdererror;
+pub use self::__type_1_unresolvedinputplaceholdererror::UnresolvedInputPlaceholderError;
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema)]
-pub struct ServerName(String);
+#[path = "mocks_types/__type_2_servername.rs"]
+mod __type_2_servername;
+pub use self::__type_2_servername::ServerName;
 
-impl ServerName {
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
+#[path = "mocks_types/__type_3_toolname.rs"]
+mod __type_3_toolname;
+pub use self::__type_3_toolname::ToolName;
 
-impl fmt::Display for ServerName {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
+#[path = "mocks_types/__type_4_mocktype.rs"]
+mod __type_4_mocktype;
+pub use self::__type_4_mocktype::MockType;
 
-impl From<&str> for ServerName {
-    fn from(value: &str) -> Self {
-        Self(value.to_string())
-    }
-}
+#[path = "mocks_types/__type_5_jsontypename.rs"]
+mod __type_5_jsontypename;
+pub use self::__type_5_jsontypename::JsonTypeName;
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema)]
-pub struct ToolName(String);
+#[path = "mocks_types/__type_6_expectpath.rs"]
+mod __type_6_expectpath;
+pub use self::__type_6_expectpath::ExpectPath;
 
-impl ToolName {
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-impl fmt::Display for ToolName {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl From<&str> for ToolName {
-    fn from(value: &str) -> Self {
-        Self(value.to_string())
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum MockType {
-    Fixed,
-}
-
-impl MockType {
-    fn parse(raw: &str, path: &Path) -> Result<Self, MocksError> {
-        match raw {
-            "fixed" => Ok(Self::Fixed),
-            other => Err(MocksError::UnsupportedMockType {
-                path: path.to_path_buf(),
-                found: other.to_string(),
-            }),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum JsonTypeName {
-    String,
-    Number,
-    Boolean,
-    Object,
-    Array,
-}
-
-impl JsonTypeName {
-    fn parse(raw: &str) -> Option<Self> {
-        match raw {
-            "string" => Some(Self::String),
-            "number" => Some(Self::Number),
-            "boolean" => Some(Self::Boolean),
-            "object" => Some(Self::Object),
-            "array" => Some(Self::Array),
-            _ => None,
-        }
-    }
-
-    fn matches(self, value: &serde_json::Value) -> bool {
-        match self {
-            Self::String => value.is_string(),
-            Self::Number => value.is_number(),
-            Self::Boolean => value.is_boolean(),
-            Self::Object => value.is_object(),
-            Self::Array => value.is_array(),
-        }
-    }
-
-    fn label(self) -> &'static str {
-        match self {
-            Self::String => "string",
-            Self::Number => "number",
-            Self::Boolean => "boolean",
-            Self::Object => "object",
-            Self::Array => "array",
-        }
-    }
-}
-
-/// A dotted path into a tool call's input, e.g. `repo.owner`.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema)]
-pub struct ExpectPath(String);
-
-impl ExpectPath {
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-
-    fn segments(&self) -> impl Iterator<Item = &str> {
-        self.0.split('.')
-    }
-}
-
-impl From<&str> for ExpectPath {
-    fn from(value: &str) -> Self {
-        Self(value.to_string())
-    }
-}
-
-/// Every variant is a struct variant, even the ones with a single field, so that an
-/// internally tagged encoding always has a map to attach `kind` to. A newtype variant
-/// wrapping a bare string or array cannot be represented that way; serde only discovers
-/// that at serialization time, so the invalid shape does not fail to compile, it panics
-/// the first time a mock declaring `expect` reaches `content_hash`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum ExpectConstraint {
-    Regex { pattern: RegexPattern },
-    Literal { value: String },
-    OneOf { values: Vec<String> },
-    TypeName { type_name: JsonTypeName },
-}
-
-impl ExpectConstraint {
-    fn from_pod(pod: &Pod, path: &Path, expect_path: &str) -> Result<Self, MocksError> {
-        match pod {
-            Pod::String(raw) => Self::from_string_value(raw, path, expect_path),
-            Pod::Array(items) => {
-                let mut literals = Vec::with_capacity(items.len());
-                for item in items {
-                    match item {
-                        Pod::String(s) => literals.push(s.clone()),
-                        _ => {
-                            return Err(MocksError::UnsupportedConstraintShape {
-                                path: path.to_path_buf(),
-                                expect_path: expect_path.to_string(),
-                                source: None,
-                            })
-                        }
-                    }
-                }
-                Ok(Self::OneOf { values: literals })
-            }
-            _ => Err(MocksError::UnsupportedConstraintShape {
-                path: path.to_path_buf(),
-                expect_path: expect_path.to_string(),
-                source: None,
-            }),
-        }
-    }
-
-    /// A `/.../` constraint is compiled here, where the file that declares it is still in
-    /// hand, rather than where it is matched. A pattern that fails to compile at match time
-    /// is indistinguishable from one that simply did not match: the case reports a violation
-    /// naming the call, and the typo in the mock never surfaces at all.
-    fn from_string_value(raw: &str, path: &Path, expect_path: &str) -> Result<Self, MocksError> {
-        if raw.len() >= 2 && raw.starts_with('/') && raw.ends_with('/') {
-            let pattern = &raw[1..raw.len() - 1];
-            return match RegexPattern::parse(pattern) {
-                Ok(pattern) => Ok(Self::Regex { pattern }),
-                Err(source) => Err(MocksError::InvalidExpectRegex {
-                    path: path.to_path_buf(),
-                    expect_path: expect_path.to_string(),
-                    pattern: pattern.to_string(),
-                    source,
-                }),
-            };
-        }
-        if let Some(type_name) = JsonTypeName::parse(raw) {
-            return Ok(Self::TypeName { type_name });
-        }
-        Ok(Self::Literal { value: raw.to_string() })
-    }
-
-    fn describe(&self) -> String {
-        match self {
-            Self::Regex { pattern } => format!("/{pattern}/"),
-            Self::Literal { value } => value.clone(),
-            Self::OneOf { values } => values.join(", "),
-            Self::TypeName { type_name } => type_name.label().to_string(),
-        }
-    }
-
-    fn matches(&self, value: &serde_json::Value) -> bool {
-        match self {
-            Self::Literal { value: expected } => value_as_text(value).is_some_and(|actual| actual == *expected),
-            Self::OneOf { values: options } => value_as_text(value).is_some_and(|actual| options.contains(&actual)),
-            Self::TypeName { type_name } => type_name.matches(value),
-            Self::Regex { pattern } => {
-                let compiled = pattern.compile();
-                value_as_text(value).is_some_and(|actual| compiled.is_match(&actual))
-            }
-        }
-    }
-}
+#[path = "mocks_types/__type_7_expectconstraint.rs"]
+mod __type_7_expectconstraint;
+pub use self::__type_7_expectconstraint::ExpectConstraint;
 
 fn value_as_text(value: &serde_json::Value) -> Option<String> {
     match value {
@@ -300,44 +108,9 @@ fn value_as_text(value: &serde_json::Value) -> Option<String> {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct MockDeclaration {
-    pub mock_type: MockType,
-    #[serde(default)]
-    pub expect: BTreeMap<ExpectPath, ExpectConstraint>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
-    pub body: String,
-}
-
-impl MockDeclaration {
-    /// Every violation the call's input has against this declaration's `expect` map. An
-    /// unmatched path (the input never carries it) is a violation with the received value
-    /// reported as `null`, since "absent" and "wrong" are both the mock refusing what it
-    /// was told to expect.
-    pub fn check_expectations(
-        &self,
-        server: &ServerName,
-        tool: &ToolName,
-        input: &serde_json::Value,
-    ) -> Vec<MockViolation> {
-        let mut violations = Vec::new();
-        for (path, constraint) in &self.expect {
-            let received = lookup_path(input, path);
-            let value = received.unwrap_or(&serde_json::Value::Null);
-            if !constraint.matches(value) {
-                violations.push(MockViolation {
-                    server: server.clone(),
-                    tool: tool.clone(),
-                    path: path.clone(),
-                    constraint: constraint.describe(),
-                    received: value.clone(),
-                });
-            }
-        }
-        violations
-    }
-}
+#[path = "mocks_types/__type_8_mockdeclaration.rs"]
+mod __type_8_mockdeclaration;
+pub use self::__type_8_mockdeclaration::MockDeclaration;
 
 fn lookup_path<'a>(value: &'a serde_json::Value, path: &ExpectPath) -> Option<&'a serde_json::Value> {
     let mut current = value;
@@ -347,44 +120,13 @@ fn lookup_path<'a>(value: &'a serde_json::Value, path: &ExpectPath) -> Option<&'
     Some(current)
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct MockViolation {
-    pub server: ServerName,
-    pub tool: ToolName,
-    pub path: ExpectPath,
-    pub constraint: String,
-    pub received: serde_json::Value,
-}
+#[path = "mocks_types/__type_9_mockviolation.rs"]
+mod __type_9_mockviolation;
+pub use self::__type_9_mockviolation::MockViolation;
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct MockSet {
-    pub servers: BTreeMap<ServerName, BTreeMap<ToolName, MockDeclaration>>,
-}
-
-impl MockSet {
-    pub fn is_empty(&self) -> bool {
-        self.servers.is_empty()
-    }
-
-    pub fn server_names(&self) -> impl Iterator<Item = &ServerName> {
-        self.servers.keys()
-    }
-
-    pub fn tools_for(&self, server: &ServerName) -> Option<&BTreeMap<ToolName, MockDeclaration>> {
-        self.servers.get(server)
-    }
-
-    /// A stable digest of the fully resolved set: after suite/per-case override merging and
-    /// after `{{file:...}}` substitution. Hashing the resolved structure, rather than raw
-    /// file bytes, means a file a mock references by `{{file:...}}` also participates: the
-    /// mock's own text did not change, but the answer a run gets from it did.
-    pub fn content_hash(&self) -> String {
-        let json = serde_json::to_string(self).expect("MockSet serializes");
-        let mut hasher = Sha256::new();
-        hasher.update(json.as_bytes());
-        format!("sha256:{}", hex_encode(hasher.finalize()))
-    }
-}
+#[path = "mocks_types/__type_10_mockset.rs"]
+mod __type_10_mockset;
+pub use self::__type_10_mockset::MockSet;
 
 /// Resolve the mock set declared for an eval case: suite-level mocks at
 /// `evals/mocks/<server>/<tool>.md`, overridden file-by-file by any case-scoped mocks at
@@ -417,134 +159,18 @@ struct MockServerInvocation {
     env: BTreeMap<String, String>,
 }
 
-/// Variables written into each mock server's `env` block, so a harness that starts the
-/// server with a cleared environment still hands it the trace it belongs to.
-///
-/// Empty unless a trace is active, which keeps the generated config byte for byte what it
-/// was before tracing existed. The exporter settings that let a mock server reach the
-/// collector are added only when the operator forwards telemetry, the same switch that
-/// lets the harness reach it. Exporter headers and other credential-shaped variables (an
-/// mTLS `CLIENT_KEY`, for instance) routinely carry secrets, so they are held apart and
-/// only ever reach the owner-only config a harness is handed, never the record a report
-/// keeps.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct MockServerEnv {
-    recorded: BTreeMap<String, String>,
-    credentials: BTreeMap<String, String>,
-}
-
-impl MockServerEnv {
-    pub fn none() -> Self {
-        Self::default()
-    }
-
-    /// The current span's trace context, plus this process's OTLP exporter settings when
-    /// the operator forwards telemetry.
-    pub fn from_current_trace(forwarding: TelemetryForwarding) -> Self {
-        Self::from_parts(
-            crate::telemetry::propagation::carrier_pairs(),
-            std::env::vars(),
-            forwarding,
-        )
-    }
-
-    fn from_parts(
-        carrier: Vec<(String, String)>,
-        process_env: impl IntoIterator<Item = (String, String)>,
-        forwarding: TelemetryForwarding,
-    ) -> Self {
-        if carrier.is_empty() {
-            return Self::none();
-        }
-        let mut env = Self {
-            recorded: carrier.into_iter().collect(),
-            credentials: BTreeMap::new(),
-        };
-        if forwarding == TelemetryForwarding::Off {
-            return env;
-        }
-        let selected_items = process_env.into_iter().filter(|(key, _)| key.starts_with("OTEL_"));
-        for (key, value) in selected_items {
-            if is_exporter_header_var(&key) || is_secret_env_key(&key) {
-                env.credentials.insert(key, value);
-            } else if !key.ends_with("HEADERS") {
-                env.recorded.entry(key).or_insert(value);
-            }
-        }
-        env
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.recorded.is_empty() && self.credentials.is_empty()
-    }
-
-    fn handed(&self) -> BTreeMap<String, String> {
-        let mut env = self.recorded.clone();
-        env.extend(self.credentials.clone());
-        env
-    }
-}
+#[path = "mocks_types/__type_11_mockserverenv.rs"]
+mod __type_11_mockserverenv;
+pub use self::__type_11_mockserverenv::MockServerEnv;
 
 #[derive(Debug, Clone, Serialize)]
 struct CodexMcpServers {
     mcp_servers: BTreeMap<String, MockServerInvocation>,
 }
 
-/// Where a run's materialized mock server table was written, in each of the formats a
-/// harness reads it from.
-///
-/// The two files always describe the same servers, so they are made together and travel
-/// together: a caller holding only one of them cannot pick the wrong one for its harness,
-/// and cannot reconstruct the other by guessing at a file name.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MaterializedMcpConfig {
-    json: PathBuf,
-    toml: PathBuf,
-}
-
-impl MaterializedMcpConfig {
-    /// Both paths are resolved by a child process with a working directory of its own, so
-    /// a relative one names a different file there than it does here.
-    pub fn parse(json: PathBuf, toml: PathBuf) -> Result<Self, String> {
-        for path in [&json, &toml] {
-            if !path.is_absolute() {
-                return Err(format!(
-                    "an mcp config is read by a child process, so `{}` must be absolute",
-                    path.display()
-                ));
-            }
-        }
-        Ok(Self { json, toml })
-    }
-
-    /// The `{"mcpServers": ...}` document claude-code reads through `--mcp-config`.
-    pub fn json(&self) -> &Path {
-        &self.json
-    }
-
-    /// The `[mcp_servers.*]` fragment codex reads as the `config.toml` of its config home.
-    pub fn toml(&self) -> &Path {
-        &self.toml
-    }
-
-    /// Remove the `mcp-launch` copy once the harness that was handed it has exited, whatever
-    /// way it ended.
-    ///
-    /// A mock server reads its own environment, not this file: the harness reads it only to
-    /// learn what to spawn, and does so once, at its own startup. Nothing still depends on it
-    /// once the harness process is gone, so the credentials it carries do not need to survive
-    /// into the report the run directory becomes.
-    pub fn scrub(&self) -> io::Result<()> {
-        let Some(dir) = self.json.parent() else {
-            return Ok(());
-        };
-        match fs::remove_dir_all(dir) {
-            Ok(()) => Ok(()),
-            Err(source) if source.kind() == io::ErrorKind::NotFound => Ok(()),
-            Err(source) => Err(source),
-        }
-    }
-}
+#[path = "mocks_types/__type_12_materializedmcpconfig.rs"]
+mod __type_12_materializedmcpconfig;
+pub use self::__type_12_materializedmcpconfig::MaterializedMcpConfig;
 
 /// Materialize a resolved mock set for a run: one JSON file per declared tool, plus the
 /// mock server table in both of the formats a harness reads it from, each pointing every
@@ -612,38 +238,9 @@ pub fn materialize_mock_set(
     MaterializedMcpConfig::parse(json_path, toml_path).map_err(|detail| MocksError::UnmaterializableConfig { detail })
 }
 
-/// The `trg` binary a mock server is spawned by, as a path that means the same thing from
-/// any working directory.
-///
-/// The harness reads the generated `--mcp-config` with its working directory set to the
-/// run's workspace and spawns the mock server from there, so a relative command would be
-/// looked up under the workspace and never found. `current_exe` is allowed to hand back a
-/// relative path, so the guarantee is taken here rather than hoped for at the one call site
-/// that happens to have it today.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MockServerBinary(PathBuf);
-
-impl MockServerBinary {
-    /// The running `trg` binary, resolved through the filesystem so that neither a relative
-    /// invocation nor a symlinked one reaches the config document.
-    pub fn locate() -> Result<Self, MocksError> {
-        let invoked = std::env::current_exe().map_err(|source| MocksError::UnlocatableBinary { source })?;
-        let resolved = fs::canonicalize(invoked).map_err(|source| MocksError::UnlocatableBinary { source })?;
-        Self::at(resolved)
-    }
-
-    pub fn at(path: impl Into<PathBuf>) -> Result<Self, MocksError> {
-        let path = path.into();
-        match path.is_absolute() {
-            true => Ok(Self(path)),
-            false => Err(MocksError::RelativeMockServerBinary { path }),
-        }
-    }
-
-    fn as_path(&self) -> &Path {
-        &self.0
-    }
-}
+#[path = "mocks_types/__type_13_mockserverbinary.rs"]
+mod __type_13_mockserverbinary;
+pub use self::__type_13_mockserverbinary::MockServerBinary;
 
 /// The run directory as a path that means the same thing from any working directory.
 fn absolute_run_dir(run_dir: &Path) -> Result<PathBuf, MocksError> {
@@ -894,23 +491,13 @@ pub fn substitute_input_placeholders(
     Ok(out)
 }
 
-/// What a `tools/call` against a fixed mock answers with, before it is wrapped in whatever
-/// transport-level shape the caller needs (MCP `CallToolResult` for the mock server, a plain
-/// value for a test).
-#[derive(Debug, Clone, PartialEq)]
-pub struct MockCallOutcome {
-    pub violations: Vec<MockViolation>,
-    pub answer: MockCallAnswer,
-}
+#[path = "mocks_types/__type_14_mockcalloutcome.rs"]
+mod __type_14_mockcalloutcome;
+pub use self::__type_14_mockcalloutcome::MockCallOutcome;
 
-/// Whether the mock could answer the call at all. Kept beside the violations rather than in
-/// an `Err` so that a call which both breaks an `expect` constraint and names a field it was
-/// never given still reports the violation it earned.
-#[derive(Debug, Clone, PartialEq)]
-pub enum MockCallAnswer {
-    Answered { text: String, is_error: bool },
-    Unresolved(UnresolvedInputPlaceholderError),
-}
+#[path = "mocks_types/__type_15_mockcallanswer.rs"]
+mod __type_15_mockcallanswer;
+pub use self::__type_15_mockcallanswer::MockCallAnswer;
 
 /// Resolve one `tools/call` against a fixed mock: check the call's arguments against
 /// `expect`, then substitute `{{input....}}` into whichever of `body`/`error` answers the
@@ -941,113 +528,17 @@ pub fn resolve_call(
     MockCallOutcome { violations, answer }
 }
 
-/// One `tools/call` as the mock server logged it: what it was asked, and what it found
-/// wrong with the call, if anything.
-///
-/// Written for every call, not only violating ones, because `mock-calls.jsonl` existing is
-/// itself part of the contract (a later feature grades against it); an empty `violations`
-/// list is the common case, not something worth pruning from the log.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct MockCallLogEntry {
-    pub server: ServerName,
-    pub tool: ToolName,
-    pub input: serde_json::Value,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub violations: Vec<MockViolation>,
-    /// When the mock server received the call. Absent on logs written before this field
-    /// existed.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub received_at: Option<MockCallTimestamp>,
-}
+#[path = "mocks_types/__type_16_mockcalllogentry.rs"]
+mod __type_16_mockcalllogentry;
+pub use self::__type_16_mockcalllogentry::MockCallLogEntry;
 
-/// The instant a mock server received a call, serialized as RFC 3339 in UTC.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, JsonSchema)]
-#[schemars(with = "String", extend("format" = "date-time"))]
-pub struct MockCallTimestamp(chrono::DateTime<chrono::Utc>);
+#[path = "mocks_types/__type_17_mockcalltimestamp.rs"]
+mod __type_17_mockcalltimestamp;
+pub use self::__type_17_mockcalltimestamp::MockCallTimestamp;
 
-impl MockCallTimestamp {
-    pub fn now() -> Self {
-        Self(chrono::SubsecRound::trunc_subsecs(chrono::Utc::now(), 6))
-    }
-
-    pub fn as_datetime(&self) -> chrono::DateTime<chrono::Utc> {
-        self.0
-    }
-}
-
-impl Serialize for MockCallTimestamp {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_str(&self.0.to_rfc3339_opts(chrono::SecondsFormat::Micros, true))
-    }
-}
-
-impl<'de> Deserialize<'de> for MockCallTimestamp {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let raw = String::deserialize(deserializer)?;
-        chrono::DateTime::parse_from_rfc3339(&raw)
-            .map(|at| Self(at.with_timezone(&chrono::Utc)))
-            .map_err(serde::de::Error::custom)
-    }
-}
-
-/// Every `tools/call` a run made against its mocks, rendered one call per line as
-/// `<server>.<tool> <input>` with the input as compact JSON.
-///
-/// Rendered rather than handed over as the raw log, because the log is a serde encoding:
-/// a pattern written against it would be answering questions about field order and
-/// whitespace as much as about the call the agent made. The rendering is the documented
-/// surface a case writes its patterns against, so it stays stable while the log format is
-/// free to grow fields.
-///
-/// `violations` are left out. A run already reports each one as its own failing assertion,
-/// and repeating them here would let one mismatch fail a case twice.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RenderedMockCalls(String);
-
-impl RenderedMockCalls {
-    /// Reads the call log a run left behind. `Ok(None)` only where no log exists at all,
-    /// which is a run no mock server ever came up for rather than a run that called nothing.
-    ///
-    /// Every other error is handed back rather than folded into that answer. A log that is
-    /// there but unreadable is a broken artifact, and reporting it as an absent one would
-    /// say the harness never offered the control, which is a different claim and the one
-    /// that quietly drops the check out of the score.
-    pub fn read(path: &Path) -> io::Result<Option<Self>> {
-        match fs::read_to_string(path) {
-            Ok(contents) => Ok(Some(Self::render(&contents))),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(e),
-        }
-    }
-
-    /// A line the log cannot be read back from is kept and marked rather than dropped: two
-    /// mock servers append to the same file, so an interleaved write is possible, and a
-    /// call that silently disappears reads to a grader as a call the agent never made.
-    fn render(contents: &str) -> Self {
-        let lines: Vec<String> = contents
-            .lines()
-            .filter(|line| !line.trim().is_empty())
-            .map(|line| match serde_json::from_str::<MockCallLogEntry>(line) {
-                Ok(entry) => format!(
-                    "{}.{} {}",
-                    entry.server,
-                    entry.tool,
-                    serde_json::to_string(&entry.input).unwrap_or_else(|_| "null".to_string())
-                ),
-                Err(_) => format!("<unparsed> {}", line.trim()),
-            })
-            .collect();
-        Self(lines.join("\n"))
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-
-    pub fn into_text(self) -> String {
-        self.0
-    }
-}
+#[path = "mocks_types/__type_18_renderedmockcalls.rs"]
+mod __type_18_renderedmockcalls;
+pub use self::__type_18_renderedmockcalls::RenderedMockCalls;
 
 #[cfg(test)]
 #[path = "mocks_tests.rs"]

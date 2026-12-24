@@ -53,40 +53,13 @@ impl fmt::Display for RealServerCommand {
     }
 }
 
-/// Whether the operator agreed to start a real MCP server as themselves.
-///
-/// Withheld is the default for the same reason `ScaffoldPermission` defaults to withheld: a
-/// real server runs author-supplied code with the operator's own reach, so nothing starts
-/// one on the strength of a flag alone unless that flag is this one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum RealServerTrust {
-    #[default]
-    Withheld,
-    Granted,
-}
+#[path = "real_mcp_server_types/__type_1_realservertrust.rs"]
+mod __type_1_realservertrust;
+pub use self::__type_1_realservertrust::RealServerTrust;
 
-impl RealServerTrust {
-    pub fn granted(allowed: bool) -> Self {
-        if allowed {
-            Self::Granted
-        } else {
-            Self::Withheld
-        }
-    }
-
-    pub fn is_granted(self) -> bool {
-        matches!(self, Self::Granted)
-    }
-}
-
-#[derive(Debug, thiserror::Error)]
-pub enum RealServerError {
-    #[error(
-        "recording against a real MCP server ('{command}') starts it as you, outside anything a run confines; \
-         pass --allow-real-mcp-server to start it"
-    )]
-    NotGranted { command: String },
-}
+#[path = "real_mcp_server_types/__type_2_realservererror.rs"]
+mod __type_2_realservererror;
+pub use self::__type_2_realservererror::RealServerError;
 
 /// Refuse a real server outright unless the operator opted in for this invocation.
 pub fn admit_real_server(command: &RealServerCommand, trust: RealServerTrust) -> Result<(), RealServerError> {

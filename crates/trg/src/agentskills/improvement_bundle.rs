@@ -49,217 +49,65 @@ impl Default for NextIterationOptions {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
-pub struct EvalSuiteDrift {
-    pub detected: bool,
-    pub previous_hash: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub current_hash: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub current_evals_path: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub added_eval_ids: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub removed_eval_ids: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub warning: Option<String>,
-}
+#[path = "improvement_bundle_types/__type_1_evalsuitedrift.rs"]
+mod __type_1_evalsuitedrift;
+pub use self::__type_1_evalsuitedrift::EvalSuiteDrift;
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
-pub struct BundleSummary {
-    pub iteration: u32,
-    pub report_id: String,
-    pub skill_name: String,
-    pub skill_hash: String,
-    pub evals_hash: String,
-    pub total_runs: usize,
-    pub passed_assertions: usize,
-    pub failed_assertions: usize,
-    pub completed_runs: usize,
-    pub failed_runs: usize,
-    pub skipped_runs: usize,
-}
+#[path = "improvement_bundle_types/__type_2_bundlesummary.rs"]
+mod __type_2_bundlesummary;
+pub use self::__type_2_bundlesummary::BundleSummary;
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
-pub struct FailedAssertionEntry {
-    pub run_id: String,
-    pub scenario_id: ScenarioKind,
-    pub attempt: u32,
-    pub assertion: String,
-    pub evidence: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub human_feedback: Option<HumanFeedbackAttachment>,
-}
+#[path = "improvement_bundle_types/__type_3_failedassertionentry.rs"]
+mod __type_3_failedassertionentry;
+pub use self::__type_3_failedassertionentry::FailedAssertionEntry;
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
-pub struct HumanFeedbackAttachment {
-    pub source_path: String,
-    pub reviewer: String,
-    pub reviewed_at: String,
-    pub notes: Vec<FeedbackNote>,
-}
+#[path = "improvement_bundle_types/__type_4_humanfeedbackattachment.rs"]
+mod __type_4_humanfeedbackattachment;
+pub use self::__type_4_humanfeedbackattachment::HumanFeedbackAttachment;
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
-pub struct FailedAssertionGroup {
-    pub eval_case_id: String,
-    pub eval_slug: String,
-    pub failures: Vec<FailedAssertionEntry>,
-}
+#[path = "improvement_bundle_types/__type_5_failedassertiongroup.rs"]
+mod __type_5_failedassertiongroup;
+pub use self::__type_5_failedassertiongroup::FailedAssertionGroup;
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
-pub struct HumanFeedbackGroup {
-    pub eval_case_id: String,
-    pub eval_slug: String,
-    pub scenario_id: ScenarioKind,
-    pub run_id: String,
-    pub feedback: HumanFeedbackAttachment,
-}
+#[path = "improvement_bundle_types/__type_6_humanfeedbackgroup.rs"]
+mod __type_6_humanfeedbackgroup;
+pub use self::__type_6_humanfeedbackgroup::HumanFeedbackGroup;
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default, JsonSchema)]
-pub struct HumanFeedbackSectionSummary {
-    pub reviewed_no_issues_runs: usize,
-}
+#[path = "improvement_bundle_types/__type_7_humanfeedbacksectionsummary.rs"]
+mod __type_7_humanfeedbacksectionsummary;
+pub use self::__type_7_humanfeedbacksectionsummary::HumanFeedbackSectionSummary;
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
-pub struct TranscriptExcerpt {
-    pub run_id: String,
-    pub eval_case_id: String,
-    pub eval_slug: String,
-    pub scenario_id: ScenarioKind,
-    pub path: String,
-    pub total_lines: usize,
-    pub truncated: bool,
-    pub head: Vec<String>,
-    pub tail: Vec<String>,
-}
+#[path = "improvement_bundle_types/__type_8_transcriptexcerpt.rs"]
+mod __type_8_transcriptexcerpt;
+pub use self::__type_8_transcriptexcerpt::TranscriptExcerpt;
 
-/// A summary of assertion and run pass rates, with none of the case content behind them.
-///
-/// Mirrors [`PassFailSummary`] rather than reusing it directly, so the held-out section
-/// never has to widen to whatever else a `ScenarioBenchmark` publishes (durations, tokens,
-/// cost) just to round-trip through JSON.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default, JsonSchema)]
-pub struct HeldOutPassFailSummary {
-    pub passed: usize,
-    pub failed: usize,
-    pub total: usize,
-    pub pass_rate: f64,
-}
+#[path = "improvement_bundle_types/__type_9_heldoutpassfailsummary.rs"]
+mod __type_9_heldoutpassfailsummary;
+pub use self::__type_9_heldoutpassfailsummary::HeldOutPassFailSummary;
 
-impl From<&PassFailSummary> for HeldOutPassFailSummary {
-    fn from(summary: &PassFailSummary) -> Self {
-        Self {
-            passed: summary.passed,
-            failed: summary.failed,
-            total: summary.total,
-            pass_rate: summary.pass_rate,
-        }
-    }
-}
+#[path = "improvement_bundle_types/__type_10_heldoutscenariostats.rs"]
+mod __type_10_heldoutscenariostats;
+pub use self::__type_10_heldoutscenariostats::HeldOutScenarioStats;
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, JsonSchema)]
-pub struct HeldOutScenarioStats {
-    pub run_count: usize,
-    pub assertions: HeldOutPassFailSummary,
-    pub runs: HeldOutPassFailSummary,
-}
+#[path = "improvement_bundle_types/__type_11_heldoutdelta.rs"]
+mod __type_11_heldoutdelta;
+pub use self::__type_11_heldoutdelta::HeldOutDelta;
 
-impl From<&ScenarioBenchmark> for HeldOutScenarioStats {
-    fn from(bench: &ScenarioBenchmark) -> Self {
-        Self {
-            run_count: bench.completed.run_count,
-            assertions: HeldOutPassFailSummary::from(&bench.completed.assertions),
-            runs: HeldOutPassFailSummary::from(&bench.completed.runs),
-        }
-    }
-}
+#[path = "improvement_bundle_types/__type_12_heldoutdeltas.rs"]
+mod __type_12_heldoutdeltas;
+pub use self::__type_12_heldoutdeltas::HeldOutDeltas;
 
-/// The same subtraction [`ScenarioDelta`] publishes, narrowed to the pass rates and their
-/// intervals, so the held-out section can say a skill helped on withheld cases without
-/// carrying the duration, token, or cost fields a delta over case content has no bearing on.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, JsonSchema)]
-pub struct HeldOutDelta {
-    pub assertion_pass_rate: f64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub assertion_pass_rate_interval: Option<Interval>,
-    pub run_pass_rate: f64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub run_pass_rate_interval: Option<Interval>,
-}
+#[path = "improvement_bundle_types/__type_13_heldoutsection.rs"]
+mod __type_13_heldoutsection;
+pub use self::__type_13_heldoutsection::HeldOutSection;
 
-impl From<&ScenarioDelta> for HeldOutDelta {
-    fn from(delta: &ScenarioDelta) -> Self {
-        Self {
-            assertion_pass_rate: delta.assertion_pass_rate,
-            assertion_pass_rate_interval: delta.assertion_pass_rate_interval,
-            run_pass_rate: delta.run_pass_rate,
-            run_pass_rate_interval: delta.run_pass_rate_interval,
-        }
-    }
-}
+#[path = "improvement_bundle_types/__type_14_improvementbundledocument.rs"]
+mod __type_14_improvementbundledocument;
+pub use self::__type_14_improvementbundledocument::ImprovementBundleDocument;
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default, JsonSchema)]
-pub struct HeldOutDeltas {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub with_skill_vs_without_skill: Option<HeldOutDelta>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub with_skill_vs_old_skill: Option<HeldOutDelta>,
-}
-
-impl From<&ScenarioDeltas> for HeldOutDeltas {
-    fn from(deltas: &ScenarioDeltas) -> Self {
-        Self {
-            with_skill_vs_without_skill: deltas.with_skill_vs_without_skill.as_ref().map(HeldOutDelta::from),
-            with_skill_vs_old_skill: deltas.with_skill_vs_old_skill.as_ref().map(HeldOutDelta::from),
-        }
-    }
-}
-
-/// What the bundle says about the suite's `test`-split cases, instead of showing them.
-///
-/// A missing field would read as an oversight; a variant that names the empty case as
-/// explicitly as the populated one is what lets the markdown nudge toward declaring test
-/// cases rather than silently omitting a section.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, JsonSchema)]
-#[serde(tag = "status", rename_all = "snake_case")]
-pub enum HeldOutSection {
-    /// The suite declares no `test`-split cases, so nothing was withheld from this bundle.
-    NoTestCases,
-    /// The suite declares `test`-split cases, but this run's selection (`--split train`,
-    /// `--case`) did not cover any of them, so there is nothing to aggregate. Distinct from
-    /// [`Self::NoTestCases`]: the suite is not missing a held-out set, this run just did not
-    /// exercise it.
-    DeclaredNotRun { declared_test_case_count: usize },
-    Withheld {
-        test_case_count: usize,
-        test_run_count: usize,
-        scenarios: BTreeMap<String, HeldOutScenarioStats>,
-        deltas: HeldOutDeltas,
-    },
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, JsonSchema)]
-pub struct ImprovementBundleDocument {
-    pub generated_at: String,
-    pub source_report_dir: String,
-    pub output_dir: String,
-    pub summary: BundleSummary,
-    pub eval_suite_drift: EvalSuiteDrift,
-    pub failed_assertions: Vec<FailedAssertionGroup>,
-    pub human_feedback: Vec<HumanFeedbackGroup>,
-    pub human_feedback_summary: HumanFeedbackSectionSummary,
-    pub transcript_excerpts: Vec<TranscriptExcerpt>,
-    pub held_out: HeldOutSection,
-    pub suggested_focus: Vec<String>,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct ImprovementBundleOutput {
-    pub output_dir: PathBuf,
-    pub markdown_path: PathBuf,
-    pub json_path: PathBuf,
-    pub document: ImprovementBundleDocument,
-}
+#[path = "improvement_bundle_types/__type_15_improvementbundleoutput.rs"]
+mod __type_15_improvementbundleoutput;
+pub use self::__type_15_improvementbundleoutput::ImprovementBundleOutput;
 
 /// Which suite directory the current skill is read from when checking drift.
 ///

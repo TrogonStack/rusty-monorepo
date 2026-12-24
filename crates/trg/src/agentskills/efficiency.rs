@@ -95,134 +95,41 @@ impl FromStr for IncreaseTolerance {
     }
 }
 
-/// The tolerance each metric was judged against, published so a verdict can be read
-/// without knowing which flags produced it.
-#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
-pub struct EfficiencyTolerances {
-    pub cost: IncreaseTolerance,
-    pub duration: IncreaseTolerance,
-    pub tokens: IncreaseTolerance,
-}
+#[path = "efficiency_types/__type_1_efficiencytolerances.rs"]
+mod __type_1_efficiencytolerances;
+pub use self::__type_1_efficiencytolerances::EfficiencyTolerances;
 
-/// One metric's per-run shift from the previous iteration's with_skill runs to this
-/// one's, and the previous median the tolerance was scaled by.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct ShiftComparison {
-    /// The current run minus the previous run, in the metric's own unit, with its 95%
-    /// interval.
-    pub shift: Shift,
-    pub previous_median: f64,
-    /// Runs on each side that reported this metric.
-    pub current_runs: usize,
-    pub previous_runs: usize,
-}
+#[path = "efficiency_types/__type_2_shiftcomparison.rs"]
+mod __type_2_shiftcomparison;
+pub use self::__type_2_shiftcomparison::ShiftComparison;
 
-/// Why a metric with runs behind it on both sides still has no verdict.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum UnmeasuredReason {
-    /// One side reported this metric on fewer runs than the per-run shift needs.
-    TooFewReadings,
-    /// At least one run on one side carried no price, so its arm has no per-run cost to
-    /// compare without reading the unpriced runs as free.
-    NotEveryRunPriced,
-}
+#[path = "efficiency_types/__type_3_unmeasuredreason.rs"]
+mod __type_3_unmeasuredreason;
+pub use self::__type_3_unmeasuredreason::UnmeasuredReason;
 
-/// Each verdict below reads the same way: the regressing status means the whole interval
-/// sits above the tolerance, `within_tolerance` means it sits above zero and wholly inside
-/// the tolerance, `increased` means it sits above zero but reaches past the tolerance, so
-/// the runs cannot say which side of it the increase falls, the improving status means it
-/// sits entirely below zero, and `indistinguishable` means it reaches zero.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "status", rename_all = "snake_case")]
-pub enum CostVerdict {
-    Cheaper(ShiftComparison),
-    Costlier(ShiftComparison),
-    WithinTolerance(ShiftComparison),
-    Increased(ShiftComparison),
-    Indistinguishable(ShiftComparison),
-    Unmeasured { reason: UnmeasuredReason },
-    NoRuns,
-}
+#[path = "efficiency_types/__type_4_costverdict.rs"]
+mod __type_4_costverdict;
+pub use self::__type_4_costverdict::CostVerdict;
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "status", rename_all = "snake_case")]
-pub enum DurationVerdict {
-    Faster(ShiftComparison),
-    Slower(ShiftComparison),
-    WithinTolerance(ShiftComparison),
-    Increased(ShiftComparison),
-    Indistinguishable(ShiftComparison),
-    Unmeasured { reason: UnmeasuredReason },
-    NoRuns,
-}
+#[path = "efficiency_types/__type_5_durationverdict.rs"]
+mod __type_5_durationverdict;
+pub use self::__type_5_durationverdict::DurationVerdict;
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "status", rename_all = "snake_case")]
-pub enum TokenVerdict {
-    FewerTokens(ShiftComparison),
-    MoreTokens(ShiftComparison),
-    WithinTolerance(ShiftComparison),
-    Increased(ShiftComparison),
-    Indistinguishable(ShiftComparison),
-    Unmeasured { reason: UnmeasuredReason },
-    NoRuns,
-}
+#[path = "efficiency_types/__type_6_tokenverdict.rs"]
+mod __type_6_tokenverdict;
+pub use self::__type_6_tokenverdict::TokenVerdict;
 
-/// One split's efficiency verdicts. `tokens` reads total tokens per run.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct SplitEfficiency {
-    pub cost: CostVerdict,
-    pub duration: DurationVerdict,
-    pub tokens: TokenVerdict,
-}
+#[path = "efficiency_types/__type_7_splitefficiency.rs"]
+mod __type_7_splitefficiency;
+pub use self::__type_7_splitefficiency::SplitEfficiency;
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct EfficiencySection {
-    pub tolerances: EfficiencyTolerances,
-    /// Empty when the suites differ, for the same reason the pass-rate verdicts are.
-    pub by_split: BTreeMap<EvalSplit, SplitEfficiency>,
-}
+#[path = "efficiency_types/__type_8_efficiencysection.rs"]
+mod __type_8_efficiencysection;
+pub use self::__type_8_efficiencysection::EfficiencySection;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EfficiencyMetric {
-    Cost,
-    Duration,
-    Tokens,
-}
-
-impl EfficiencyMetric {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Cost => "cost",
-            Self::Duration => "duration",
-            Self::Tokens => "tokens",
-        }
-    }
-}
-
-impl EfficiencySection {
-    /// The splits on which `metric` regressed. Each split is its own comparison, so a gate
-    /// that fires on any of them is the stricter reading, and the tolerances are what an
-    /// operator loosens when that is too strict.
-    pub fn regressed_splits(&self, metric: EfficiencyMetric) -> Vec<EvalSplit> {
-        self.by_split
-            .iter()
-            .filter(|(_, verdicts)| verdicts.regressed(metric))
-            .map(|(split, _)| *split)
-            .collect()
-    }
-}
-
-impl SplitEfficiency {
-    pub fn regressed(&self, metric: EfficiencyMetric) -> bool {
-        match metric {
-            EfficiencyMetric::Cost => matches!(self.cost, CostVerdict::Costlier(_)),
-            EfficiencyMetric::Duration => matches!(self.duration, DurationVerdict::Slower(_)),
-            EfficiencyMetric::Tokens => matches!(self.tokens, TokenVerdict::MoreTokens(_)),
-        }
-    }
-}
+#[path = "efficiency_types/__type_9_efficiencymetric.rs"]
+mod __type_9_efficiencymetric;
+pub use self::__type_9_efficiencymetric::EfficiencyMetric;
 
 /// Compares two iterations' completed with_skill runs on one split. A failed run belongs
 /// in neither arm: its duration is the ceiling it hit and its spend stops wherever it
@@ -292,48 +199,6 @@ fn judge(current: &[f64], previous: &[f64], tolerance: IncreaseTolerance) -> Jud
         Judgement::Lower(comparison)
     } else {
         Judgement::Straddling(comparison)
-    }
-}
-
-impl From<Judgement> for CostVerdict {
-    fn from(judgement: Judgement) -> Self {
-        match judgement {
-            Judgement::Lower(comparison) => Self::Cheaper(comparison),
-            Judgement::Higher(comparison) => Self::Costlier(comparison),
-            Judgement::HigherWithinTolerance(comparison) => Self::WithinTolerance(comparison),
-            Judgement::HigherPossiblyBeyondTolerance(comparison) => Self::Increased(comparison),
-            Judgement::Straddling(comparison) => Self::Indistinguishable(comparison),
-            Judgement::Unmeasured(reason) => Self::Unmeasured { reason },
-            Judgement::NoRuns => Self::NoRuns,
-        }
-    }
-}
-
-impl From<Judgement> for DurationVerdict {
-    fn from(judgement: Judgement) -> Self {
-        match judgement {
-            Judgement::Lower(comparison) => Self::Faster(comparison),
-            Judgement::Higher(comparison) => Self::Slower(comparison),
-            Judgement::HigherWithinTolerance(comparison) => Self::WithinTolerance(comparison),
-            Judgement::HigherPossiblyBeyondTolerance(comparison) => Self::Increased(comparison),
-            Judgement::Straddling(comparison) => Self::Indistinguishable(comparison),
-            Judgement::Unmeasured(reason) => Self::Unmeasured { reason },
-            Judgement::NoRuns => Self::NoRuns,
-        }
-    }
-}
-
-impl From<Judgement> for TokenVerdict {
-    fn from(judgement: Judgement) -> Self {
-        match judgement {
-            Judgement::Lower(comparison) => Self::FewerTokens(comparison),
-            Judgement::Higher(comparison) => Self::MoreTokens(comparison),
-            Judgement::HigherWithinTolerance(comparison) => Self::WithinTolerance(comparison),
-            Judgement::HigherPossiblyBeyondTolerance(comparison) => Self::Increased(comparison),
-            Judgement::Straddling(comparison) => Self::Indistinguishable(comparison),
-            Judgement::Unmeasured(reason) => Self::Unmeasured { reason },
-            Judgement::NoRuns => Self::NoRuns,
-        }
     }
 }
 

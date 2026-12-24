@@ -40,60 +40,13 @@ impl fmt::Display for ToolName {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case", tag = "kind")]
-pub enum TranscriptEvent {
-    AssistantText {
-        text: String,
-    },
-    ToolCall {
-        tool: ToolName,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        paths: Vec<String>,
-    },
-    Terminal {
-        ok: bool,
-    },
-}
+#[path = "transcript_types/__type_1_transcriptevent.rs"]
+mod __type_1_transcriptevent;
+pub use self::__type_1_transcriptevent::TranscriptEvent;
 
-/// The directory a run is allowed to touch.
-///
-/// trg invokes third-party runner CLIs as they ship, so it cannot confine their
-/// reads. The boundary exists to report what a run touched outside its
-/// workspace, never to prevent it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WorkspaceBoundary {
-    roots: Vec<PathBuf>,
-}
-
-impl WorkspaceBoundary {
-    pub fn at(root: impl AsRef<Path>) -> Self {
-        let root = root.as_ref();
-        let mut roots = vec![root.to_path_buf()];
-        match std::fs::canonicalize(root) {
-            Ok(canonical) if canonical != root => roots.push(canonical),
-            _ => {}
-        }
-        Self { roots }
-    }
-
-    /// No boundary is known, so nothing can be reported as outside it.
-    pub fn unknown() -> Self {
-        Self { roots: Vec::new() }
-    }
-
-    pub fn contains(&self, candidate: &str) -> bool {
-        if self.roots.is_empty() {
-            return true;
-        }
-        let Some(candidate) = host_path(candidate, home_dir()) else {
-            return false;
-        };
-        self.roots
-            .iter()
-            .any(|root| lexical_resolve(root, &candidate).starts_with(root))
-    }
-}
+#[path = "transcript_types/__type_2_workspaceboundary.rs"]
+mod __type_2_workspaceboundary;
+pub use self::__type_2_workspaceboundary::WorkspaceBoundary;
 
 fn home_dir() -> Option<PathBuf> {
     std::env::var_os("HOME")
@@ -121,117 +74,17 @@ fn host_path(candidate: &str, home: Option<PathBuf>) -> Option<PathBuf> {
     }
 }
 
-/// Where the run that produced a transcript staged its own skill.
-///
-/// `STAGED_SKILL_DIRS` says where a run could stage a skill, not where this one
-/// did, so reading a named path against all of them credits an arm that merely
-/// looked at `skills/` with reaching for a skill it was never given, and the arm
-/// that loses its reading is the control the comparison rests on. The run knows
-/// what it staged, so it records it and each reader judges a path against that.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case", tag = "kind")]
-pub enum StagedSkill {
-    /// A transcript from before a run recorded what it staged, which can only be
-    /// read against every directory a run stages at.
-    #[default]
-    Unrecorded,
-    /// The arm that runs without a skill, so no path it named is this run's.
-    Nothing,
-    At {
-        directory: StagedSkillDir,
-        #[serde(default, skip_serializing_if = "StagedSkillName::is_unrecorded")]
-        name: StagedSkillName,
-        /// The copy staged where the harness discovers skills, read as the same skill.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        native: Option<StagedSkillDir>,
-    },
-}
+#[path = "transcript_types/__type_3_stagedskill.rs"]
+mod __type_3_stagedskill;
+pub use self::__type_3_stagedskill::StagedSkill;
 
-/// What a run recorded about the name of the skill it staged.
-///
-/// A native skill tool call reports the skill it invoked by name, and the name is
-/// the only thing in that call that tells this run's skill from one the harness
-/// carries of its own. A transcript written before the name was recorded cannot
-/// tell them apart, and being unable to say which skill was invoked is not
-/// evidence that the wrong one was, so it keeps the reading it was written under.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case", tag = "kind")]
-pub enum StagedSkillName {
-    #[default]
-    Unrecorded,
-    Known {
-        name: SkillName,
-    },
-}
+#[path = "transcript_types/__type_4_stagedskillname.rs"]
+mod __type_4_stagedskillname;
+pub use self::__type_4_stagedskillname::StagedSkillName;
 
-impl StagedSkillName {
-    pub fn known(name: SkillName) -> Self {
-        Self::Known { name }
-    }
-
-    fn recorded(&self) -> Option<&SkillName> {
-        match self {
-            Self::Unrecorded => None,
-            Self::Known { name } => Some(name),
-        }
-    }
-
-    fn is_unrecorded(&self) -> bool {
-        matches!(self, Self::Unrecorded)
-    }
-}
-
-impl StagedSkill {
-    fn named_by(&self, token: &str) -> bool {
-        match self {
-            Self::Unrecorded => STAGED_SKILL_DIRS.iter().any(|directory| token.contains(directory)),
-            Self::Nothing => false,
-            Self::At { directory, native, .. } => {
-                token.contains(directory.as_str()) || native.as_ref().is_some_and(|dir| token.contains(dir.as_str()))
-            }
-        }
-    }
-
-    /// Is this workspace-relative path inside the skill this run staged?
-    ///
-    /// A transcript from before a run recorded its staging cannot say which
-    /// directory it used, so it answers for all of them: crediting an agent
-    /// with a file the harness may have planted is the error worth avoiding.
-    pub fn planted(&self, relative: &str) -> bool {
-        match self {
-            Self::Unrecorded => STAGED_SKILL_DIRS
-                .iter()
-                .any(|directory| relative.starts_with(directory)),
-            Self::Nothing => false,
-            Self::At { directory, native, .. } => {
-                relative.starts_with(directory.as_str())
-                    || native.as_ref().is_some_and(|dir| relative.starts_with(dir.as_str()))
-            }
-        }
-    }
-
-    fn is_unrecorded(&self) -> bool {
-        matches!(self, Self::Unrecorded)
-    }
-
-    fn stages_nothing(&self) -> bool {
-        matches!(self, Self::Nothing)
-    }
-
-    fn recorded_name(&self) -> Option<&SkillName> {
-        match self {
-            Self::Unrecorded | Self::Nothing => None,
-            Self::At { name, .. } => name.recorded(),
-        }
-    }
-}
-
-/// A path a run named that resolves outside the workspace it was given.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct WorkspaceEscape {
-    pub tool: ToolName,
-    pub path: String,
-}
+#[path = "transcript_types/__type_5_workspaceescape.rs"]
+mod __type_5_workspaceescape;
+pub use self::__type_5_workspaceescape::WorkspaceEscape;
 
 /// Resolves `..` and `.` without touching the filesystem, since an escaping path
 /// may not exist by the time the transcript is read.
@@ -253,256 +106,21 @@ fn lexical_resolve(root: &Path, candidate: &Path) -> PathBuf {
     resolved
 }
 
-/// Whether a harness exposes its tool calls in a form we can parse today.
-///
-/// `Unavailable` is deliberately distinct from "no tools were used": a grader that
-/// depends on tool observation must report itself unsupported rather than silently
-/// pass or fail when the harness cannot be observed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum ToolVisibility {
-    Observed,
-    Unavailable,
-}
+#[path = "transcript_types/__type_6_toolvisibility.rs"]
+mod __type_6_toolvisibility;
+pub use self::__type_6_toolvisibility::ToolVisibility;
 
-impl ToolVisibility {
-    pub fn is_observed(self) -> bool {
-        matches!(self, Self::Observed)
-    }
-}
+#[path = "transcript_types/__type_7_normalizedtranscript.rs"]
+mod __type_7_normalizedtranscript;
+pub use self::__type_7_normalizedtranscript::NormalizedTranscript;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct NormalizedTranscript {
-    pub runner: String,
-    pub tool_visibility: ToolVisibility,
-    pub events: Vec<TranscriptEvent>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub workspace_escapes: Vec<WorkspaceEscape>,
-    #[serde(default, skip_serializing_if = "StagedSkill::is_unrecorded")]
-    pub staged_skill: StagedSkill,
-}
+#[path = "transcript_types/__type_8_skillengagement.rs"]
+mod __type_8_skillengagement;
+pub use self::__type_8_skillengagement::SkillEngagement;
 
-impl NormalizedTranscript {
-    pub fn new(runner: impl Into<String>, tool_visibility: ToolVisibility, events: Vec<TranscriptEvent>) -> Self {
-        Self {
-            runner: runner.into(),
-            tool_visibility,
-            events,
-            workspace_escapes: Vec::new(),
-            staged_skill: StagedSkill::default(),
-        }
-    }
-
-    /// What the run staged, which the transcript carries because grading reads the
-    /// transcript back rather than the run that wrote it.
-    pub fn staged_at(mut self, staged_skill: StagedSkill) -> Self {
-        self.staged_skill = staged_skill;
-        self
-    }
-
-    pub fn escaped_workspace(&self) -> bool {
-        !self.workspace_escapes.is_empty()
-    }
-
-    pub fn unavailable(runner: impl Into<String>) -> Self {
-        Self::new(runner, ToolVisibility::Unavailable, Vec::new())
-    }
-
-    pub fn tool_calls(&self) -> impl Iterator<Item = &ToolName> {
-        self.events.iter().filter_map(|event| match event {
-            TranscriptEvent::ToolCall { tool, .. } => Some(tool),
-            _ => None,
-        })
-    }
-
-    pub fn tool_call_count(&self, name: &str) -> usize {
-        self.tool_calls().filter(|tool| tool.eq_ignore_case(name)).count()
-    }
-
-    /// Every call the run made, paired with the values that call named.
-    ///
-    /// The values are what a harness reported the call being given, not the JSON
-    /// input it was given: the shape of that JSON belongs to one harness, so a
-    /// reader written against its key names would answer nothing on another.
-    pub fn tool_call_inputs(&self) -> impl Iterator<Item = (&ToolName, &[String])> {
-        self.events.iter().filter_map(|event| match event {
-            TranscriptEvent::ToolCall { tool, paths } => Some((tool, paths.as_slice())),
-            _ => None,
-        })
-    }
-
-    pub fn tool_sequence(&self) -> Vec<&ToolName> {
-        self.tool_calls().collect()
-    }
-
-    /// How the run engaged the staged skill, if it can be determined at all.
-    ///
-    /// Two signals are harness-agnostic. A harness may expose a first-class skill
-    /// tool that names the skill it invoked, and any harness that reports tool inputs
-    /// reveals engagement when a call references the path we staged the skill at.
-    ///
-    /// Neither signal is read against what some run could have staged. A harness
-    /// carries skills of its own, so the arm that stages no skill has none to engage
-    /// and a run that invoked one installed on the host reached for a skill that was
-    /// never under test. Reading either as engagement would cost the comparison its
-    /// control arm.
-    pub fn skill_engagement(&self) -> SkillEngagement {
-        if !self.tool_visibility.is_observed() {
-            return SkillEngagement::NotObservable;
-        }
-        for event in &self.events {
-            let TranscriptEvent::ToolCall { tool, paths } = event else {
-                continue;
-            };
-            if tool.eq_ignore_case("Skill") && self.invoked_the_staged_skill(paths) {
-                return SkillEngagement::NativeSkillTool;
-            }
-            if paths.iter().any(|path| self.references_staged_skill(path)) {
-                return SkillEngagement::StagedPathReference;
-            }
-        }
-        SkillEngagement::NotEngaged
-    }
-
-    /// Whether a native skill tool call invoked the skill this run staged.
-    ///
-    /// A harness carries skills of its own, so the call names which one it reached
-    /// for and nothing else in it does. Crediting every such call would score a run
-    /// that used a skill installed on the host as having used the one it was given,
-    /// and would leave a case that stages several skills with no way to ask which
-    /// one the agent picked.
-    ///
-    /// A run that staged no skill has no name to match, and the arm that recorded
-    /// no name cannot say which skill the call invoked, so each keeps the reading it
-    /// already had rather than being turned into a run that engaged nothing.
-    fn invoked_the_staged_skill(&self, named: &[String]) -> bool {
-        let Some(name) = self.staged_skill.recorded_name() else {
-            return !self.staged_skill.stages_nothing();
-        };
-        named
-            .iter()
-            .flat_map(|value| self.tokens_worth_reading(value))
-            .any(|token| name.named_by(&token))
-    }
-
-    /// Whether what the run named is the skill this run staged.
-    ///
-    /// An unannounced case stages under a plain directory name that also appears
-    /// in the harness's own skill install paths, so a path that left the
-    /// workspace is somebody else's skill and never this run's, and a path inside
-    /// the workspace is read against the one directory this run staged at rather
-    /// than against every directory some run could stage at.
-    ///
-    /// A token is still only the text a tool call carried. A transcript does not
-    /// say which directory a command ran in, so a relative path reached after a
-    /// `cd`, or a search pattern quoting the staged directory, reads as a path to
-    /// it. Resolving the text against the workspace root would not tell those
-    /// apart either, since what is missing is where the run stood.
-    fn references_staged_skill(&self, named: &str) -> bool {
-        self.tokens_worth_reading(named)
-            .iter()
-            .any(|token| self.staged_skill.named_by(token))
-    }
-
-    /// The tokens of a named argument that could still be this run's own.
-    ///
-    /// A command-style tool records its whole command line, and one command line
-    /// can name this run's skill and a host one at once, so each token is judged
-    /// on its own. Cutting the escaping paths out of the text instead would let
-    /// one short escape decide the reading of every other call: an escape of `/`
-    /// takes the separator that `STAGED_SKILL_DIRS` is written in out of the
-    /// text, and an escape of `~` leaves the rest of a host skill path behind to
-    /// be counted as this run's.
-    fn tokens_worth_reading(&self, named: &str) -> Vec<String> {
-        if self.left_the_workspace(named) {
-            return Vec::new();
-        }
-        named_tokens(named)
-            .into_iter()
-            .filter(|token| !self.left_the_workspace(token))
-            .collect()
-    }
-
-    fn left_the_workspace(&self, named: &str) -> bool {
-        self.workspace_escapes.iter().any(|escape| escape.path == named)
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum SkillEngagement {
-    NativeSkillTool,
-    StagedPathReference,
-    NotEngaged,
-    NotObservable,
-}
-
-impl SkillEngagement {
-    pub fn describe(self) -> &'static str {
-        match self {
-            Self::NativeSkillTool => "the runner invoked its native skill tool",
-            Self::StagedPathReference => "the transcript references the staged skill directory",
-            Self::NotEngaged => "no skill invocation or staged skill path appears in the transcript",
-            Self::NotObservable => "this runner does not report skill engagement",
-        }
-    }
-
-    pub fn engaged(self) -> Option<bool> {
-        match self {
-            Self::NativeSkillTool | Self::StagedPathReference => Some(true),
-            Self::NotEngaged => Some(false),
-            Self::NotObservable => None,
-        }
-    }
-}
-
-/// The native event vocabulary of a runner's streaming output.
-///
-/// Each variant names only events this repository has verified against the
-/// runner's own output. Tool names stay in each harness's own vocabulary, since
-/// renaming a shell invocation into an Anthropic tool name would assert an
-/// equivalence the harness never claimed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TranscriptFormat {
-    AnthropicStreamJson,
-    CursorStreamJson,
-    CodexThreadJsonl,
-    TrogonaiAgentStreamJson,
-    OpenCodeJson,
-    PiJson,
-}
-
-impl TranscriptFormat {
-    pub fn tool_visibility(self) -> ToolVisibility {
-        match self {
-            Self::AnthropicStreamJson
-            | Self::CursorStreamJson
-            | Self::CodexThreadJsonl
-            | Self::TrogonaiAgentStreamJson
-            | Self::OpenCodeJson
-            | Self::PiJson => ToolVisibility::Observed,
-        }
-    }
-
-    /// Normalizing takes the redacted transcript rather than the runner's raw
-    /// bytes, so `events.json` cannot carry a secret that `transcript.jsonl`
-    /// already had stripped.
-    pub fn normalize(
-        self,
-        runner: &str,
-        stdout: &RedactedTranscript,
-        boundary: &WorkspaceBoundary,
-    ) -> NormalizedTranscript {
-        match self {
-            Self::AnthropicStreamJson => normalize_stream_json(runner, stdout, boundary),
-            Self::CursorStreamJson => normalize_cursor_stream_json(runner, stdout, boundary),
-            Self::CodexThreadJsonl => normalize_codex_thread_jsonl(runner, stdout, boundary),
-            Self::TrogonaiAgentStreamJson => normalize_trogonai_agent_stream_json(runner, stdout, boundary),
-            Self::OpenCodeJson => normalize_opencode_json(runner, stdout, boundary),
-            Self::PiJson => normalize_pi_json(runner, stdout, boundary),
-        }
-    }
-}
+#[path = "transcript_types/__type_9_transcriptformat.rs"]
+mod __type_9_transcriptformat;
+pub use self::__type_9_transcriptformat::TranscriptFormat;
 
 fn terminal_ok_flag(value: &serde_json::Value) -> bool {
     !value.get("is_error").and_then(|v| v.as_bool()).unwrap_or(false)

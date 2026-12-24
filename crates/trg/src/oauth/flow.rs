@@ -65,21 +65,9 @@ impl FlowError {
     }
 }
 
-/// Render a server name for the recovery command so it survives a copy-paste into
-/// a shell. Config keys are arbitrary strings, so a name can carry spaces or shell
-/// metacharacters that would otherwise split it into several arguments.
-pub struct FlowConfig {
-    /// Default 5 minutes. Override for tests.
-    pub callback_timeout: std::time::Duration,
-}
-
-impl Default for FlowConfig {
-    fn default() -> Self {
-        Self {
-            callback_timeout: Duration::from_secs(300),
-        }
-    }
-}
+#[path = "flow_types/__type_1_flowconfig.rs"]
+mod __type_1_flowconfig;
+pub use self::__type_1_flowconfig::FlowConfig;
 
 /// Drives the interactive OAuth flow: loopback redirect, browser launch, and callback handling.
 /// Token exchange uses [`AuthorizationSession::handle_callback`] (rmcp `AuthorizationManager::exchange_code_for_token`).

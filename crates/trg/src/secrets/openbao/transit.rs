@@ -30,17 +30,9 @@ struct SignBody {
     signature_algorithm: Option<&'static str>,
 }
 
-/// What `GET <mount>/keys/<name>` says about the version that signs.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TransitPublicKey {
-    pub key_type: String,
-    pub public_key: String,
-    /// Whether the key may be exported, which lets whoever may read the
-    /// export path take the private half back out.
-    pub exportable: bool,
-    /// Whether the key may be backed up in the clear, with the same effect.
-    pub allow_plaintext_backup: bool,
-}
+#[path = "transit_types/__type_1_transitpublickey.rs"]
+mod __type_1_transitpublickey;
+pub use self::__type_1_transitpublickey::TransitPublicKey;
 
 impl OpenBaoBackend {
     /// The public half of the version of a Transit key that signs, or `None`

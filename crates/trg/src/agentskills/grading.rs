@@ -63,137 +63,25 @@ impl GraderKind {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, clap::ValueEnum)]
-pub enum GraderMode {
-    #[default]
-    Auto,
-    None,
-    Llm,
-    Script,
-}
+#[path = "grading_types/__type_1_gradermode.rs"]
+mod __type_1_gradermode;
+pub use self::__type_1_gradermode::GraderMode;
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
-pub struct GraderInfo {
-    pub kind: GraderKind,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub model: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub command: Option<String>,
-}
+#[path = "grading_types/__type_2_graderinfo.rs"]
+mod __type_2_graderinfo;
+pub use self::__type_2_graderinfo::GraderInfo;
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, JsonSchema)]
-pub struct AssertionGradeResult {
-    #[schemars(length(min = 1))]
-    pub assertion: String,
-    pub passed: bool,
-    pub evidence: String,
-    pub grader: GraderInfo,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub rationale: Option<String>,
-    /// Present when the property cannot be observed on the runner that produced
-    /// the run. Such a result is neither a pass nor a failure, so it is excluded
-    /// from `summary.pass_rate`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub unsupported: Option<String>,
-    /// Present when the grader presupposes the skill, so its `passed` value is
-    /// an indicator to read rather than a score to count. Kept out of
-    /// `summary.pass_rate` in both arms, so the gap between them measures the
-    /// work and not the premise.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub excluded: Option<String>,
-    /// No grader could answer this assertion at all: it deferred to a judge and
-    /// grading ran under `--grader none`, so no judge was consulted. Distinct from
-    /// `unsupported`, which means a grader existed and the harness could not answer
-    /// it, and from `excluded`, which means the author scoped it to the other arm.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ungraded: Option<String>,
-    /// How a panel of judges split, present only when more than one opinion was taken.
-    /// A single opinion has no split to report, and `passed` already carries it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub votes: Option<JudgeVoteTally>,
-    /// How much this result counts toward its case's score, relative to the
-    /// rest of the case. Absent whenever the declaring grader left it
-    /// unweighted, so an undeclared weight cannot be told apart in the
-    /// serialized form from a build that predates weighting at all.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub weight: Option<GraderWeight>,
-}
+#[path = "grading_types/__type_3_assertiongraderesult.rs"]
+mod __type_3_assertiongraderesult;
+pub use self::__type_3_assertiongraderesult::AssertionGradeResult;
 
-/// Which single bucket a result belongs to.
-///
-/// The three markers are independent options, so one result can carry several
-/// at once and anything counting over them has to decide which wins. Deciding
-/// that here, once, is what stops a printed list from naming assertions that
-/// the number printed beside it does not count.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AssertionOutcome {
-    /// Deliberately out of scope for this arm, which settles the result no
-    /// matter what else is true of it: a check nobody was going to score loses
-    /// nothing by also having been unanswerable.
-    Excluded,
-    /// The harness cannot answer this kind of question at all.
-    Unsupported,
-    /// In scope and answerable in principle, but nothing attempted it.
-    Ungraded,
-    /// Counted for or against the skill.
-    Scored,
-}
+#[path = "grading_types/__type_4_assertionoutcome.rs"]
+mod __type_4_assertionoutcome;
+pub use self::__type_4_assertionoutcome::AssertionOutcome;
 
-impl AssertionGradeResult {
-    pub fn is_unsupported(&self) -> bool {
-        self.unsupported.is_some()
-    }
-
-    pub fn is_excluded(&self) -> bool {
-        self.excluded.is_some()
-    }
-
-    pub fn is_ungraded(&self) -> bool {
-        self.ungraded.is_some()
-    }
-
-    pub fn outcome(&self) -> AssertionOutcome {
-        if self.is_excluded() {
-            AssertionOutcome::Excluded
-        } else if self.is_unsupported() {
-            AssertionOutcome::Unsupported
-        } else if self.is_ungraded() {
-            AssertionOutcome::Ungraded
-        } else {
-            AssertionOutcome::Scored
-        }
-    }
-
-    pub fn is_scored(&self) -> bool {
-        self.outcome() == AssertionOutcome::Scored
-    }
-
-    pub fn effective_weight(&self) -> GraderWeight {
-        self.weight.unwrap_or_default()
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, JsonSchema)]
-pub struct GradingSummary {
-    pub passed: usize,
-    pub failed: usize,
-    pub total: usize,
-    #[serde(default)]
-    pub unsupported: usize,
-    #[serde(default)]
-    pub excluded: usize,
-    /// No grader could even attempt these, so they carry no signal either way.
-    #[serde(default)]
-    pub ungraded: usize,
-    /// Over the scored assertions only, so an ungradable property cannot drag a
-    /// skill's score down on a runner that simply cannot be observed. `null` when
-    /// nothing was scored at all, because no assertion answered is not the same
-    /// result as every assertion failed.
-    #[schemars(range(min = 0.0, max = 1.0))]
-    pub pass_rate: Option<f64>,
-}
+#[path = "grading_types/__type_5_gradingsummary.rs"]
+mod __type_5_gradingsummary;
+pub use self::__type_5_gradingsummary::GradingSummary;
 
 /// The assertions the ungraded count counted.
 ///
@@ -207,68 +95,9 @@ fn ungraded_assertion_texts(results: &[AssertionGradeResult]) -> Vec<String> {
         .collect()
 }
 
-/// The single place the grading arithmetic lives, so the writer and both
-/// validators cannot drift from one another.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct GradingCounts {
-    pub passed: usize,
-    pub failed: usize,
-    pub unsupported: usize,
-    pub excluded: usize,
-    pub ungraded: usize,
-    pub total: usize,
-}
-
-impl GradingCounts {
-    pub fn tally(results: &[AssertionGradeResult]) -> Self {
-        let mut passed = 0;
-        let mut unsupported = 0;
-        let mut excluded = 0;
-        let mut ungraded = 0;
-        for result in results {
-            match result.outcome() {
-                AssertionOutcome::Excluded => excluded += 1,
-                AssertionOutcome::Unsupported => unsupported += 1,
-                AssertionOutcome::Ungraded => ungraded += 1,
-                AssertionOutcome::Scored if result.passed => passed += 1,
-                AssertionOutcome::Scored => {}
-            }
-        }
-        let total = results.len();
-        Self {
-            passed,
-            failed: total - passed - unsupported - excluded - ungraded,
-            unsupported,
-            excluded,
-            ungraded,
-            total,
-        }
-    }
-
-    pub fn scored(self) -> usize {
-        self.total - self.unsupported - self.excluded - self.ungraded
-    }
-
-    pub fn pass_rate(self) -> Option<f64> {
-        if self.scored() == 0 {
-            None
-        } else {
-            Some(self.passed as f64 / self.scored() as f64)
-        }
-    }
-
-    pub fn summary(self) -> GradingSummary {
-        GradingSummary {
-            passed: self.passed,
-            failed: self.failed,
-            total: self.total,
-            unsupported: self.unsupported,
-            excluded: self.excluded,
-            ungraded: self.ungraded,
-            pass_rate: self.pass_rate(),
-        }
-    }
-}
+#[path = "grading_types/__type_6_gradingcounts.rs"]
+mod __type_6_gradingcounts;
+pub use self::__type_6_gradingcounts::GradingCounts;
 
 /// A case's own score: the fraction of scored weight it passed, `None` under
 /// the same condition `GradingCounts::pass_rate` reports `None` under, since
@@ -314,143 +143,25 @@ pub fn describe_pass_rate(rate: Option<f64>) -> String {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, JsonSchema)]
-pub struct GradingFile {
-    pub assertion_results: Vec<AssertionGradeResult>,
-    pub summary: GradingSummary,
-}
+#[path = "grading_types/__type_7_gradingfile.rs"]
+mod __type_7_gradingfile;
+pub use self::__type_7_gradingfile::GradingFile;
 
-#[derive(Debug, Clone, Default)]
-pub struct GradeOptions {
-    pub grader: GraderMode,
-    pub grader_provider: JudgeProvider,
-    pub grader_model: Option<String>,
-    pub grader_command: Option<String>,
-    pub grader_votes: JudgeVotes,
-    pub strict: bool,
-}
+#[path = "grading_types/__type_8_gradeoptions.rs"]
+mod __type_8_gradeoptions;
+pub use self::__type_8_gradeoptions::GradeOptions;
 
-#[derive(Debug, Clone, Serialize, JsonSchema)]
-pub struct GradeReport {
-    pub runs_graded: usize,
-    pub assertions_graded: usize,
-    pub passed: usize,
-    pub failed: usize,
-    /// Every assertion no grader could even attempt, mechanical or judge. Sourced
-    /// from the same tally as `unsupported` and `excluded` rather than a separate
-    /// count, so this can never disagree with what the grading files themselves say.
-    pub ungraded: usize,
-    #[serde(default)]
-    pub unsupported: usize,
-    #[serde(default)]
-    pub excluded: usize,
-    #[serde(default)]
-    pub ungraded_assertions: Vec<String>,
-    #[serde(default)]
-    pub run_statuses: GradedRunStatuses,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub judge_independence: Option<JudgeIndependenceWarning>,
-}
+#[path = "grading_types/__type_9_gradereport.rs"]
+mod __type_9_gradereport;
+pub use self::__type_9_gradereport::GradeReport;
 
-/// Set when the judge comes from the same model family as a model that produced the runs it
-/// grades.
-///
-/// A judge tends to rate output from its own family more kindly, so a pass recorded this way
-/// is weaker evidence than one from an unrelated judge. It is a warning rather than a
-/// refusal, since a same-family judge is sometimes the only one available.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
-pub struct JudgeIndependenceWarning {
-    pub family: ModelFamily,
-    pub judge_model: String,
-    /// Each graded run's model in that family, or `<runner> default` for a run that left the
-    /// choice to a harness that only defaults to that family.
-    pub runner_models: Vec<String>,
-}
+#[path = "grading_types/__type_10_judgeindependencewarning.rs"]
+mod __type_10_judgeindependencewarning;
+pub use self::__type_10_judgeindependencewarning::JudgeIndependenceWarning;
 
-impl JudgeIndependenceWarning {
-    fn assess(judge: &JudgeModel, runner: Option<Runner>, runs: &[RunRecord]) -> Option<Self> {
-        let family = ModelFamily::of(judge.as_str())?;
-        let runner_models: std::collections::BTreeSet<String> = runs
-            .iter()
-            .filter(|run| run.started())
-            .filter_map(|run| match &run.runner_model {
-                Some(model) => (ModelFamily::of(model.as_str()) == Some(family)).then(|| model.to_string()),
-                None => runner
-                    .filter(|runner| ModelFamily::of_harness_default(*runner) == Some(family))
-                    .map(|runner| format!("{} default", runner.display_name())),
-            })
-            .collect();
-        (!runner_models.is_empty()).then(|| Self {
-            family,
-            judge_model: judge.as_str().to_string(),
-            runner_models: runner_models.into_iter().collect(),
-        })
-    }
-
-    pub fn describe(&self) -> String {
-        format!(
-            "WARN: judge model '{}' is from the same model family ({}) as the runs it graded ({}); a judge tends to favour its own family, so prefer a --grader-model from another family",
-            self.judge_model,
-            self.family,
-            self.runner_models.join(", ")
-        )
-    }
-}
-
-/// The run statuses behind an assertion tally.
-///
-/// An assertion tally alone cannot separate a skill that failed its checks from
-/// a runner that never produced a workspace to check, and both arrive as
-/// `0/N passed`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct GradedRunStatuses {
-    pub completed: usize,
-    pub failed: usize,
-    pub timed_out: usize,
-    /// Runs stopped for going past a cap on their tool calls or turns. Absent from
-    /// grading files written before runs could be capped.
-    #[serde(default)]
-    pub budget_exhausted: usize,
-    pub skipped: usize,
-    pub unrecognized: usize,
-}
-
-impl GradedRunStatuses {
-    pub fn record(&mut self, status: &str) {
-        match status {
-            "completed" => self.completed += 1,
-            "failed" => self.failed += 1,
-            "timeout" => self.timed_out += 1,
-            "budget_exhausted" => self.budget_exhausted += 1,
-            "skipped" => self.skipped += 1,
-            _ => self.unrecognized += 1,
-        }
-    }
-
-    pub fn not_completed(self) -> usize {
-        self.failed + self.timed_out + self.budget_exhausted + self.skipped + self.unrecognized
-    }
-
-    pub fn describe_not_completed(self) -> Option<String> {
-        let parts: Vec<String> = [
-            (self.failed, "failed"),
-            (self.timed_out, "timed out"),
-            (self.budget_exhausted, "stopped at a run cap"),
-            (self.skipped, "skipped"),
-            (self.unrecognized, "of an unrecognized status"),
-        ]
-        .into_iter()
-        .filter(|(count, _)| *count > 0)
-        .map(|(count, label)| format!("{count} {label}"))
-        .collect();
-
-        if parts.is_empty() {
-            None
-        } else {
-            Some(parts.join(", "))
-        }
-    }
-}
+#[path = "grading_types/__type_11_gradedrunstatuses.rs"]
+mod __type_11_gradedrunstatuses;
+pub use self::__type_11_gradedrunstatuses::GradedRunStatuses;
 
 #[derive(Debug, Clone)]
 struct RunContext {

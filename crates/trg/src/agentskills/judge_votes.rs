@@ -110,38 +110,13 @@ impl FromStr for JudgeVotes {
     }
 }
 
-/// How a panel of judges split on one assertion.
-///
-/// Recorded so a reader can tell an assertion the judge was sure about from one it was
-/// divided on. A divided panel is a statement about the assertion, not about the run: it
-/// says the material admits both readings, which is a prompt to write the assertion more
-/// precisely rather than to go looking at the skill.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct JudgeVoteTally {
-    pub passed: u32,
-    pub failed: u32,
-}
+#[path = "judge_votes_types/__type_1_judgevotetally.rs"]
+mod __type_1_judgevotetally;
+pub use self::__type_1_judgevotetally::JudgeVoteTally;
 
-impl JudgeVoteTally {
-    pub fn total(self) -> u32 {
-        self.passed + self.failed
-    }
-
-    pub fn majority_passed(self) -> bool {
-        self.passed > self.failed
-    }
-
-    pub fn is_unanimous(self) -> bool {
-        self.passed == 0 || self.failed == 0
-    }
-}
-
-/// What a panel decided, and the opinion that speaks for it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct JudgePanelVerdict<T> {
-    pub opinion: T,
-    pub tally: JudgeVoteTally,
-}
+#[path = "judge_votes_types/__type_2_judgepanelverdict.rs"]
+mod __type_2_judgepanelverdict;
+pub use self::__type_2_judgepanelverdict::JudgePanelVerdict;
 
 /// Fold the opinions taken on one assertion into the answer the majority gave.
 ///

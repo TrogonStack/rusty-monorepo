@@ -1,0 +1,10 @@
+#[allow(unused_imports, reason = "the extracted type may refer to sibling items")]
+use super::*;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, clap::ValueEnum, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FeedbackSeverity {
+    Info,
+    Warning,
+    Blocker,
+}

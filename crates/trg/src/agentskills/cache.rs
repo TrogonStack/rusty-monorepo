@@ -31,206 +31,33 @@ impl CacheKey {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FixtureHash(String);
+#[path = "cache_types/__type_1_fixturehash.rs"]
+mod __type_1_fixturehash;
+pub use self::__type_1_fixturehash::FixtureHash;
 
-impl FixtureHash {
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
+#[path = "cache_types/__type_2_runnerversion.rs"]
+mod __type_2_runnerversion;
+pub use self::__type_2_runnerversion::RunnerVersion;
 
-    pub fn empty() -> Self {
-        Self(sha256_digest(""))
-    }
-}
+#[path = "cache_types/__type_3_cachekeyinput.rs"]
+mod __type_3_cachekeyinput;
+pub use self::__type_3_cachekeyinput::CacheKeyInput;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RunnerVersion(String);
+#[path = "cache_types/__type_4_reusekeyinput.rs"]
+mod __type_4_reusekeyinput;
+pub use self::__type_4_reusekeyinput::ReuseKeyInput;
 
-impl RunnerVersion {
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
+#[path = "cache_types/__type_5_runcacheinfo.rs"]
+mod __type_5_runcacheinfo;
+pub use self::__type_5_runcacheinfo::RunCacheInfo;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CacheKeyInput {
-    pub eval_case_id: String,
-    pub skill_hash: String,
-    pub evals_hash: String,
-    pub fixture_hash: String,
-    /// The resolved mock set's content hash, for a case that declares mcp mocks.
-    ///
-    /// `evals_hash` only covers mock content by accident, and only for a suite authored
-    /// as case directories: `canonical_directory_hash` walks every file under a case
-    /// directory, mocks included, but a manifest-authored suite's hash is the manifest
-    /// bytes alone, and suite-level mocks under `evals/mocks/` sit outside any case
-    /// directory either way. `None` for a case with no mocks rather than the empty
-    /// set's hash, mirroring `scaffold_hash`: a case that declares none must serialize
-    /// exactly as it did before this field existed, or every entry already on disk is
-    /// evicted for nothing.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mock_hash: Option<String>,
-    pub model_config: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub runner_model: Option<String>,
-    pub runner_kind: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub runner_version: Option<String>,
-    pub scenario: ScenarioKind,
-    /// Which draw of this cell the run is.
-    ///
-    /// `--attempts` asks for the same cell more than once precisely because one run of a
-    /// non-deterministic agent says little about it. Without this the second draw is
-    /// served the first one's artifacts, and the spread the benchmark reports across
-    /// attempts is zero by construction rather than by measurement.
-    pub attempt: u32,
-    pub prompt_contract_version: String,
-    /// What the run was allowed to see of this machine and of the live skill tree.
-    ///
-    /// Both decide what the harness could read while it worked, so a completed run
-    /// answers only for the pair it ran under. Serving it to another pair would
-    /// report a policy the run never ran with.
-    #[serde(default)]
-    pub environment: EnvironmentPolicy,
-    /// What the run's harness was allowed to do without being asked.
-    ///
-    /// A grant decides what the harness could actually carry out, so a run answers only
-    /// for the grant it ran under. Serving a workspace-write run to an invocation that
-    /// asked for an unrestricted one would report a grant the run never had, which is the
-    /// reproducibility the grant exists to provide reported away by the cache.
-    #[serde(default)]
-    pub permission: PermissionGrant,
-    /// The tool grant the run's harness was actually given, once the operator's
-    /// ceiling and the case's own declaration are combined.
-    ///
-    /// A different grant can permit a different set of tool calls, so a run answers
-    /// only for the grant it ran under; serving it to a request under another grant
-    /// would report tool access the run never had.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tool_grant: Option<ToolGrant>,
-    #[serde(default)]
-    pub skill_staging: SkillStaging,
-    /// What the case's workspace scaffold said, for a case that declares one.
-    ///
-    /// The script decides the directory the run worked in, and `skill_hash` is the digest of
-    /// `SKILL.md` alone, so nothing else here would notice the script being edited. A case
-    /// that declares no scaffold serializes as it always did, which leaves entries written
-    /// before this field readable.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub scaffold_hash: Option<String>,
-    /// What the case's companion skills held, for a case that declares any.
-    ///
-    /// The distractors decide what the run had to choose between, and nothing else here
-    /// notices one of them changing: `evals_hash` covers the bytes that name the path and
-    /// `skill_hash` is the digest of the skill under test. A case that declares none
-    /// serializes as it always did, which leaves entries written before this field readable.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub companion_hash: Option<String>,
-    /// What the run was allowed to spend in tool calls and turns.
-    ///
-    /// A cap decides whether a run was stopped as `budget_exhausted` or allowed to
-    /// finish, so a run answers only for the caps it ran under. An unbounded run
-    /// serializes as it did before this field existed, which keeps entries already on
-    /// disk readable.
-    #[serde(default, skip_serializing_if = "RunCaps::is_unbounded")]
-    pub caps: RunCaps,
-}
+#[path = "cache_types/__type_6_cachepointer.rs"]
+mod __type_6_cachepointer;
+pub use self::__type_6_cachepointer::CachePointer;
 
-/// What a completed run has to match to be served to a run that asked for any completed
-/// one.
-///
-/// `--reuse-completed` deliberately forgets the model config, the runner, and the version
-/// of it a run was produced with, because an operator iterating on a skill wants each case
-/// answered once. It cannot forget the scenario, and it cannot forget which draw of the
-/// cell it is looking at. Two arms of the same case differ in nothing else, so serving one
-/// arm's run to the other compares a run against itself and reports a delta of zero for a
-/// skill that was never exercised; two attempts of one arm differ in nothing at all, and
-/// the point of asking for a second one is to get a second sample rather than a copy.
-///
-/// It cannot forget the scaffold either, for the same reason it cannot forget the fixtures:
-/// both decide what was in the directory the run worked in, and a run answers only for the
-/// directory it was handed. Nor the companion skills, which are in that directory too and
-/// are the very thing an unannounced case asks the run to choose between.
-///
-/// Nor the tool grant, for the same reason again. What a run could reach decides what it
-/// could do, so serving a run made under one grant to a request made under another answers
-/// a question nobody asked, and does it invisibly: the report would attribute the reused
-/// run the grant of the request rather than the grant it actually ran with.
-///
-/// Nor the run caps. A run that made forty tool calls under no cap completed; the same run
-/// under a cap of five would have been stopped and recorded as `budget_exhausted`, which
-/// is the very outcome the cap was asked for.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ReuseKeyInput {
-    pub eval_case_id: String,
-    pub skill_hash: String,
-    pub evals_hash: String,
-    pub fixture_hash: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mock_hash: Option<String>,
-    pub scenario: ScenarioKind,
-    pub attempt: u32,
-    #[serde(default)]
-    pub scaffold_hash: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub companion_hash: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tool_grant: Option<ToolGrant>,
-    #[serde(default, skip_serializing_if = "RunCaps::is_unbounded")]
-    pub caps: RunCaps,
-}
-
-impl ReuseKeyInput {
-    pub fn of(key_input: &CacheKeyInput) -> Self {
-        Self {
-            eval_case_id: key_input.eval_case_id.clone(),
-            skill_hash: key_input.skill_hash.clone(),
-            evals_hash: key_input.evals_hash.clone(),
-            mock_hash: key_input.mock_hash.clone(),
-            fixture_hash: key_input.fixture_hash.clone(),
-            scenario: key_input.scenario,
-            attempt: key_input.attempt,
-            scaffold_hash: key_input.scaffold_hash.clone(),
-            companion_hash: key_input.companion_hash.clone(),
-            tool_grant: key_input.tool_grant.clone(),
-            caps: key_input.caps,
-        }
-    }
-
-    /// The directory this run's reuse pointer lives in.
-    ///
-    /// One slot per case, scenario and attempt. A single slot per case would let each arm
-    /// evict the other's pointer, so a comparison would re-execute every run it was told
-    /// to reuse.
-    fn slot(&self, out_dir: &Path) -> PathBuf {
-        cache_root(out_dir)
-            .join(REUSE_DIR)
-            .join(sanitize_dir_name(&self.eval_case_id))
-            .join(self.scenario.as_str())
-            .join(format!("attempt-{}", self.attempt))
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct RunCacheInfo {
-    pub hit: bool,
-    pub source_run_id: String,
-    pub key: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CachePointer {
-    pub report_dir: String,
-    pub run_id: String,
-    pub key_input: CacheKeyInput,
-}
-
-#[derive(Debug, Clone, Copy, Default)]
-pub struct CacheOptions {
-    pub enabled: bool,
-    pub reuse_completed: bool,
-}
+#[path = "cache_types/__type_7_cacheoptions.rs"]
+mod __type_7_cacheoptions;
+pub use self::__type_7_cacheoptions::CacheOptions;
 
 pub fn compute_fixture_hash(skill_path: &Path, eval_dir: &EvalDirName, eval_id: &str) -> io::Result<FixtureHash> {
     let fixtures_dir = skill_path.join(eval_dir.as_str()).join(eval_id).join("fixtures");
@@ -455,28 +282,9 @@ pub fn apply_cache_hit(
     Ok(restored)
 }
 
-/// How much a cache hit copied into the run reusing it, so the cost of a hit is visible
-/// next to the cost of executing the run it replaced.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct RestoredArtifacts {
-    files: u64,
-    bytes: u64,
-}
-
-impl RestoredArtifacts {
-    pub fn files(&self) -> u64 {
-        self.files
-    }
-
-    pub fn bytes(&self) -> u64 {
-        self.bytes
-    }
-
-    fn add_file(&mut self, bytes: u64) {
-        self.files += 1;
-        self.bytes += bytes;
-    }
-}
+#[path = "cache_types/__type_8_restoredartifacts.rs"]
+mod __type_8_restoredartifacts;
+pub use self::__type_8_restoredartifacts::RestoredArtifacts;
 
 fn load_source_run(source_report: &Path, run_id: &str) -> io::Result<RunRecord> {
     let content = fs::read_to_string(source_report.join("report.json"))?;

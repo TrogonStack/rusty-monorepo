@@ -34,39 +34,9 @@ pub enum ExecCommands {
     List(ExecListArgs),
 }
 
-#[derive(Args)]
-pub struct ExecArgs {
-    /// The `[exec.<name>]` entry to launch
-    #[arg(long)]
-    pub name: String,
-
-    /// A one-off KEY=VALUE override, applied after the entry's own `env`.
-    ///
-    /// For a literal like `DEBUG=1`, never a secret: this lands in argv and
-    /// shell history like any other flag. A secret belongs in the entry's
-    /// `env` table, named the way its backend addresses secrets and resolved
-    /// the same way `trg secret get` reads one.
-    #[arg(long = "env", value_name = "KEY=VALUE", value_parser = parse_env_pair)]
-    pub env: Vec<(String, String)>,
-
-    /// Remove an inherited variable before the entry's own `env` is applied
-    #[arg(long = "unset", value_name = "KEY")]
-    pub unset: Vec<String>,
-
-    /// Output format. Only ever rendered on failure to start the command:
-    /// success replaces this process, so there is nothing left to render.
-    #[arg(long, value_enum, default_value_t = OutputFormat::Text)]
-    pub output_format: OutputFormat,
-
-    /// Everything after `--` is appended after the entry's own `args` and
-    /// handed to the launched command untouched. The `--` is what lets clap
-    /// tell a typo in one of `trg exec`'s own flags (`--evn` for `--env`)
-    /// apart from a flag meant for the launched command: without it, both
-    /// look like the same kind of unrecognized token, and a typo would
-    /// silently become a literal argument to the child instead of failing.
-    #[arg(last = true)]
-    pub extra_args: Vec<String>,
-}
+#[path = "exec_types/__type_1_execargs.rs"]
+mod __type_1_execargs;
+pub use self::__type_1_execargs::ExecArgs;
 
 fn parse_env_pair(raw: &str) -> Result<(String, String), String> {
     let (key, value) = raw
@@ -78,12 +48,9 @@ fn parse_env_pair(raw: &str) -> Result<(String, String), String> {
     Ok((key.to_string(), value.to_string()))
 }
 
-#[derive(Args)]
-pub struct ExecListArgs {
-    /// Output format.
-    #[arg(long, value_enum, default_value_t = OutputFormat::Text)]
-    pub output_format: OutputFormat,
-}
+#[path = "exec_types/__type_2_execlistargs.rs"]
+mod __type_2_execlistargs;
+pub use self::__type_2_execlistargs::ExecListArgs;
 
 /// `trg exec list` — a plain config read, no secrets backend involved: the
 /// names are declared in the clear, only the values behind an entry's `env`
@@ -182,65 +149,9 @@ fn merge_env(
     out
 }
 
-/// A command ready to replace this process, built while the root span was
-/// current so its environment carries that span as the parent.
-///
-/// The replacement happens outside the root span on purpose: the span only
-/// exports once it ends, and nothing runs in this process after a
-/// successful `exec(2)` to end it.
-pub struct PreparedLaunch {
-    command: String,
-    args: Vec<String>,
-    env: HashMap<String, String>,
-    output_format: OutputFormat,
-}
-
-impl PreparedLaunch {
-    /// The trace context is injected into `env` directly rather than
-    /// through `propagation::inject_std_command`, since the launched
-    /// `Command` clears its environment and the carrier pairs must survive
-    /// that.
-    fn new(command: String, args: Vec<String>, mut env: HashMap<String, String>, output_format: OutputFormat) -> Self {
-        env.extend(propagation::carrier_pairs());
-        Self {
-            command,
-            args,
-            env,
-            output_format,
-        }
-    }
-
-    /// Ends `telemetry`, then replaces this process with the command, never
-    /// returning on success. On failure, reports why and returns the exit
-    /// code to leave with.
-    pub fn exec(self, telemetry: Telemetry) -> ExitCode {
-        self.exec_with(telemetry, |command| command.exec())
-    }
-
-    /// `env_clear` before `envs` is not optional: `merge_env`'s output
-    /// already includes everything this process inherited that was worth
-    /// keeping, so starting `Command` from its own default
-    /// inherit-everything and layering `env` on top would mean an `unset`
-    /// var reappeared underneath it instead of staying gone.
-    fn exec_with(
-        self,
-        telemetry: Telemetry,
-        replace: impl FnOnce(&mut std::process::Command) -> std::io::Error,
-    ) -> ExitCode {
-        telemetry.end_before_exec();
-        let message = self.replace_with(replace);
-        report_failure(&message, self.output_format)
-    }
-
-    /// Returns only when `replace` failed, with a message naming the command
-    /// and never its environment, which holds the entry's resolved secrets.
-    fn replace_with(&self, replace: impl FnOnce(&mut std::process::Command) -> std::io::Error) -> String {
-        let mut command = std::process::Command::new(&self.command);
-        command.args(&self.args).env_clear().envs(&self.env);
-        let err = replace(&mut command);
-        format!("could not start `{}`: {err}", self.command)
-    }
-}
+#[path = "exec_types/__type_3_preparedlaunch.rs"]
+mod __type_3_preparedlaunch;
+pub use self::__type_3_preparedlaunch::PreparedLaunch;
 
 #[cfg_attr(
     dylint_lib = "trogon_dylint_lints",

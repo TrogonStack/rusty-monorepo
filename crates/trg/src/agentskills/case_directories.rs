@@ -19,12 +19,9 @@ pub enum EvalSource {
     CaseDirectories { root: PathBuf },
 }
 
-#[derive(Debug, Clone)]
-pub struct CompiledSuite {
-    pub suite: EvalSuite,
-    pub source: EvalSource,
-    pub hash: String,
-}
+#[path = "case_directories_types/__type_1_compiledsuite.rs"]
+mod __type_1_compiledsuite;
+pub use self::__type_1_compiledsuite::CompiledSuite;
 
 /// Loads and compiles a skill's eval suite, from whichever layout it is authored in.
 ///

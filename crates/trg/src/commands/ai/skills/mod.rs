@@ -38,26 +38,9 @@ impl SkillsCommands {
     }
 }
 
-#[derive(Args)]
-#[group(required = true, multiple = false)]
-pub struct SkillLocation {
-    #[arg(long, help = "Path to the skill directory")]
-    skill_dir: Option<PathBuf>,
-
-    #[arg(long, help = "Path to the SKILL.md file")]
-    skill_file: Option<PathBuf>,
-}
-
-impl SkillLocation {
-    pub fn resolve(&self) -> PathBuf {
-        let path = self
-            .skill_dir
-            .as_deref()
-            .or(self.skill_file.as_deref())
-            .expect("clap requires one of --skill-dir and --skill-file");
-        resolve_skill_path(path)
-    }
-}
+#[path = "mod_types/__type_1_skilllocation.rs"]
+mod __type_1_skilllocation;
+pub use self::__type_1_skilllocation::SkillLocation;
 
 #[derive(Args)]
 #[group(required = true, multiple = true)]
@@ -69,52 +52,9 @@ struct SkillLocationFlags {
     skill_file: Vec<PathBuf>,
 }
 
-/// Skills named by `--skill-dir` and `--skill-file`, in command-line order.
-pub struct SkillLocations {
-    ordered: Vec<PathBuf>,
-}
-
-impl SkillLocations {
-    pub fn new(ordered: Vec<PathBuf>) -> Self {
-        Self { ordered }
-    }
-
-    pub fn iter(&self) -> impl Iterator<Item = &Path> {
-        self.ordered.iter().map(PathBuf::as_path)
-    }
-}
-
-impl FromArgMatches for SkillLocations {
-    fn from_arg_matches(matches: &ArgMatches) -> Result<Self, clap::Error> {
-        let mut indexed: Vec<(usize, PathBuf)> = Vec::new();
-        for id in ["skill_dir", "skill_file"] {
-            if let (Some(indices), Some(values)) = (matches.indices_of(id), matches.get_many::<PathBuf>(id)) {
-                indexed.extend(indices.zip(values.cloned()));
-            }
-        }
-        indexed.sort_by_key(|(index, _)| *index);
-        Ok(Self::new(indexed.into_iter().map(|(_, path)| path).collect()))
-    }
-
-    fn update_from_arg_matches(&mut self, matches: &ArgMatches) -> Result<(), clap::Error> {
-        *self = Self::from_arg_matches(matches)?;
-        Ok(())
-    }
-}
-
-impl Args for SkillLocations {
-    fn augment_args(cmd: clap::Command) -> clap::Command {
-        SkillLocationFlags::augment_args(cmd)
-    }
-
-    fn augment_args_for_update(cmd: clap::Command) -> clap::Command {
-        SkillLocationFlags::augment_args_for_update(cmd)
-    }
-
-    fn group_id() -> Option<clap::Id> {
-        SkillLocationFlags::group_id()
-    }
-}
+#[path = "mod_types/__type_2_skilllocations.rs"]
+mod __type_2_skilllocations;
+pub use self::__type_2_skilllocations::SkillLocations;
 
 pub fn resolve_skill_path(path: &Path) -> PathBuf {
     let is_skill_md = matches!(path.file_name().and_then(|n| n.to_str()), Some("SKILL.md" | "skill.md"));

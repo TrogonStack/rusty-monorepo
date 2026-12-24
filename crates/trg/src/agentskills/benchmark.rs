@@ -29,148 +29,57 @@ pub enum FailedRunsMode {
     Zero,
 }
 
-#[derive(Debug, Clone, Default)]
-pub struct BenchmarkOptions {
-    pub failed_runs: FailedRunsMode,
-    pub allow_eval_suite_drift: bool,
-    pub previous_report_dir: Option<PathBuf>,
-    pub headroom_threshold: HeadroomThreshold,
-}
+#[path = "benchmark_types/__type_1_benchmarkoptions.rs"]
+mod __type_1_benchmarkoptions;
+pub use self::__type_1_benchmarkoptions::BenchmarkOptions;
 
-#[derive(Debug, Clone, Serialize, JsonSchema)]
-#[schemars(title = "trg skills eval benchmark")]
-pub struct BenchmarkDocument {
-    pub report_id: String,
-    pub generated_at: String,
-    pub failed_runs_mode: FailedRunsMode,
-    pub scenarios: BTreeMap<String, ScenarioBenchmark>,
-    pub deltas: ScenarioDeltas,
-    /// The same scenario stats and deltas, narrowed to each split, so a train gain and a
-    /// flat test result sit side by side with the overall numbers above rather than
-    /// requiring a second run of this command per split.
-    pub by_split: BTreeMap<EvalSplit, SplitBenchmark>,
-    /// Set when the with_skill arm's assertion pass rate has cleared its headroom
-    /// threshold overall, so a change to the skill has no room left to show up in.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub headroom: Option<HeadroomWarning>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub iteration_comparison: Option<IterationComparison>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub by_eval_scenario: Vec<EvalScenarioAttemptRow>,
-    pub iteration_summary: IterationSummary,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub warnings: Vec<EvalSuiteDriftWarning>,
-}
+#[path = "benchmark_types/__type_2_benchmarkdocument.rs"]
+mod __type_2_benchmarkdocument;
+pub use self::__type_2_benchmarkdocument::BenchmarkDocument;
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-pub struct EvalScenarioAttemptRow {
-    pub eval_case_id: String,
-    pub scenario_id: String,
-    pub attempt_count: u32,
-    pub pass_rate: AttemptPassRateStats,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub flaky_assertions: Vec<String>,
-}
+#[path = "benchmark_types/__type_3_evalscenarioattemptrow.rs"]
+mod __type_3_evalscenarioattemptrow;
+pub use self::__type_3_evalscenarioattemptrow::EvalScenarioAttemptRow;
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-pub struct AttemptPassRateStats {
-    pub mean: f64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub variance: Option<f64>,
-    pub min: f64,
-    pub max: f64,
-}
+#[path = "benchmark_types/__type_4_attemptpassratestats.rs"]
+mod __type_4_attemptpassratestats;
+pub use self::__type_4_attemptpassratestats::AttemptPassRateStats;
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default, JsonSchema)]
-pub struct IterationSummary {
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub always_pass: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub always_fail: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub helped_by_skill: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub flaky_assertions: Vec<FlakyAssertionRecord>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub timing_outliers: Vec<MetricOutlier>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub token_outliers: Vec<MetricOutlier>,
-}
+#[path = "benchmark_types/__type_5_iterationsummary.rs"]
+mod __type_5_iterationsummary;
+pub use self::__type_5_iterationsummary::IterationSummary;
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-pub struct MetricOutlier {
-    pub run_id: String,
-    pub eval_case_id: String,
-    pub scenario_id: String,
-    pub attempt: u32,
-    pub value: u64,
-    pub median: f64,
-    pub mad: f64,
-}
+#[path = "benchmark_types/__type_6_metricoutlier.rs"]
+mod __type_6_metricoutlier;
+pub use self::__type_6_metricoutlier::MetricOutlier;
 
-#[derive(Debug, Clone, Serialize, JsonSchema)]
-pub struct ScenarioBenchmark {
-    pub completed: CompletedBucket,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub failed: Option<RunBucketSummary>,
-    pub skipped: SkippedBucket,
-}
+#[path = "benchmark_types/__type_7_scenariobenchmark.rs"]
+mod __type_7_scenariobenchmark;
+pub use self::__type_7_scenariobenchmark::ScenarioBenchmark;
 
-#[derive(Debug, Clone, Serialize, JsonSchema)]
-pub struct CompletedBucket {
-    pub run_count: usize,
-    pub assertions: PassFailSummary,
-    pub runs: PassFailSummary,
-    pub duration_ms: DurationStats,
-    pub tokens: TokenStats,
-    pub missing_grading: usize,
-    pub missing_timing: usize,
-}
+#[path = "benchmark_types/__type_8_completedbucket.rs"]
+mod __type_8_completedbucket;
+pub use self::__type_8_completedbucket::CompletedBucket;
 
-#[derive(Debug, Clone, Serialize, JsonSchema)]
-pub struct RunBucketSummary {
-    pub run_count: usize,
-    pub duration_ms: DurationStats,
-    pub tokens: TokenStats,
-    pub missing_timing: usize,
-}
+#[path = "benchmark_types/__type_9_runbucketsummary.rs"]
+mod __type_9_runbucketsummary;
+pub use self::__type_9_runbucketsummary::RunBucketSummary;
 
-#[derive(Debug, Clone, Serialize, JsonSchema)]
-pub struct SkippedBucket {
-    pub run_count: usize,
-}
+#[path = "benchmark_types/__type_10_skippedbucket.rs"]
+mod __type_10_skippedbucket;
+pub use self::__type_10_skippedbucket::SkippedBucket;
 
-#[derive(Debug, Clone, Serialize, Default, JsonSchema)]
-pub struct PassFailSummary {
-    pub passed: usize,
-    pub failed: usize,
-    pub total: usize,
-    pub pass_rate: f64,
-}
+#[path = "benchmark_types/__type_11_passfailsummary.rs"]
+mod __type_11_passfailsummary;
+pub use self::__type_11_passfailsummary::PassFailSummary;
 
-#[derive(Debug, Clone, Serialize, Default, JsonSchema)]
-pub struct DurationStats {
-    pub mean: f64,
-    pub p50: u64,
-    pub p95: u64,
-    pub total: u64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub stddev: Option<f64>,
-    /// Present once the draws clear `SampleFloor::dispersion()`; a group any smaller has
-    /// nothing to measure its own spread against.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub median: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub mad: Option<f64>,
-}
+#[path = "benchmark_types/__type_12_durationstats.rs"]
+mod __type_12_durationstats;
+pub use self::__type_12_durationstats::DurationStats;
 
-#[derive(Debug, Clone, Default)]
-pub struct TokenStats {
-    pub total: Option<u64>,
-    pub input: Option<u64>,
-    pub output: Option<u64>,
-    pub cost: Option<BucketCost>,
-}
+#[path = "benchmark_types/__type_13_tokenstats.rs"]
+mod __type_13_tokenstats;
+pub use self::__type_13_tokenstats::TokenStats;
 
 /// The shape a bucket's tokens are written in, which is the shape every earlier release
 /// still reads. `cost_usd` was that release's whole vocabulary for cost, and it was read
@@ -205,142 +114,29 @@ impl<'a> From<&'a TokenStats> for SerializedTokenStats<'a> {
     }
 }
 
-impl Serialize for TokenStats {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
-        SerializedTokenStats::from(self).serialize(serializer)
-    }
-}
+#[path = "benchmark_types/__type_14_bucketcost.rs"]
+mod __type_14_bucketcost;
+pub use self::__type_14_bucketcost::BucketCost;
 
-impl JsonSchema for TokenStats {
-    fn schema_name() -> std::borrow::Cow<'static, str> {
-        "TokenStats".into()
-    }
+#[path = "benchmark_types/__type_15_scenariodeltas.rs"]
+mod __type_15_scenariodeltas;
+pub use self::__type_15_scenariodeltas::ScenarioDeltas;
 
-    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        SerializedTokenStats::json_schema(generator)
-    }
-}
+#[path = "benchmark_types/__type_16_scenariodelta.rs"]
+mod __type_16_scenariodelta;
+pub use self::__type_16_scenariodelta::ScenarioDelta;
 
-/// What the runs behind one bucket cost, or why nobody can say.
-///
-/// A plain total said nothing about how much of its bucket it covered, so a bucket of ten
-/// runs where one carried a price published that one run's price as the bucket's cost.
-/// Saying which of the two a total is what makes it readable at all.
-#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum BucketCost {
-    /// Every run in this bucket carried a price, so this total is the bucket's cost.
-    Whole {
-        #[schemars(range(min = 0.0))]
-        usd: f64,
-    },
-    /// Only some of the bucket's runs carried a price. `runs` is how many, so nobody
-    /// reads the total as the whole bucket's.
-    Partial {
-        #[schemars(range(min = 0.0))]
-        usd: f64,
-        runs: usize,
-    },
-    /// At least one run here came from a harness that prices nothing, so this bucket has
-    /// no total at all rather than a total that quietly leaves those runs out.
-    Unpriced { harness: String },
-}
+#[path = "benchmark_types/__type_17_armobservations.rs"]
+mod __type_17_armobservations;
+pub use self::__type_17_armobservations::ArmObservations;
 
-impl BucketCost {
-    /// The bucket's own cost, which only a total covering every one of its runs is.
-    pub fn whole_bucket_usd(&self) -> Option<f64> {
-        match self {
-            Self::Whole { usd } => Some(*usd),
-            Self::Partial { .. } | Self::Unpriced { .. } => None,
-        }
-    }
-}
+#[path = "benchmark_types/__type_18_splitbenchmark.rs"]
+mod __type_18_splitbenchmark;
+pub use self::__type_18_splitbenchmark::SplitBenchmark;
 
-#[derive(Debug, Clone, Serialize, Default, JsonSchema)]
-pub struct ScenarioDeltas {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub with_skill_vs_without_skill: Option<ScenarioDelta>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub with_skill_vs_old_skill: Option<ScenarioDelta>,
-}
-
-/// A subtraction between two arms, with what stood behind each side of it.
-///
-/// Three draws is the default depth of a cell, and a scenario pools several cells
-/// together, so the runs behind an arm are rarely the twelve or twenty a reader might
-/// assume a benchmark implies. A delta without `left`/`right` published next to it asks
-/// the reader to trust a rounding of two small, unlabeled counts as if it were a finding.
-#[derive(Debug, Clone, Serialize, JsonSchema)]
-pub struct ScenarioDelta {
-    pub assertion_pass_rate: f64,
-    /// The 95% interval the draws behind both arms leave around `assertion_pass_rate`.
-    /// An interval that contains zero means these arms have not been told apart, however
-    /// large the subtraction above it looks.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub assertion_pass_rate_interval: Option<Interval>,
-    pub run_pass_rate: f64,
-    /// The 95% interval around `run_pass_rate`, read the same way.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub run_pass_rate_interval: Option<Interval>,
-    pub duration_ms_mean: f64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub tokens_total: Option<i64>,
-    /// Published only when both arms priced every run behind them, because a difference
-    /// between two totals that cover different numbers of runs is not a cost difference.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub cost_usd: Option<f64>,
-    /// How much longer a left run takes than a right run, in milliseconds, with its 95%
-    /// interval. Absent until both arms have at least four timed runs.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub duration_ms_shift: Option<Shift>,
-    /// The same per-run shift in USD, published only when both arms priced every run, for
-    /// the reason `cost_usd` is.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub cost_usd_per_run_shift: Option<Shift>,
-    /// How many more input tokens a left run reads than a right run, under the same floor.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub input_tokens_per_run_shift: Option<Shift>,
-    /// How many more tokens in all a left run spends than a right run, under the same floor.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub total_tokens_per_run_shift: Option<Shift>,
-    pub left: ArmObservations,
-    pub right: ArmObservations,
-}
-
-/// What one side of a `ScenarioDelta` drew.
-///
-/// `runs` is always available and always means something, so it is always published.
-/// A spread is not: duration is the only metric here still carrying its raw per-run
-/// values at the point a delta is built, so it is the only one that can honestly offer
-/// one, and only once the arm clears the floor `Dispersion` needs to describe itself.
-/// Pass rates and cost are already pooled sums by then, with no per-draw distribution
-/// left to measure.
-#[derive(Debug, Clone, Copy, Serialize, JsonSchema)]
-pub struct ArmObservations {
-    pub runs: usize,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub duration_median_ms: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub duration_mad_ms: Option<f64>,
-}
-
-#[derive(Debug, Clone, Serialize, JsonSchema)]
-pub struct SplitBenchmark {
-    pub scenarios: BTreeMap<String, ScenarioBenchmark>,
-    pub deltas: ScenarioDeltas,
-    /// Set when this split's with_skill assertion pass rate has cleared its headroom
-    /// threshold, which matters most on the test split: the keep-or-revert verdict can
-    /// never read `improved` there once it has.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub headroom: Option<HeadroomWarning>,
-}
-
-#[derive(Debug, Clone, Serialize, JsonSchema)]
-pub struct IterationComparison {
-    pub current_iteration_id: String,
-    pub previous_iteration_id: String,
-    pub by_scenario: BTreeMap<String, ScenarioDelta>,
-}
+#[path = "benchmark_types/__type_19_iterationcomparison.rs"]
+mod __type_19_iterationcomparison;
+pub use self::__type_19_iterationcomparison::IterationComparison;
 
 #[derive(Debug, Clone, Deserialize)]
 struct ReportForBenchmark {

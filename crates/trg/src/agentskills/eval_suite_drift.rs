@@ -18,34 +18,13 @@ pub struct ReportDriftSnapshot {
     pub declared_eval_case_ids: BTreeSet<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct EvalSuiteDriftReport {
-    pub current_hash: String,
-    pub previous_hash: String,
-    pub added_eval_ids: Vec<String>,
-    pub removed_eval_ids: Vec<String>,
-}
+#[path = "eval_suite_drift_types/__type_1_evalsuitedriftreport.rs"]
+mod __type_1_evalsuitedriftreport;
+pub use self::__type_1_evalsuitedriftreport::EvalSuiteDriftReport;
 
-#[derive(Debug, Clone, Serialize, PartialEq, Eq, JsonSchema)]
-pub struct EvalSuiteDriftWarning {
-    pub kind: String,
-    pub current_hash: String,
-    pub previous_hash: String,
-    pub added_eval_ids: Vec<String>,
-    pub removed_eval_ids: Vec<String>,
-}
-
-impl From<&EvalSuiteDriftReport> for EvalSuiteDriftWarning {
-    fn from(drift: &EvalSuiteDriftReport) -> Self {
-        Self {
-            kind: WARNING_KIND.to_string(),
-            current_hash: drift.current_hash.clone(),
-            previous_hash: drift.previous_hash.clone(),
-            added_eval_ids: drift.added_eval_ids.clone(),
-            removed_eval_ids: drift.removed_eval_ids.clone(),
-        }
-    }
-}
+#[path = "eval_suite_drift_types/__type_2_evalsuitedriftwarning.rs"]
+mod __type_2_evalsuitedriftwarning;
+pub use self::__type_2_evalsuitedriftwarning::EvalSuiteDriftWarning;
 
 pub fn load_report_document(report_dir: &Path) -> Result<ReportDocument> {
     let report_path = report_dir.join("report.json");

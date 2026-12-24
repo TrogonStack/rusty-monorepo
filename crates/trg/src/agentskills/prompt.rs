@@ -23,91 +23,17 @@ impl PromptText {
     }
 }
 
-/// The name a skill goes by, which is the name a harness's own skill tool
-/// reports when it invokes one.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(transparent)]
-pub struct SkillName(String);
+#[path = "prompt_types/__type_1_skillname.rs"]
+mod __type_1_skillname;
+pub use self::__type_1_skillname::SkillName;
 
-impl SkillName {
-    pub fn parse(value: &str) -> Result<Self, SkillError> {
-        let trimmed = value.trim();
-        if trimmed.is_empty() {
-            return Err(SkillError::EmptyField("name"));
-        }
-        Ok(Self(trimmed.to_string()))
-    }
+#[path = "prompt_types/__type_2_skillsummary.rs"]
+mod __type_2_skillsummary;
+pub use self::__type_2_skillsummary::SkillSummary;
 
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-
-    /// Does this token name this skill?
-    ///
-    /// The validator holds a name to lowercase, but the token is text a harness
-    /// produced, so the reading does not rest on the harness having echoed the
-    /// case back.
-    pub fn named_by(&self, token: &str) -> bool {
-        self.0.eq_ignore_ascii_case(token)
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SkillSummary {
-    pub name: String,
-    pub description: String,
-}
-
-impl SkillSummary {
-    pub fn from_skill_md(skill_md: &str) -> Result<Self, SkillError> {
-        let (name, description) = skill_summary_from_content(skill_md)?;
-        Ok(Self { name, description })
-    }
-
-    fn format_block(&self) -> String {
-        format!(
-            "Skill summary:\nname: {name}\ndescription: {description}",
-            name = self.name,
-            description = self.description,
-        )
-    }
-}
-
-/// The workspace-relative directory a run's skill is staged in.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(transparent)]
-pub struct StagedSkillDir(String);
-
-impl StagedSkillDir {
-    /// Where this run's skill belongs, or `None` for the arm that has no skill.
-    pub fn for_run(scenario: ScenarioKind, disclosure: SkillDisclosure, skill_name: &str) -> Option<Self> {
-        let link = match (scenario, disclosure) {
-            (ScenarioKind::WithoutSkill, _) => return None,
-            (_, SkillDisclosure::Unannounced) => return Some(Self::companion(skill_name)),
-            (ScenarioKind::WithSkill, SkillDisclosure::Announced) => SKILL_LINK_WITH.to_string(),
-            (ScenarioKind::OldSkill, SkillDisclosure::Announced) => SKILL_LINK_OLD.to_string(),
-        };
-        Some(Self(link))
-    }
-
-    /// A second copy of an announced skill, where a harness that finds skills by
-    /// name looks for them, so its own skill tool resolves the name the prompt gives.
-    pub fn native(root: &str, skill_name: &str) -> Self {
-        Self(format!("{root}{}/", directory_segment(skill_name)))
-    }
-
-    /// Where a skill staged only to be passed over goes.
-    ///
-    /// The same shared parent an unannounced skill uses, so a listing reports the skill
-    /// under test and its distractors as peers and no prompt has to change to mention them.
-    pub fn companion(skill_name: &str) -> Self {
-        Self(format!("{SKILL_DIR_UNANNOUNCED}{}/", directory_segment(skill_name)))
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
+#[path = "prompt_types/__type_3_stagedskilldir.rs"]
+mod __type_3_stagedskilldir;
+pub use self::__type_3_stagedskilldir::StagedSkillDir;
 
 /// A skill name is free text, and this has to be one directory inside the
 /// workspace, so anything that is not a name character becomes a separator.
@@ -132,11 +58,9 @@ fn directory_segment(skill_name: &str) -> String {
     }
 }
 
-pub struct EvalPromptInput<'a> {
-    pub scenario: ScenarioKind,
-    pub eval: &'a EvalCase,
-    pub skill_md: Option<&'a str>,
-}
+#[path = "prompt_types/__type_4_evalpromptinput.rs"]
+mod __type_4_evalpromptinput;
+pub use self::__type_4_evalpromptinput::EvalPromptInput;
 
 pub fn build_eval_prompt(input: EvalPromptInput<'_>) -> Result<PromptText, SkillError> {
     let mut sections = vec![input.eval.prompt.as_str().to_string()];
@@ -178,10 +102,9 @@ fn html_escape(s: &str) -> String {
         .replace('\'', "&#39;")
 }
 
-pub struct SkillWithLocation {
-    pub properties: SkillProperties,
-    pub location: Option<String>,
-}
+#[path = "prompt_types/__type_5_skillwithlocation.rs"]
+mod __type_5_skillwithlocation;
+pub use self::__type_5_skillwithlocation::SkillWithLocation;
 
 #[cfg(test)]
 pub fn to_prompt(skills: &[SkillProperties]) -> String {

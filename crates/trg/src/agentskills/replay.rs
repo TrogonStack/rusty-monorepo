@@ -60,50 +60,17 @@ impl TracedRuns {
     }
 }
 
-#[cfg_attr(
-    dylint_lib = "trogon_dylint_lints",
-    expect(
-        options_struct_without_default,
-        reason = "Replay requires an explicit content-capture and trace replay policy; an implicit default could export content or duplicate traces"
-    )
-)]
-pub struct ReplayOptions {
-    pub traced_runs: TracedRuns,
-    pub content: ContentCapture,
-    /// The span of the command doing the export, which the replayed suite links to.
-    pub exported_from: Option<SpanReference>,
-}
+#[path = "replay_types/__type_1_replayoptions.rs"]
+mod __type_1_replayoptions;
+pub use self::__type_1_replayoptions::ReplayOptions;
 
-/// A run rebuilt under a replayed suite, and where its run span landed.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct ReplayedRun {
-    pub run_id: String,
-    pub span: SpanReference,
-}
+#[path = "replay_types/__type_2_replayedrun.rs"]
+mod __type_2_replayedrun;
+pub use self::__type_2_replayedrun::ReplayedRun;
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(tag = "outcome", rename_all = "snake_case")]
-pub enum Replay {
-    Exported {
-        /// Absent when every run was traced live and only their grading was replayed.
-        suite: Option<SpanReference>,
-        runs: Vec<ReplayedRun>,
-        skipped_runs: Vec<String>,
-        /// Runs traced live whose grading never was, replayed into the live run's trace;
-        /// `span` is where the replayed `grade run` landed.
-        live_run_grades: Vec<ReplayedRun>,
-        /// Runs whose grading already has a live trace, so their evaluation events are
-        /// not sent a second time.
-        skipped_grades: Vec<String>,
-    },
-    /// Every run and every grade already has a live trace, or the report has no runs.
-    NothingToReplay {
-        skipped_runs: Vec<String>,
-        skipped_grades: Vec<String>,
-    },
-    /// No trace exporter is configured, so nothing was sent anywhere.
-    TracingOff,
-}
+#[path = "replay_types/__type_3_replay.rs"]
+mod __type_3_replay;
+pub use self::__type_3_replay::Replay;
 
 /// One entry of `report.json`'s `assertion_results`.
 #[derive(Deserialize)]

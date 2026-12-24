@@ -30,14 +30,9 @@ impl RedactedTranscript {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RedactedCommandLine(pub String);
-
-impl RedactedCommandLine {
-    pub fn into_inner(self) -> String {
-        self.0
-    }
-}
+#[path = "redact_types/__type_1_redactedcommandline.rs"]
+mod __type_1_redactedcommandline;
+pub use self::__type_1_redactedcommandline::RedactedCommandLine;
 
 pub fn redact_secrets(text: &str) -> String {
     let mut out = text.to_string();
