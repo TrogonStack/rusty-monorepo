@@ -59,9 +59,11 @@ for a client registered for `client_secret_post`.
 Signing keys are cached for five minutes. A token the cached set cannot verify
 because its key ID is new, or because it has no key ID and the provider replaced
 its only key, triggers one immediate refresh and then at most one every ten
-seconds. A login that uses a key published within ten seconds of such a refresh
-fails and must be started again. Providers must give a replacement key a new key
-ID: a bad signature under a known key ID is rejected without a refresh.
+seconds. A login that needs another refresh within that time fails and must be
+started again, also when the last refresh failed or was abandoned. Treat
+`UnknownKeyId` and `JwksUnavailable` as a prompt to sign in again. Providers must
+give a replacement key a new key ID: a bad signature under a known key ID is
+rejected without a refresh.
 
 Authentication deployment settings are validated when they are constructed.
 Applications can use the same constructors for code-defined settings, while

@@ -1321,7 +1321,8 @@ impl fmt::Debug for AuthorizationAttempt {
         formatter
             .debug_struct("AuthorizationAttempt")
             .field("issuer", &self.issuer)
-            .field("url", &self.url)
+            // The query carries the state and nonce.
+            .field("endpoint", &&self.url[..url::Position::AfterPath])
             .field("client_id", &self.client_id)
             .field("redirect_uri", &self.redirect_uri)
             .finish_non_exhaustive()

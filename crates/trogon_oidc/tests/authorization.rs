@@ -36,6 +36,19 @@ fn authorization_binds_state_nonce_and_pkce() {
 }
 
 #[test]
+fn attempt_debug_output_omits_the_login_bindings() {
+    let client = OidcClient::from_metadata(metadata()).expect("metadata");
+    let attempt = client
+        .authorization("console", "https://console.example/callback", &["openid"])
+        .expect("authorization");
+    let output = format!("{attempt:?}");
+    assert!(output.contains("https://issuer.example/authorize"));
+    assert!(!output.contains(attempt.state()));
+    assert!(!output.contains(attempt.nonce()));
+    assert!(!output.contains("code_challenge"));
+}
+
+#[test]
 fn rejects_http_issuer_and_non_loopback_redirect() {
     assert!(matches!(
         OidcClient::from_metadata(ProviderMetadata {
