@@ -88,7 +88,7 @@ pub struct NatsTestServer {
 impl std::fmt::Debug for NatsTestServer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("NatsTestServer")
-            .field("url", &self.url)
+            .field("url", &crate::redact_server_userinfo(self.url.as_str()))
             .field("backend", &self.backend_name())
             .finish()
     }
@@ -139,6 +139,7 @@ impl NatsTestServer {
         match Self::shared() {
             Ok(server) => Some(server),
             Err(StartError::NoBackend) if skip_requested() => {
+                eprintln!("skipping NATS integration tests: no backend is available ({SKIP_ENV}=1)");
                 tracing::warn!(skip_env = SKIP_ENV, "skipping: no NATS backend is available");
                 None
             }

@@ -1,5 +1,6 @@
 //! A `nats` container started through testcontainers.
 
+use std::io;
 use std::process::{Command, Stdio};
 
 use testcontainers_modules::nats::Nats;
@@ -18,8 +19,10 @@ const CLIENT_PORT: u16 = 4222;
 /// Why a container could not be started.
 #[derive(Debug, thiserror::Error)]
 pub(super) enum DockerStartError {
-    #[error("the container runtime failed")]
+    #[error("the container runtime failed: {0}")]
     Container(#[source] TestcontainersError),
+    #[error("failed to start the container lifeline: {0}")]
+    Lifeline(#[source] io::Error),
     #[error("the container start panicked: {message}")]
     Panicked { message: String },
 }
@@ -71,13 +74,13 @@ impl DockerServer {
             .map_err(DockerStartError::Container)?;
         let host = container.get_host().map_err(DockerStartError::Container)?.to_string();
         #[cfg(unix)]
-        let lifeline = Lifeline::spawn(REMOVER, [container.id()]).ok();
+        let lifeline = Lifeline::spawn(REMOVER, [container.id()]).map_err(DockerStartError::Lifeline)?;
         Ok(Self {
             container: Some(container),
             port,
             host,
             #[cfg(unix)]
-            _lifeline: lifeline,
+            _lifeline: Some(lifeline),
         })
     }
 

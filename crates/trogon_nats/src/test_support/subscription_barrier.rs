@@ -35,7 +35,8 @@ pub enum ConfirmSubscribedError {
 /// inbox and publishes to it; hearing that message back means every earlier SUB on `client` is in
 /// place. Use it instead of [`Client::flush`] wherever a test publishes from a different connection
 /// right after subscribing. It subscribes to an `_INBOX.` subject, so a client whose permissions deny
-/// that cannot use it.
+/// that cannot use it. The client must have echo enabled because the confirmation publication is
+/// received on the same connection.
 pub async fn confirm_subscribed(client: &Client) -> Result<(), ConfirmSubscribedError> {
     let inbox = client.new_inbox();
     let mut echoed = client
