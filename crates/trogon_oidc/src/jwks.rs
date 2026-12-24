@@ -164,7 +164,15 @@ fn eligible(jwk: &Jwk, algorithm: Algorithm) -> bool {
     }
     match (algorithm, &jwk.algorithm) {
         (Algorithm::ES256, AlgorithmParameters::EllipticCurve(parameters)) => parameters.curve == EllipticCurve::P256,
-        (Algorithm::RS256, AlgorithmParameters::RSA(_)) => true,
+        (
+            Algorithm::RS256
+            | Algorithm::RS384
+            | Algorithm::RS512
+            | Algorithm::PS256
+            | Algorithm::PS384
+            | Algorithm::PS512,
+            AlgorithmParameters::RSA(_),
+        ) => true,
         _ => false,
     }
 }
