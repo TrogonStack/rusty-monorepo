@@ -1,3 +1,4 @@
+mod config;
 mod eval;
 mod read_properties;
 mod to_prompt;
@@ -5,10 +6,12 @@ mod validate;
 
 use std::path::{Path, PathBuf};
 
+use crate::agentskills::settings::location::GlobalConfigLocation;
 use crate::exit_code::ExitCode;
 use crate::fs::FileSystem;
 use clap::{ArgMatches, Args, FromArgMatches, Subcommand};
 
+pub use config::ConfigArgs;
 pub use eval::EvalArgs;
 pub use read_properties::ReadPropertiesArgs;
 pub use to_prompt::ToPromptArgs;
@@ -25,15 +28,18 @@ pub enum SkillsCommands {
     ReadProperties(ReadPropertiesArgs),
     /// Generate <available_skills> XML for agent prompts
     ToPrompt(ToPromptArgs),
+    /// Read and change the skills settings
+    Config(ConfigArgs),
 }
 
 impl SkillsCommands {
-    pub fn handle(self, fs: &impl FileSystem) -> ExitCode {
+    pub fn handle(self, fs: &impl FileSystem, global_config: &GlobalConfigLocation) -> ExitCode {
         match self {
             Self::Validate(args) => args.handle(fs),
             Self::Eval(args) => args.handle(fs),
             Self::ReadProperties(args) => args.handle(fs),
             Self::ToPrompt(args) => args.handle(fs),
+            Self::Config(args) => args.handle(global_config),
         }
     }
 }

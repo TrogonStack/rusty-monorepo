@@ -4007,6 +4007,7 @@ dependencies = [
  "indexmap",
  "toml_datetime",
  "toml_parser",
+ "toml_writer",
  "winnow",
 ]
 
@@ -4259,6 +4260,7 @@ dependencies = [
  "tiny_http",
  "tokio",
  "toml",
+ "toml_edit",
  "tracing",
  "tracing-opentelemetry",
  "tracing-subscriber",

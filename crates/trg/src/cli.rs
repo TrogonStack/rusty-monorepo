@@ -10,6 +10,7 @@ use std::path::PathBuf;
 
 use clap::{ArgMatches, CommandFactory, FromArgMatches, Parser};
 
+use crate::agentskills::settings::location::GlobalConfigLocation;
 use crate::commands::git::{GitCommands, SshCommands};
 use crate::commands::Commands;
 use crate::telemetry::CommandIdentity;
@@ -34,6 +35,14 @@ impl Cli {
     /// default, even when it does not exist.
     pub fn config_path(&self) -> PathBuf {
         self.config.clone().unwrap_or_else(crate::config::trg_config_path)
+    }
+
+    /// The same file as [`Cli::config_path`], saying whether the user named it.
+    pub fn global_config_location(&self) -> GlobalConfigLocation {
+        match &self.config {
+            Some(path) => GlobalConfigLocation::Explicit(path.clone()),
+            None => GlobalConfigLocation::Default(crate::config::trg_config_path()),
+        }
     }
 
     /// The `ssh-keygen` arguments when git is running `trg` as its
