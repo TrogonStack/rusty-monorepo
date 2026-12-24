@@ -35,6 +35,7 @@ mod policy_config;
 mod policy_lint_suppression_without_reason;
 mod prefer_integration_tests;
 mod process_global_mutation_in_tests;
+mod redundant_field_getter;
 mod redundant_module_path;
 mod secret_exposure_in_diagnostics;
 mod serde_json_macro;
@@ -113,6 +114,7 @@ static POLICY_LINTS: &[&rustc_session::lint::Lint] = &[
     POLICY_LINT_SUPPRESSION_WITHOUT_REASON,
     PREFER_INTEGRATION_TESTS,
     PROCESS_GLOBAL_MUTATION_IN_TESTS,
+    REDUNDANT_FIELD_GETTER,
     REDUNDANT_MODULE_PATH,
     SECRET_EXPOSURE_IN_DIAGNOSTICS,
     SERDE_JSON_MACRO,
@@ -945,6 +947,64 @@ rustc_session::declare_lint! {
 rustc_session::declare_lint! {
     /// ### What it does
     ///
+    /// Detects an inherent `&self` getter whose whole body is `&self.field`, or
+    /// `self.field` for a `Copy` field, returning exactly the field's type, on a
+    /// struct the crate does not export, when a caller of the getter can already
+    /// build any value of that struct: every field is visible wherever the
+    /// getter is, or an associated function at least as visible stores each of
+    /// its arguments in a field unchanged.
+    ///
+    /// ### Why is this bad?
+    ///
+    /// A getter earns its place by keeping the field from being set freely.
+    /// Where construction is already unrestricted it keeps nothing out, so it
+    /// is a second name for the field that readers have to open to learn that
+    /// it does no work. Making the field visible at the getter's visibility says
+    /// the same thing directly.
+    ///
+    /// ### Out of scope
+    ///
+    /// The lint cannot see invariants, so it only fires when construction is
+    /// already unguarded. A constructor that computes, converts, or fixes any
+    /// field, takes a narrower type than the field, or is less visible than the
+    /// getter keeps it quiet, as do trait impls, exported types, and macro or
+    /// test code. What remains is a struct built once and never mutated, whose
+    /// author wants the getter to block later misuse. That is why this is a
+    /// warning with a reasoned `allow` as the way out.
+    ///
+    /// ### Example
+    ///
+    /// ```rust,ignore
+    /// pub(crate) struct Endpoint {
+    ///     port: u16,
+    /// }
+    ///
+    /// impl Endpoint {
+    ///     pub(crate) fn new(port: u16) -> Self {
+    ///         Self { port }
+    ///     }
+    ///
+    ///     pub(crate) fn port(&self) -> u16 {
+    ///         self.port
+    ///     }
+    /// }
+    /// ```
+    ///
+    /// Use instead:
+    ///
+    /// ```rust,ignore
+    /// pub(crate) struct Endpoint {
+    ///     pub(crate) port: u16,
+    /// }
+    /// ```
+    pub REDUNDANT_FIELD_GETTER,
+    Warn,
+    "make the field visible instead of returning it from a getter that protects nothing",
+}
+
+rustc_session::declare_lint! {
+    /// ### What it does
+    ///
     /// Detects a `#[path = "..."]` attribute on an external module declaration
     /// (`mod foo;`) when it points at the very file Rust would resolve to on its
     /// own.
@@ -1710,6 +1770,7 @@ impl<'tcx> LateLintPass<'tcx> for TrogonLints {
         if self.policy.uses_trogon_adapters() {
             weakened_write_precondition::check_impl_item(cx, impl_item);
         }
+        redundant_field_getter::check_impl_item(cx, impl_item);
     }
 
     fn check_crate_post(&mut self, cx: &LateContext<'tcx>) {
@@ -1743,6 +1804,7 @@ rustc_session::impl_lint_pass!(TrogonLints => [
     PREFER_INTEGRATION_TESTS,
     SECRET_EXPOSURE_IN_DIAGNOSTICS,
     PROCESS_GLOBAL_MUTATION_IN_TESTS,
+    REDUNDANT_FIELD_GETTER,
     SERDE_JSON_MACRO,
     STD_ENV_ACCESS,
     TELEMETRY_ATTRIBUTE_LITERAL,
