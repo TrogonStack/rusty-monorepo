@@ -18,9 +18,17 @@ pub struct FeedbackArgs {
     pub command: FeedbackCommands,
 }
 
-#[path = "mod_types/__type_1_feedbackcommands.rs"]
-mod __type_1_feedbackcommands;
-pub use self::__type_1_feedbackcommands::FeedbackCommands;
+#[derive(Subcommand)]
+pub enum FeedbackCommands {
+    /// Scaffold empty feedback.json for every run in a report bundle
+    Init(FeedbackInitArgs),
+    /// List runs that still need human review
+    List(FeedbackListArgs),
+    /// Schema-validate all feedback.json files in a report bundle
+    Validate(FeedbackValidateArgs),
+    /// Record a human verdict on one graded assertion
+    Label(FeedbackLabelArgs),
+}
 
 impl FeedbackArgs {
     pub fn handle(self, _fs: &impl FileSystem) -> ExitCode {

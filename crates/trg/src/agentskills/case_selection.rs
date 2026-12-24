@@ -35,25 +35,244 @@ impl SplitArg {
     }
 }
 
-#[path = "case_selection_types/__type_1_casepattern.rs"]
-mod __type_1_casepattern;
-pub use self::__type_1_casepattern::CasePattern;
+/// A pattern a case's id is matched against, in full.
+///
+/// A glob rather than a regular expression, because that is what a case id looks like:
+/// `analyze-*` is what an operator reaches for, and a partial match would make
+/// `analyze-sales` select `analyze-sales-by-region` too.
+#[derive(Debug, Clone)]
+pub struct CasePattern {
+    source: String,
+    matcher: Regex,
+}
 
-#[path = "case_selection_types/__type_2_casetag.rs"]
-mod __type_2_casetag;
-pub use self::__type_2_casetag::CaseTag;
+impl CasePattern {
+    pub fn parse(source: &str) -> Result<Self> {
+        let source = source.trim();
+        if source.is_empty() {
+            return Err(selection_error("case", "a case pattern cannot be empty"));
+        }
+        let mut expression = String::from("^");
+        for character in source.chars() {
+            match character {
+                '*' => expression.push_str(".*"),
+                '?' => expression.push('.'),
+                literal => expression.push_str(&regex::escape(literal.encode_utf8(&mut [0u8; 4]))),
+            }
+        }
+        expression.push('$');
+        let matcher = Regex::new(&expression)
+            .map_err(|error| selection_error("case", format!("pattern '{source}' is not usable: {error}")))?;
+        Ok(Self {
+            source: source.to_string(),
+            matcher,
+        })
+    }
 
-#[path = "case_selection_types/__type_3_caseselection.rs"]
-mod __type_3_caseselection;
-pub use self::__type_3_caseselection::CaseSelection;
+    pub fn as_str(&self) -> &str {
+        &self.source
+    }
 
-#[path = "case_selection_types/__type_4_declaredevalcase.rs"]
-mod __type_4_declaredevalcase;
-pub use self::__type_4_declaredevalcase::DeclaredEvalCase;
+    fn matches(&self, case_id: &str) -> bool {
+        self.matcher.is_match(case_id)
+    }
+}
 
-#[path = "case_selection_types/__type_5_caseselectionrecord.rs"]
-mod __type_5_caseselectionrecord;
-pub use self::__type_5_caseselectionrecord::CaseSelectionRecord;
+/// A tag a case declares, matched exactly.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CaseTag(String);
+
+impl CaseTag {
+    pub fn parse(source: &str) -> Result<Self> {
+        let source = source.trim();
+        if source.is_empty() {
+            return Err(selection_error("tag", "a tag cannot be empty"));
+        }
+        Ok(Self(source.to_string()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    fn carried_by(&self, case: &EvalCase) -> bool {
+        case.tags
+            .as_deref()
+            .is_some_and(|tags| tags.iter().any(|tag| tag == &self.0))
+    }
+}
+
+/// The part of a suite one run covers.
+///
+/// Each dimension narrows the selection, so `--case analyze-* --tag smoke` covers the
+/// cases named `analyze-*` that are also tagged `smoke`. Within a dimension the values
+/// are alternatives, so two `--tag` flags cover a case carrying either one.
+#[derive(Debug, Clone, Default)]
+pub enum CaseSelection {
+    #[default]
+    WholeSuite,
+    Narrowed {
+        patterns: Vec<CasePattern>,
+        tags: Vec<CaseTag>,
+        split: Option<EvalSplit>,
+    },
+}
+
+impl CaseSelection {
+    pub fn parse(patterns: &[String], tags: &[String], split: Option<EvalSplit>) -> Result<Self> {
+        if patterns.is_empty() && tags.is_empty() && split.is_none() {
+            return Ok(Self::WholeSuite);
+        }
+        Ok(Self::Narrowed {
+            patterns: patterns.iter().map(|p| CasePattern::parse(p)).collect::<Result<_>>()?,
+            tags: tags.iter().map(|t| CaseTag::parse(t)).collect::<Result<_>>()?,
+            split,
+        })
+    }
+
+    pub fn covers(&self, case: &EvalCase) -> bool {
+        let Self::Narrowed { patterns, tags, split } = self else {
+            return true;
+        };
+        let named = patterns.is_empty() || patterns.iter().any(|pattern| pattern.matches(case.id.as_str()));
+        let tagged = tags.is_empty() || tags.iter().any(|tag| tag.carried_by(case));
+        let split_matches = split.is_none_or(|split| split == case.split);
+        named && tagged && split_matches
+    }
+
+    /// Narrow a suite's cases, refusing a selection that covers none of them.
+    ///
+    /// An eval run that covers nothing exits successfully with an empty report, which
+    /// reads as a suite that found no problems. A mistyped pattern has to say so instead.
+    pub fn apply(&self, cases: Vec<EvalCase>) -> Result<Vec<EvalCase>> {
+        let Self::Narrowed { .. } = self else {
+            return Ok(cases);
+        };
+        let of = cases.len();
+        let covered: Vec<EvalCase> = cases.into_iter().filter(|case| self.covers(case)).collect();
+        if covered.is_empty() {
+            return Err(selection_error(
+                "case",
+                format!(
+                    "{} matches none of the {of} cases in the suite",
+                    self.describe_narrowing()
+                ),
+            ));
+        }
+        Ok(covered)
+    }
+
+    /// What a report records about a run that covered part of its suite.
+    ///
+    /// `declared` names the suite the selection was taken from, not just its size,
+    /// because a later reader comparing two reports has to tell a case the suite lost
+    /// from one this run merely did not select. Each declared case carries its split so a
+    /// reader can tell a held-out case that was never selected from one the suite lost,
+    /// without having to fall back to the runs a narrowed selection never produced.
+    ///
+    /// A selection that ends up covering every case the suite declares covered the whole
+    /// suite, however it was written, so there is no narrowing to report: the field is
+    /// what tells a narrowed report from a full one, and one present on a full run says a
+    /// narrowing happened that did not.
+    pub fn record(&self, covered: usize, declared: Vec<DeclaredEvalCase>) -> Option<CaseSelectionRecord> {
+        let Self::Narrowed { patterns, tags, split } = self else {
+            return None;
+        };
+        if covered == declared.len() {
+            return None;
+        }
+        Some(CaseSelectionRecord {
+            cases: patterns.iter().map(|pattern| pattern.as_str().to_string()).collect(),
+            tags: tags.iter().map(|tag| tag.as_str().to_string()).collect(),
+            split: *split,
+            covered,
+            declared,
+        })
+    }
+
+    fn describe_narrowing(&self) -> String {
+        let Self::Narrowed { patterns, tags, split } = self else {
+            return "the whole suite".to_string();
+        };
+        let mut parts = Vec::new();
+        if !patterns.is_empty() {
+            parts.push(format!(
+                "--case {}",
+                patterns
+                    .iter()
+                    .map(CasePattern::as_str)
+                    .collect::<Vec<_>>()
+                    .join(", --case ")
+            ));
+        }
+        if !tags.is_empty() {
+            parts.push(format!(
+                "--tag {}",
+                tags.iter().map(CaseTag::as_str).collect::<Vec<_>>().join(", --tag ")
+            ));
+        }
+        if let Some(split) = split {
+            parts.push(format!("--split {}", split.as_str()));
+        }
+        parts.join(" with ")
+    }
+}
+
+/// A case the suite declared, with the split it belongs to.
+///
+/// A run narrowed by `--split train` never produces a run for a `test`-split case it
+/// excludes, so this is the only record of that case's split a later reader (drift
+/// detection, the held-out section) can consult without re-reading the suite off disk,
+/// which may no longer have the case at all.
+///
+/// `split` is `None` when reading a `report.json` an older build wrote as a bare list of
+/// case ids, before a declared case recorded its split at all. Such a case must never be
+/// counted as train or test: guessing wrong here is indistinguishable from a real answer,
+/// so callers that need to know whether a case is safe to reveal treat an unknown split the
+/// same as a test split, and callers that count test cases do not count it as one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct DeclaredEvalCase {
+    pub id: String,
+    pub split: Option<EvalSplit>,
+}
+
+impl<'de> Deserialize<'de> for DeclaredEvalCase {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Repr {
+            LegacyId(String),
+            Current {
+                id: String,
+                #[serde(default)]
+                split: Option<EvalSplit>,
+            },
+        }
+
+        Ok(match Repr::deserialize(deserializer)? {
+            Repr::LegacyId(id) => DeclaredEvalCase { id, split: None },
+            Repr::Current { id, split } => DeclaredEvalCase { id, split },
+        })
+    }
+}
+
+/// The selection a report was produced under, so a reader is not shown partial coverage
+/// as if it were a pass over the whole suite.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct CaseSelectionRecord {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cases: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub split: Option<EvalSplit>,
+    pub covered: usize,
+    /// Every case the suite declared, covered by this run or not.
+    pub declared: Vec<DeclaredEvalCase>,
+}
 
 fn selection_error(field: &str, message: impl Into<String>) -> EvalError {
     EvalError::Validation(ValidationError::for_field(field, message).into())

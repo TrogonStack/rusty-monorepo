@@ -74,33 +74,80 @@ fn load_bundle(report_dir: &Path) -> Result<LoadedBundle> {
     })
 }
 
-#[path = "scaling_types/__type_1_scalingverdict.rs"]
-mod __type_1_scalingverdict;
-pub use self::__type_1_scalingverdict::ScalingVerdict;
+/// The verdict for one comparison's `with_skill` assertion pass-rate delta, derived from
+/// whether the Newcombe interval around `stronger - weaker` excludes zero.
+#[derive(Debug, Clone, Serialize, PartialEq, JsonSchema)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum ScalingVerdict {
+    /// The interval sits entirely above zero: the stronger configuration did better.
+    Improved(ScalingDelta),
+    /// The interval sits entirely below zero: the stronger configuration did worse.
+    Regressed(ScalingDelta),
+    /// The interval straddles zero: the configurations have not separated on this suite.
+    Flat(ScalingDelta),
+    /// Neither bundle scored a `with_skill` run here, so there is nothing to compare.
+    /// Never read as `Flat`: silence about a split is not a finding that it held steady.
+    NoRuns,
+}
 
-#[path = "scaling_types/__type_2_scalingdelta.rs"]
-mod __type_2_scalingdelta;
-pub use self::__type_2_scalingdelta::ScalingDelta;
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, JsonSchema)]
+pub struct ScalingDelta {
+    pub weaker_pass_rate: f64,
+    pub stronger_pass_rate: f64,
+    pub pass_rate_delta: f64,
+    pub pass_rate_delta_interval: Interval,
+}
 
-#[path = "scaling_types/__type_3_scalingcomparison.rs"]
-mod __type_3_scalingcomparison;
-pub use self::__type_3_scalingcomparison::ScalingComparison;
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct ScalingComparison {
+    pub overall: ScalingVerdict,
+    pub by_split: BTreeMap<EvalSplit, ScalingVerdict>,
+}
 
-#[path = "scaling_types/__type_4_scalingoutlier.rs"]
-mod __type_4_scalingoutlier;
-pub use self::__type_4_scalingoutlier::ScalingOutlier;
+/// A case the stronger configuration scored lower on than the weaker one, despite the
+/// operator naming it as the stronger side. Not itself a verdict on the pair: with few
+/// draws a single case can move on noise the same way an overall rate can, but the article
+/// treats a case that moves backward as worth an author's look regardless.
+#[derive(Debug, Clone, Serialize, PartialEq, JsonSchema)]
+pub struct ScalingOutlier {
+    pub eval_case_id: String,
+    pub weaker_pass_rate: f64,
+    pub stronger_pass_rate: f64,
+}
 
-#[path = "scaling_types/__type_5_scalingbundlesummary.rs"]
-mod __type_5_scalingbundlesummary;
-pub use self::__type_5_scalingbundlesummary::ScalingBundleSummary;
+/// The model config captured for one bundle in the comparison, so a reader of a step can
+/// tell which configuration is named `weaker` and `stronger` without opening its report.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct ScalingBundleSummary {
+    pub report_dir: String,
+    pub report_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model_config: Option<ModelConfigDimension>,
+}
 
-#[path = "scaling_types/__type_6_scalingstep.rs"]
-mod __type_6_scalingstep;
-pub use self::__type_6_scalingstep::ScalingStep;
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct ScalingStep {
+    pub weaker: ScalingBundleSummary,
+    pub stronger: ScalingBundleSummary,
+    pub comparison: ScalingComparison,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub outliers: Vec<ScalingOutlier>,
+}
 
-#[path = "scaling_types/__type_7_scalingdocument.rs"]
-mod __type_7_scalingdocument;
-pub use self::__type_7_scalingdocument::ScalingDocument;
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+#[schemars(title = "trg skills eval scaling")]
+pub struct ScalingDocument {
+    pub generated_at: String,
+    pub suite_evals_hash: String,
+    pub bundles: Vec<ScalingBundleSummary>,
+    /// Adjacent-pair comparisons, in the weakest-to-strongest order the operator listed
+    /// the bundles in.
+    pub steps: Vec<ScalingStep>,
+    /// The weakest bundle against the strongest, regardless of how many steps sit between
+    /// them, so a curve that dips in the middle and recovers by the end is not read as an
+    /// end-to-end improvement no single step earned.
+    pub end_to_end: ScalingStep,
+}
 
 pub fn build_scaling_document(report_dirs: &[PathBuf], failed_runs: FailedRunsMode) -> Result<ScalingDocument> {
     if report_dirs.len() < 2 {

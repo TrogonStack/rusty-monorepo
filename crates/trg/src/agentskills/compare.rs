@@ -30,9 +30,36 @@ pub enum JudgeKind {
     Script,
 }
 
-#[path = "compare_types/__type_1_scenariopair.rs"]
-mod __type_1_scenariopair;
-pub use self::__type_1_scenariopair::ScenarioPair;
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScenarioPair {
+    pub a: ScenarioKind,
+    pub b: ScenarioKind,
+}
+
+impl ScenarioPair {
+    pub fn parse(raw: &str) -> Result<Self, EvalError> {
+        let (left, right) = raw.split_once(':').ok_or_else(|| {
+            EvalError::Validation(
+                super::validation::ValidationError::for_field(
+                    "pair",
+                    format!("expected '<scenario>:<scenario>', got '{raw}'"),
+                )
+                .into(),
+            )
+        })?;
+
+        let a = parse_scenario_kind(left.trim(), "pair")?;
+        let b = parse_scenario_kind(right.trim(), "pair")?;
+        if a == b {
+            return Err(EvalError::Validation(
+                super::validation::ValidationError::for_field("pair", format!("scenarios must differ, got '{raw}'"))
+                    .into(),
+            ));
+        }
+
+        Ok(Self { a, b })
+    }
+}
 
 fn parse_scenario_kind(raw: &str, field: &str) -> Result<ScenarioKind, EvalError> {
     match raw {
@@ -49,33 +76,79 @@ fn parse_scenario_kind(raw: &str, field: &str) -> Result<ScenarioKind, EvalError
     }
 }
 
-#[path = "compare_types/__type_2_blindlabel.rs"]
-mod __type_2_blindlabel;
-pub use self::__type_2_blindlabel::BlindLabel;
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "UPPERCASE")]
+pub enum BlindLabel {
+    A,
+    B,
+}
 
-#[path = "compare_types/__type_3_comparisonwinner.rs"]
-mod __type_3_comparisonwinner;
-pub use self::__type_3_comparisonwinner::ComparisonWinner;
+impl BlindLabel {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::A => "A",
+            Self::B => "B",
+        }
+    }
+}
 
-#[path = "compare_types/__type_4_scenariopairrecord.rs"]
-mod __type_4_scenariopairrecord;
-pub use self::__type_4_scenariopairrecord::ScenarioPairRecord;
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum ComparisonWinner {
+    A,
+    B,
+    Tie,
+}
 
-#[path = "compare_types/__type_5_blindlabelmapping.rs"]
-mod __type_5_blindlabelmapping;
-pub use self::__type_5_blindlabelmapping::BlindLabelMapping;
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct ScenarioPairRecord {
+    pub a: ScenarioKind,
+    pub b: ScenarioKind,
+}
 
-#[path = "compare_types/__type_6_comparisonjudgemetadata.rs"]
-mod __type_6_comparisonjudgemetadata;
-pub use self::__type_6_comparisonjudgemetadata::ComparisonJudgeMetadata;
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct BlindLabelMapping {
+    #[serde(rename = "A")]
+    pub label_a: ScenarioKind,
+    #[serde(rename = "B")]
+    pub label_b: ScenarioKind,
+}
 
-#[path = "compare_types/__type_7_comparisonrecord.rs"]
-mod __type_7_comparisonrecord;
-pub use self::__type_7_comparisonrecord::ComparisonRecord;
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct ComparisonJudgeMetadata {
+    pub kind: JudgeKind,
+    /// Which judge backend answered, recorded because the same model name can
+    /// be served by more than one provider.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+}
 
-#[path = "compare_types/__type_8_compareoptions.rs"]
-mod __type_8_compareoptions;
-pub use self::__type_8_compareoptions::CompareOptions;
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct ComparisonRecord {
+    pub eval_case_id: String,
+    pub pair: ScenarioPairRecord,
+    pub mapping: BlindLabelMapping,
+    pub winner: ComparisonWinner,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub winner_scenario: Option<ScenarioKind>,
+    pub evidence: String,
+    pub rubric: Vec<String>,
+    pub judge: ComparisonJudgeMetadata,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct CompareOptions {
+    pub pairs: Vec<ScenarioPair>,
+    pub judge: JudgeKind,
+    pub judge_provider: JudgeProvider,
+    pub judge_model: Option<String>,
+    pub judge_command: Option<String>,
+    pub emit_comparison_json: bool,
+}
 
 #[derive(Debug, Deserialize)]
 struct LoadedReport {

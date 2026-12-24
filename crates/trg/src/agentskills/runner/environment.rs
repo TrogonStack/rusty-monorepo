@@ -63,13 +63,28 @@ impl HarnessConfigHome {
     }
 }
 
-#[path = "environment_types/__type_1_confighomeorigin.rs"]
-mod __type_1_confighomeorigin;
-pub use self::__type_1_confighomeorigin::ConfigHomeOrigin;
+/// Whether a run's config home belonged to the operator or was made for the run.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ConfigHomeOrigin {
+    /// The run saw the operator's own config home, with its skills, instructions, MCP
+    /// servers, and history.
+    Host,
+    /// The config home was created for this run and holds only what an isolated run
+    /// needs to authenticate.
+    Run,
+}
 
-#[path = "environment_types/__type_2_confighomebasis.rs"]
-mod __type_2_confighomebasis;
-pub use self::__type_2_confighomebasis::ConfigHomeBasis;
+/// How a harness's config home was found.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ConfigHomeBasis {
+    /// The harness honours this environment variable, so the config home was named
+    /// directly rather than derived.
+    Variable { name: String },
+    /// The harness has no override; the config home sits at a fixed name under `HOME`.
+    HomeRelative,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 struct DeclaredConfigHome {
@@ -78,13 +93,82 @@ struct DeclaredConfigHome {
     basis: ConfigHomeBasis,
 }
 
-#[path = "environment_types/__type_3_recordedconfighome.rs"]
-mod __type_3_recordedconfighome;
-pub use self::__type_3_recordedconfighome::RecordedConfigHome;
+/// Where a run's harness found its config home, recorded for `env.json`.
+///
+/// A bare path cannot say whether a run inherited the operator's skills, instructions,
+/// and history or was handed a config home made for it, and it cannot say whether the
+/// same run on another machine lands in the same place. [`ConfigHomeOrigin`] answers the
+/// first, [`ConfigHomeBasis`] the second, which is why this is a type rather than a
+/// string a reader has to interpret.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordedConfigHome {
+    path: PathBuf,
+    origin: ConfigHomeOrigin,
+    basis: ConfigHomeBasis,
+}
 
-#[path = "environment_types/__type_4_recordedenvironment.rs"]
-mod __type_4_recordedenvironment;
-pub use self::__type_4_recordedenvironment::RecordedEnvironment;
+impl RecordedConfigHome {
+    /// `--out-dir` is routinely relative, and a run directory derived from it is relative
+    /// in turn, so a config home built underneath it needs resolving rather than
+    /// rejecting: a reader of `env.json` cannot resolve a relative path themselves once
+    /// the run is over and the working directory that made it meaningful is gone.
+    /// [`std::path::absolute`] resolves against the current working directory and
+    /// normalizes lexically, so this fails only when that directory cannot be read.
+    pub fn new(path: PathBuf, origin: ConfigHomeOrigin, basis: ConfigHomeBasis) -> std::io::Result<Self> {
+        let path = std::path::absolute(path)?;
+        Ok(Self { path, origin, basis })
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn origin(&self) -> ConfigHomeOrigin {
+        self.origin
+    }
+
+    pub fn basis(&self) -> &ConfigHomeBasis {
+        &self.basis
+    }
+}
+
+impl Serialize for RecordedConfigHome {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        DeclaredConfigHome {
+            path: path_string(&self.path),
+            origin: self.origin,
+            basis: self.basis.clone(),
+        }
+        .serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for RecordedConfigHome {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let declared = DeclaredConfigHome::deserialize(deserializer)?;
+        Self::new(PathBuf::from(declared.path), declared.origin, declared.basis).map_err(serde::de::Error::custom)
+    }
+}
+
+impl JsonSchema for RecordedConfigHome {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        DeclaredConfigHome::schema_name()
+    }
+
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        DeclaredConfigHome::json_schema(generator)
+    }
+}
+
+/// The document written to a run's `env.json`.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct RecordedEnvironment {
+    pub vars: BTreeMap<String, String>,
+    /// Absent only when the host gave a run neither the harness's override variable nor
+    /// a `HOME` to resolve a config home against.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config_home: Option<RecordedConfigHome>,
+}
 
 impl Runner {
     pub fn config_home(self) -> HarnessConfigHome {
@@ -302,13 +386,238 @@ impl Runner {
     }
 }
 
-#[path = "environment_types/__type_5_authentry.rs"]
-mod __type_5_authentry;
-pub use self::__type_5_authentry::AuthEntry;
+/// How one entry of a harness config home is carried into an isolated run.
+///
+/// A file that is credentials and nothing else can be handed over whole. A harness that
+/// keeps its login in the same file as its settings cannot: permissions, approval mode,
+/// and model selection live there too, and those are exactly what an isolated run is
+/// supposed to hold still, so only the members that carry the login are copied across.
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum AuthEntry {
+    Whole(&'static str),
+    Reduced {
+        file: &'static str,
+        keep: &'static [&'static str],
+    },
+}
 
-#[path = "environment_types/__type_6_runenvironment.rs"]
-mod __type_6_runenvironment;
-pub use self::__type_6_runenvironment::RunEnvironment;
+impl AuthEntry {
+    fn file(self) -> &'static str {
+        match self {
+            Self::Whole(file) | Self::Reduced { file, .. } => file,
+        }
+    }
+
+    /// Anything unrecognized is left behind rather than carried across, so a harness that
+    /// moves its login somewhere else fails to authenticate instead of quietly handing the
+    /// run the operator's settings again.
+    fn carry(self, source: &Path, destination: &Path) -> std::io::Result<()> {
+        match self {
+            Self::Whole(_) => std::os::unix::fs::symlink(source, destination),
+            Self::Reduced { keep, .. } => {
+                let Ok(serde_json::Value::Object(members)) =
+                    serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(source)?)
+                else {
+                    return Ok(());
+                };
+                let kept: serde_json::Map<String, serde_json::Value> = keep
+                    .iter()
+                    .filter_map(|name| members.get_key_value(*name))
+                    .map(|(name, value)| (name.clone(), value.clone()))
+                    .collect();
+                std::fs::write(destination, serde_json::Value::Object(kept).to_string())
+            }
+        }
+    }
+}
+
+/// The environment one run's harness subprocess is given.
+#[derive(Debug, Clone)]
+pub struct RunEnvironment {
+    policy: EnvironmentPolicy,
+    vars: BTreeMap<String, String>,
+    /// Held apart from `vars` because they are the one thing every policy hands over:
+    /// under `Inherited` nothing is cleared, so there is no assembled environment to fold
+    /// them into, and a case that declared them would otherwise see them only when the
+    /// operator happened not to be inheriting.
+    case_vars: BTreeMap<String, String>,
+    config_home: Option<RecordedConfigHome>,
+    /// Held apart because, unlike `vars`, they reach the harness under `Inherited` too.
+    telemetry_vars: BTreeMap<String, String>,
+    /// The key variables the harness's own profile names. They are credentials whatever
+    /// they are called, so `env.json` leaves them out by name rather than by suffix.
+    declared_credential_vars: Vec<String>,
+    forwards_traces: bool,
+    codex_otel: Option<CodexOtelConfig>,
+}
+
+impl RunEnvironment {
+    pub fn prepare(
+        runner: Runner,
+        run_dir: &Path,
+        policy: EnvironmentPolicy,
+        case_env: Option<&CaseEnv>,
+        forwarding: TelemetryForwarding,
+    ) -> std::io::Result<Self> {
+        let host = host_environment();
+        let mut environment = Self::prepare_from(runner, run_dir, policy, case_env, &host)?;
+        environment.forward_telemetry(runner, forwarding, &host, ContentCapture::from_env());
+        Ok(environment)
+    }
+
+    pub(crate) fn forward_telemetry(
+        &mut self,
+        runner: Runner,
+        forwarding: TelemetryForwarding,
+        host: &BTreeMap<String, String>,
+        content: ContentCapture,
+    ) {
+        self.telemetry_vars = forwarding.harness_vars(runner, self.policy, host, content);
+        self.forwards_traces = forwarding.forwards_traces(runner, host);
+        self.codex_otel = (matches!(forwarding, TelemetryForwarding::On)
+            && runner.telemetry_passthrough() == HarnessPassthrough::CodexConfig)
+            .then(|| CodexOtelConfig::render(host, content))
+            .flatten();
+    }
+
+    /// The `[otel]` table to hand a codex run, when the operator forwarded telemetry
+    /// and configured somewhere to send it.
+    pub fn codex_otel(&self) -> Option<&CodexOtelConfig> {
+        self.codex_otel.as_ref()
+    }
+
+    /// Whether a harness configured through its environment was handed somewhere to
+    /// export spans of its own, which makes rebuilding them from its stdout a duplicate.
+    pub fn harness_exports_traces(&self) -> bool {
+        self.forwards_traces
+    }
+
+    pub(crate) fn prepare_from(
+        runner: Runner,
+        run_dir: &Path,
+        policy: EnvironmentPolicy,
+        case_env: Option<&CaseEnv>,
+        host: &BTreeMap<String, String>,
+    ) -> std::io::Result<Self> {
+        let basis = runner.config_home().basis();
+        let case_vars: BTreeMap<String, String> = case_env
+            .into_iter()
+            .flat_map(CaseEnv::iter)
+            .map(|(key, value)| (key.to_string(), value.to_string()))
+            .collect();
+        let declared_credential_vars = runner.declared_credential_vars(host);
+
+        if matches!(policy, EnvironmentPolicy::Inherited) {
+            let config_home = host_config_home_record(runner, host, basis)?;
+            let mut vars = host.clone();
+            vars.extend(case_vars.clone());
+            return Ok(Self {
+                policy,
+                vars,
+                case_vars,
+                config_home,
+                telemetry_vars: BTreeMap::new(),
+                declared_credential_vars,
+                forwards_traces: false,
+                codex_otel: None,
+            });
+        }
+
+        let admitted_credential_vars = runner.admitted_credential_vars(host, policy, &declared_credential_vars);
+        let mut vars = allowlisted(runner, host, &admitted_credential_vars);
+
+        let config_home = if matches!(policy, EnvironmentPolicy::Isolated) {
+            // Auth entries are linked to this path from inside the run's config home, so a
+            // relative one would resolve from there instead of from where trg was started.
+            let host_config_home = runner
+                .config_home()
+                .resolve_on_host(host)
+                .map(std::path::absolute)
+                .transpose()?;
+
+            // The harness starts in its workspace, not where trg was started, so a relative
+            // run directory would hand it a `HOME` and config home that resolve somewhere
+            // else entirely, or that a harness refuses outright. The path is also resolved
+            // through any symlink on the way to it: a harness that keeps private state may
+            // refuse a home it reaches through a link, as trogonai-agent does under macOS's
+            // `/tmp`, which is a link to `/private/tmp`.
+            let home = run_dir.join(RUN_HOME_DIR_NAME);
+            std::fs::create_dir_all(&home)?;
+            let home = std::fs::canonicalize(&home)?;
+            vars.insert("HOME".to_string(), path_string(&home));
+
+            let run_config_home = home.join(runner.config_home().dir_name());
+            std::fs::create_dir_all(&run_config_home)?;
+            if let HarnessConfigHome::Redirectable { var, .. } = runner.config_home() {
+                vars.insert(var.to_string(), path_string(&run_config_home));
+            }
+
+            if let Some(host_config_home) = &host_config_home {
+                link_auth_entries(runner, host_config_home, &run_config_home)?;
+                if let Some(var) = runner.credential_locator_var() {
+                    vars.entry(var.to_string())
+                        .or_insert_with(|| path_string(host_config_home));
+                }
+            }
+
+            Some(RecordedConfigHome::new(run_config_home, ConfigHomeOrigin::Run, basis)?)
+        } else {
+            host_config_home_record(runner, host, basis)?
+        };
+
+        vars.extend(case_vars.clone());
+
+        Ok(Self {
+            policy,
+            vars,
+            case_vars,
+            config_home,
+            telemetry_vars: BTreeMap::new(),
+            declared_credential_vars,
+            forwards_traces: false,
+            codex_otel: None,
+        })
+    }
+
+    pub fn policy(&self) -> EnvironmentPolicy {
+        self.policy
+    }
+
+    /// Where this run's harness found its config home, when the host gave it a `HOME`
+    /// to resolve one against.
+    pub fn config_home(&self) -> Option<&RecordedConfigHome> {
+        self.config_home.as_ref()
+    }
+
+    /// The document to write to this run's `env.json`.
+    pub fn record(&self) -> RecordedEnvironment {
+        RecordedEnvironment {
+            vars: self.recorded_vars(),
+            config_home: self.config_home.clone(),
+        }
+    }
+
+    pub fn apply(&self, command: &mut Command) {
+        if !matches!(self.policy, EnvironmentPolicy::Inherited) {
+            command.env_clear();
+            command.envs(&self.vars);
+        }
+        command.envs(&self.telemetry_vars);
+        command.envs(&self.case_vars);
+    }
+
+    /// What the run saw, for `env.json`, with secret-looking values left out.
+    pub fn recorded_vars(&self) -> BTreeMap<String, String> {
+        self.vars
+            .iter()
+            .chain(&self.telemetry_vars)
+            .filter(|(key, _)| {
+                !is_secret_env_key(key) && !is_exporter_header_var(key) && !self.declared_credential_vars.contains(*key)
+            })
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect()
+    }
+}
 
 /// Every `NAME` an opencode config reads through `{env:NAME}`.
 fn opencode_env_references(config: &str) -> Vec<String> {

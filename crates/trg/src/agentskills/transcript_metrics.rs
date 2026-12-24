@@ -31,33 +31,176 @@ impl fmt::Display for TurnCount {
     }
 }
 
-#[path = "transcript_metrics_types/__type_1_toolcallcount.rs"]
-mod __type_1_toolcallcount;
-pub use self::__type_1_toolcallcount::ToolCallCount;
+/// How many tool calls a run, or one tool within it, made.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+#[serde(transparent)]
+pub struct ToolCallCount(u64);
 
-#[path = "transcript_metrics_types/__type_2_resultbytes.rs"]
-mod __type_2_resultbytes;
-pub use self::__type_2_resultbytes::ResultBytes;
+impl ToolCallCount {
+    pub fn new(calls: u64) -> Self {
+        Self(calls)
+    }
 
-#[path = "transcript_metrics_types/__type_3_runcount.rs"]
-mod __type_3_runcount;
-pub use self::__type_3_runcount::RunCount;
+    pub fn get(self) -> u64 {
+        self.0
+    }
 
-#[path = "transcript_metrics_types/__type_4_observedtoolcall.rs"]
-mod __type_4_observedtoolcall;
-pub use self::__type_4_observedtoolcall::ObservedToolCall;
+    fn increment(&mut self) {
+        self.0 += 1;
+    }
+}
 
-#[path = "transcript_metrics_types/__type_5_toolusage.rs"]
-mod __type_5_toolusage;
-pub use self::__type_5_toolusage::ToolUsage;
+impl std::ops::Add for ToolCallCount {
+    type Output = Self;
 
-#[path = "transcript_metrics_types/__type_6_transcriptmetrics.rs"]
-mod __type_6_transcriptmetrics;
-pub use self::__type_6_transcriptmetrics::TranscriptMetrics;
+    fn add(self, other: Self) -> Self {
+        Self(self.0 + other.0)
+    }
+}
 
-#[path = "transcript_metrics_types/__type_7_tooltally.rs"]
-mod __type_7_tooltally;
-pub use self::__type_7_tooltally::ToolTally;
+impl fmt::Display for ToolCallCount {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+/// The size of one tool result as the harness handed it back to the model, in bytes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+#[serde(transparent)]
+pub struct ResultBytes(u64);
+
+impl ResultBytes {
+    pub fn new(bytes: u64) -> Self {
+        Self(bytes)
+    }
+
+    pub fn get(self) -> u64 {
+        self.0
+    }
+}
+
+impl fmt::Display for ResultBytes {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+/// How many runs a tally covers.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+#[serde(transparent)]
+pub struct RunCount(u64);
+
+impl RunCount {
+    pub fn new(runs: u64) -> Self {
+        Self(runs)
+    }
+
+    pub fn get(self) -> u64 {
+        self.0
+    }
+
+    pub fn of(runs: usize) -> Self {
+        Self(u64::try_from(runs).unwrap_or(u64::MAX))
+    }
+
+    fn increment(&mut self) {
+        self.0 += 1;
+    }
+}
+
+impl fmt::Display for RunCount {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+/// One tool call as a transcript recorded it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObservedToolCall<'a> {
+    pub tool: &'a str,
+    pub arguments: Option<&'a str>,
+    pub result: Option<&'a str>,
+}
+
+/// How a run used one tool.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ToolUsage {
+    pub tool: String,
+    pub calls: ToolCallCount,
+    /// Calls with the same arguments as an earlier call to this tool in the same run.
+    pub repeated_calls: ToolCallCount,
+    /// Absent when no call to this tool reported a result.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub largest_result_bytes: Option<ResultBytes>,
+}
+
+/// Turn and tool counts read off one run's transcript.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct TranscriptMetrics {
+    pub turns: TurnCount,
+    pub tool_calls: ToolCallCount,
+    /// Calls with the same tool and arguments as an earlier call in the same run.
+    pub repeated_tool_calls: ToolCallCount,
+    /// The most input tokens any single turn sent, cache reads and writes included.
+    /// Absent for a harness that reports usage only for the whole run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peak_turn_input_tokens: Option<u64>,
+    /// Ordered by tool name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tools: Vec<ToolUsage>,
+}
+
+impl TranscriptMetrics {
+    pub fn measure<'a>(
+        turns: TurnCount,
+        peak_turn_input_tokens: Option<u64>,
+        calls: impl IntoIterator<Item = ObservedToolCall<'a>>,
+    ) -> Self {
+        let mut tools: BTreeMap<&str, ToolUsage> = BTreeMap::new();
+        let mut seen: HashSet<(&str, &str)> = HashSet::new();
+        let mut tool_calls = ToolCallCount::default();
+        let mut repeated_tool_calls = ToolCallCount::default();
+        for call in calls {
+            tool_calls.increment();
+            let usage = tools.entry(call.tool).or_insert_with(|| ToolUsage {
+                tool: call.tool.to_string(),
+                calls: ToolCallCount::default(),
+                repeated_calls: ToolCallCount::default(),
+                largest_result_bytes: None,
+            });
+            usage.calls.increment();
+            if let Some(arguments) = call.arguments {
+                if !seen.insert((call.tool, arguments)) {
+                    usage.repeated_calls.increment();
+                    repeated_tool_calls.increment();
+                }
+            }
+            if let Some(result) = call.result {
+                let bytes = ResultBytes::new(u64::try_from(result.len()).unwrap_or(u64::MAX));
+                usage.largest_result_bytes = usage.largest_result_bytes.max(Some(bytes));
+            }
+        }
+        Self {
+            turns,
+            tool_calls,
+            repeated_tool_calls,
+            peak_turn_input_tokens,
+            tools: tools.into_values().collect(),
+        }
+    }
+}
+
+/// How every run in a set used one tool.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ToolTally {
+    pub tool: String,
+    /// Runs that called this tool at least once.
+    pub runs: RunCount,
+    pub calls: ToolCallCount,
+    pub repeated_calls: ToolCallCount,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub largest_result_bytes: Option<ResultBytes>,
+}
 
 /// Every tool any of `runs` called, ordered by tool name.
 pub fn tally_tools<'a>(runs: impl IntoIterator<Item = &'a TranscriptMetrics>) -> Vec<ToolTally> {

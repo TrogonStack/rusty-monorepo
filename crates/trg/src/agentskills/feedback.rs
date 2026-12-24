@@ -55,49 +55,124 @@ impl From<FeedbackError> for EvalError {
     }
 }
 
-#[path = "feedback_types/__type_1_feedbackseverity.rs"]
-mod __type_1_feedbackseverity;
-pub use self::__type_1_feedbackseverity::FeedbackSeverity;
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, clap::ValueEnum, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FeedbackSeverity {
+    Info,
+    Warning,
+    Blocker,
+}
 
-#[path = "feedback_types/__type_2_feedbackcategory.rs"]
-mod __type_2_feedbackcategory;
-pub use self::__type_2_feedbackcategory::FeedbackCategory;
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, clap::ValueEnum, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FeedbackCategory {
+    Correctness,
+    Style,
+    Completeness,
+    Other,
+}
 
-#[path = "feedback_types/__type_3_feedbacknote.rs"]
-mod __type_3_feedbacknote;
-pub use self::__type_3_feedbacknote::FeedbackNote;
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FeedbackNote {
+    pub severity: FeedbackSeverity,
+    pub category: FeedbackCategory,
+    pub text: String,
+}
 
-#[path = "feedback_types/__type_4_humanverdict.rs"]
-mod __type_4_humanverdict;
-pub use self::__type_4_humanverdict::HumanVerdict;
+/// A human reviewer's verdict on one grader's call, for the grader-agreement report.
+///
+/// `pass`/`fail` rather than a bool, so a `feedback.json` a reviewer reads without the
+/// schema in hand still says what it means.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum HumanVerdict {
+    Pass,
+    Fail,
+}
 
-#[path = "feedback_types/__type_5_assertionverdict.rs"]
-mod __type_5_assertionverdict;
-pub use self::__type_5_assertionverdict::AssertionVerdict;
+impl HumanVerdict {
+    pub fn passed(self) -> bool {
+        matches!(self, HumanVerdict::Pass)
+    }
+}
 
-#[path = "feedback_types/__type_6_feedbackdocument.rs"]
-mod __type_6_feedbackdocument;
-pub use self::__type_6_feedbackdocument::FeedbackDocument;
+impl std::fmt::Display for HumanVerdict {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            HumanVerdict::Pass => write!(f, "pass"),
+            HumanVerdict::Fail => write!(f, "fail"),
+        }
+    }
+}
 
-#[path = "feedback_types/__type_7_runfeedbackentry.rs"]
-mod __type_7_runfeedbackentry;
-pub use self::__type_7_runfeedbackentry::RunFeedbackEntry;
+/// A human label on one assertion, keyed by its stable id (`<eval-case-id>:g<index>`) in
+/// `FeedbackDocument::assertion_verdicts`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AssertionVerdict {
+    pub verdict: HumanVerdict,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rationale: Option<String>,
+}
 
-#[path = "feedback_types/__type_8_humanfeedbacksummary.rs"]
-mod __type_8_humanfeedbacksummary;
-pub use self::__type_8_humanfeedbacksummary::HumanFeedbackSummary;
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FeedbackDocument {
+    pub reviewer: String,
+    pub reviewed_at: String,
+    pub notes: Vec<FeedbackNote>,
+    /// Keyed by the stable assertion id a grader's result carries in `grading.json`.
+    /// A grader is only trustworthy where a human has actually looked, so this stays
+    /// empty rather than inferred until a reviewer records a verdict.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub assertion_verdicts: BTreeMap<String, AssertionVerdict>,
+}
 
-#[path = "feedback_types/__type_9_feedbackcountbyseverity.rs"]
-mod __type_9_feedbackcountbyseverity;
-pub use self::__type_9_feedbackcountbyseverity::FeedbackCountBySeverity;
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunFeedbackEntry {
+    pub run_id: String,
+    pub eval_case_id: String,
+    pub scenario_id: ScenarioKind,
+    pub source_path: String,
+    pub feedback: FeedbackDocument,
+}
 
-#[path = "feedback_types/__type_10_feedbackcountbycategory.rs"]
-mod __type_10_feedbackcountbycategory;
-pub use self::__type_10_feedbackcountbycategory::FeedbackCountByCategory;
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct HumanFeedbackSummary {
+    pub total_runs: usize,
+    pub reviewed_runs: usize,
+    pub pending_runs: usize,
+    pub by_severity: FeedbackCountBySeverity,
+    pub by_category: FeedbackCountByCategory,
+}
 
-#[path = "feedback_types/__type_11_improvementfeedbackrecord.rs"]
-mod __type_11_improvementfeedbackrecord;
-pub use self::__type_11_improvementfeedbackrecord::ImprovementFeedbackRecord;
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+pub struct FeedbackCountBySeverity {
+    pub info: usize,
+    pub warning: usize,
+    pub blocker: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+pub struct FeedbackCountByCategory {
+    pub correctness: usize,
+    pub style: usize,
+    pub completeness: usize,
+    pub other: usize,
+}
+
+/// Per-run feedback preserved for future iteration improvement prompts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ImprovementFeedbackRecord {
+    pub run_id: String,
+    pub eval_case_id: String,
+    pub scenario_id: ScenarioKind,
+    pub reviewer: String,
+    pub reviewed_at: String,
+    pub notes: Vec<FeedbackNote>,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 struct ReportRunsDocument {
@@ -119,29 +194,47 @@ struct ReportEvalCaseRef {
     assertion_ids: Vec<String>,
 }
 
-#[path = "feedback_types/__type_12_reportrunref.rs"]
-mod __type_12_reportrunref;
-pub(crate) use self::__type_12_reportrunref::ReportRunRef;
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub(crate) struct ReportRunRef {
+    pub(crate) id: String,
+    pub(crate) eval_case_id: String,
+    pub(crate) scenario_id: ScenarioKind,
+    pub(crate) paths: ReportRunPaths,
+}
 
-#[path = "feedback_types/__type_13_reportrunpaths.rs"]
-mod __type_13_reportrunpaths;
-pub(crate) use self::__type_13_reportrunpaths::ReportRunPaths;
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub(crate) struct ReportRunPaths {
+    pub(crate) workspace: String,
+}
 
-#[path = "feedback_types/__type_14_loadedreport.rs"]
-mod __type_14_loadedreport;
-pub(crate) use self::__type_14_loadedreport::LoadedReport;
+/// A report's runs, together with the assertion ids each eval case declared, so a
+/// caller can tell a graded assertion from one that was never scored without
+/// re-reading `report.json` itself.
+pub(crate) struct LoadedReport {
+    pub(crate) runs: Vec<ReportRunRef>,
+    pub(crate) assertion_ids_by_case: HashMap<String, Vec<String>>,
+}
 
-#[path = "feedback_types/__type_15_feedbackinitreport.rs"]
-mod __type_15_feedbackinitreport;
-pub use self::__type_15_feedbackinitreport::FeedbackInitReport;
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct FeedbackInitReport {
+    pub created: usize,
+    pub skipped: usize,
+}
 
-#[path = "feedback_types/__type_16_feedbackvalidatereport.rs"]
-mod __type_16_feedbackvalidatereport;
-pub use self::__type_16_feedbackvalidatereport::FeedbackValidateReport;
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct FeedbackValidateReport {
+    pub validated: usize,
+    pub errors: Vec<String>,
+}
 
-#[path = "feedback_types/__type_17_feedbacklabelreport.rs"]
-mod __type_17_feedbacklabelreport;
-pub use self::__type_17_feedbacklabelreport::FeedbackLabelReport;
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct FeedbackLabelReport {
+    pub run_id: String,
+    pub assertion_id: String,
+    pub verdict: HumanVerdict,
+    /// Whether this call replaced a verdict a prior `label` call had already recorded.
+    pub replaced: bool,
+}
 
 pub fn resolve_reviewer(override_reviewer: Option<&str>) -> Result<String> {
     if let Some(reviewer) = override_reviewer {

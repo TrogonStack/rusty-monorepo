@@ -47,17 +47,100 @@ pub struct DoctorArgs {
     pub output_format: OutputFormat,
 }
 
-#[path = "doctor_types/__type_1_outcome.rs"]
-mod __type_1_outcome;
-pub use self::__type_1_outcome::Outcome;
+/// What one check established.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "outcome", rename_all = "snake_case")]
+pub enum Outcome {
+    /// It answered, and the answer was yes.
+    Passed { detail: String },
+    /// It answered, and the answer was no.
+    Failed { detail: String, remedy: String },
+    /// It could not be answered, because an earlier check failed or because
+    /// the identity lacks the permission that would answer it, which is not
+    /// evidence that anything is broken.
+    Skipped { because: String },
+}
 
-#[path = "doctor_types/__type_2_check.rs"]
-mod __type_2_check;
-pub use self::__type_2_check::Check;
+impl Outcome {
+    fn passed(detail: impl Into<String>) -> Self {
+        Self::Passed { detail: detail.into() }
+    }
 
-#[path = "doctor_types/__type_3_report.rs"]
-mod __type_3_report;
-pub use self::__type_3_report::Report;
+    fn failed(detail: impl Into<String>, remedy: impl Into<String>) -> Self {
+        Self::Failed {
+            detail: detail.into(),
+            remedy: remedy.into(),
+        }
+    }
+
+    fn skipped(because: impl Into<String>) -> Self {
+        Self::Skipped {
+            because: because.into(),
+        }
+    }
+
+    fn label(&self) -> &'static str {
+        match self {
+            Self::Passed { .. } => "ok",
+            Self::Failed { .. } => "FAILED",
+            Self::Skipped { .. } => "skipped",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Check {
+    pub name: &'static str,
+    #[serde(flatten)]
+    pub outcome: Outcome,
+}
+
+impl Check {
+    fn new(name: &'static str, outcome: Outcome) -> Self {
+        Self { name, outcome }
+    }
+}
+
+/// Everything one `doctor` run found.
+#[derive(Debug, Clone, Serialize)]
+pub struct Report {
+    pub backend: String,
+    pub kind: &'static str,
+    /// Where this backend puts things, in one line.
+    pub target: String,
+    pub checks: Vec<Check>,
+}
+
+impl Report {
+    pub fn is_healthy(&self) -> bool {
+        !self.checks.iter().any(|c| matches!(c.outcome, Outcome::Failed { .. }))
+    }
+
+    pub fn exit_code(&self) -> ExitCode {
+        ExitCode::from_success(self.is_healthy())
+    }
+
+    /// Aligned so the outcomes read down a column, since the whole point is to
+    /// find the one line that is not `ok`.
+    pub fn to_text(&self) -> String {
+        let mut out = format!("backend  {} ({})\ntarget   {}\n", self.backend, self.kind, self.target);
+
+        for check in &self.checks {
+            out.push_str(&format!("\n  {:<8} {:<14} ", check.outcome.label(), check.name));
+            match &check.outcome {
+                Outcome::Passed { detail } => out.push_str(detail),
+                Outcome::Skipped { because } => out.push_str(because),
+                Outcome::Failed { detail, remedy } => {
+                    out.push_str(detail);
+                    out.push_str(&format!("\n  {:<8} {:<14} {remedy}", "", ""));
+                }
+            }
+        }
+
+        out.push('\n');
+        out
+    }
+}
 
 /// The span one backend's diagnosis runs under. An unhealthy backend is the
 /// diagnosis succeeding at its job, so it is recorded as a finding rather
@@ -454,9 +537,39 @@ async fn onepassword(name: &str, op: &OnePasswordBackend) -> Report {
     ])
 }
 
-#[path = "doctor_types/__type_4_diagnosis.rs"]
-mod __type_4_diagnosis;
-pub use self::__type_4_diagnosis::Diagnosis;
+/// Every subject one `doctor` run looked at.
+///
+/// A config declaring several backends is one an operator is midway through
+/// setting up, which is exactly when checking them one at a time is the least
+/// useful thing to be asked to do.
+#[derive(Debug, Clone, Serialize)]
+pub struct Diagnosis {
+    pub backends: Vec<Report>,
+}
+
+impl Diagnosis {
+    pub fn is_healthy(&self) -> bool {
+        self.backends.iter().all(Report::is_healthy)
+    }
+
+    pub fn exit_code(&self) -> ExitCode {
+        ExitCode::from_success(self.is_healthy())
+    }
+
+    pub fn to_text(&self) -> String {
+        let mut out = self.backends.iter().map(Report::to_text).collect::<Vec<_>>().join("\n");
+
+        if self.backends.len() > 1 {
+            let failed = self.backends.iter().filter(|r| !r.is_healthy()).count();
+            out.push_str(&format!(
+                "\n{} backends checked, {failed} failed\n",
+                self.backends.len()
+            ));
+        }
+
+        out
+    }
+}
 
 /// Diagnose one named backend, or every declared one.
 ///

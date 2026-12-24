@@ -50,21 +50,57 @@ impl HashAlgorithm {
     }
 }
 
-#[path = "sshsig_types/__type_1_emptynamespaceerror.rs"]
-mod __type_1_emptynamespaceerror;
-pub use self::__type_1_emptynamespaceerror::EmptyNamespaceError;
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("a namespace must not be empty")]
+pub struct EmptyNamespaceError;
 
-#[path = "sshsig_types/__type_2_namespace.rs"]
-mod __type_2_namespace;
-pub use self::__type_2_namespace::Namespace;
+/// What a signature is for, such as `git`. A verifier names the namespace it
+/// expects, so this is what stops a signature from being accepted elsewhere.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Namespace(String);
 
-#[path = "sshsig_types/__type_3_signaturelengtherror.rs"]
-mod __type_3_signaturelengtherror;
-pub use self::__type_3_signaturelengtherror::SignatureLengthError;
+impl Namespace {
+    pub fn new(name: impl Into<String>) -> Result<Self, EmptyNamespaceError> {
+        let name = name.into();
+        if name.is_empty() {
+            return Err(EmptyNamespaceError);
+        }
+        Ok(Self(name))
+    }
 
-#[path = "sshsig_types/__type_4_signature.rs"]
-mod __type_4_signature;
-pub use self::__type_4_signature::Signature;
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("a signature for this key must be {expected} bytes, got {got}")]
+pub struct SignatureLengthError {
+    expected: usize,
+    got: usize,
+}
+
+/// A raw signature made for one public key, so its length is already known to
+/// fit that key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Signature(Vec<u8>);
+
+impl Signature {
+    pub fn new(key: &PublicKey, bytes: &[u8]) -> Result<Self, SignatureLengthError> {
+        let expected = match key {
+            PublicKey::Ed25519(_) => ED25519_SIGNATURE_LEN,
+            PublicKey::Rsa(rsa) => rsa.modulus().len(),
+        };
+        if bytes.len() == expected {
+            Ok(Self(bytes.to_vec()))
+        } else {
+            Err(SignatureLengthError {
+                expected,
+                got: bytes.len(),
+            })
+        }
+    }
+}
 
 fn signature_type(key: &PublicKey) -> &'static str {
     match key {

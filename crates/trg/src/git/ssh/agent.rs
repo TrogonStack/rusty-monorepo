@@ -95,9 +95,14 @@ pub fn require_key(socket: &Path, key: &PublicKey) -> Result<(), AgentError> {
     Err(AgentError::KeyNotHeld)
 }
 
-#[path = "agent_types/__type_1_agentsigning.rs"]
-mod __type_1_agentsigning;
-pub use self::__type_1_agentsigning::AgentSigning;
+/// What `ssh-keygen -Y sign` is asked to do for one message.
+pub struct AgentSigning<'a> {
+    pub socket: &'a Path,
+    pub namespace: &'a str,
+    pub key_file: &'a Path,
+    pub options: &'a [String],
+    pub message: &'a [u8],
+}
 
 /// Sign `message` through the agent and return the armored signature.
 pub fn sign(request: &AgentSigning<'_>) -> Result<Vec<u8>, AgentError> {

@@ -122,21 +122,64 @@ pub enum AuthCommands {
     Logout(LogoutArgs),
 }
 
-#[path = "mod_types/__type_1_loginargs.rs"]
-mod __type_1_loginargs;
-pub use self::__type_1_loginargs::LoginArgs;
+#[derive(Args, Debug, Clone)]
+pub struct LoginArgs {
+    /// Server name as it appears under `[mcp.servers.<name>]`.
+    #[arg(long)]
+    pub server: String,
 
-#[path = "mod_types/__type_2_statusargs.rs"]
-mod __type_2_statusargs;
-pub use self::__type_2_statusargs::StatusArgs;
+    /// Output format. The authorize URL and the browser prompt go to stderr
+    /// under either one; `json` prints only the outcome of the flow.
+    #[arg(long, value_enum, default_value_t = OutputFormat::Text)]
+    pub output_format: OutputFormat,
 
-#[path = "mod_types/__type_3_logoutargs.rs"]
-mod __type_3_logoutargs;
-pub use self::__type_3_logoutargs::LogoutArgs;
+    /// Discard whatever is stored and run the flow again, even when the stored
+    /// credentials still work.
+    #[arg(long)]
+    pub force: bool,
+}
 
-#[path = "mod_types/__type_4_autherror.rs"]
-mod __type_4_autherror;
-pub use self::__type_4_autherror::AuthError;
+impl LoginArgs {
+    fn reuse(&self) -> Reuse {
+        if self.force {
+            Reuse::Discard
+        } else {
+            Reuse::Verify
+        }
+    }
+}
+
+#[derive(Args, Debug, Clone)]
+pub struct StatusArgs {
+    /// Server name as it appears under `[mcp.servers.<name>]`.
+    #[arg(long)]
+    pub server: String,
+
+    /// Output format. Neither format emits a token; `json` prints the same
+    /// redacted summary the text form describes.
+    #[arg(long, value_enum, default_value_t = OutputFormat::Text)]
+    pub output_format: OutputFormat,
+}
+
+#[derive(Args, Debug, Clone)]
+pub struct LogoutArgs {
+    /// Server name as it appears under `[mcp.servers.<name>]`.
+    #[arg(long)]
+    pub server: String,
+
+    /// Output format.
+    #[arg(long, value_enum, default_value_t = OutputFormat::Text)]
+    pub output_format: OutputFormat,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum AuthError {
+    #[error("{0}")]
+    Ensure(#[from] EnsureError),
+
+    #[error("OAuth: {0}")]
+    Store(#[from] rmcp::transport::auth::AuthError),
+}
 
 impl AuthCommands {
     pub fn server_name(&self) -> &str {

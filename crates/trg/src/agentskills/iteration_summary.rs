@@ -34,69 +34,231 @@ pub struct IterationSummaryOptions {
     pub efficiency_tolerances: EfficiencyTolerances,
 }
 
-#[path = "iteration_summary_types/__type_1_iterationsummarydocument.rs"]
-mod __type_1_iterationsummarydocument;
-pub use self::__type_1_iterationsummarydocument::IterationSummaryDocument;
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct IterationSummaryDocument {
+    pub report_id: String,
+    pub iteration: u32,
+    pub generated_at: String,
+    pub failed_runs_mode: FailedRunsMode,
+    pub always_pass: Vec<AssertionStabilityRecord>,
+    pub always_fail: Vec<AssertionStabilityRecord>,
+    pub helped_by_skill: Vec<HelpedBySkillRecord>,
+    pub flaky_assertions: Vec<FlakyAssertionRecord>,
+    pub timing_outliers: Vec<TimingOutlierRecord>,
+    pub token_outliers: Vec<TokenOutlierRecord>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cross_iteration: Option<CrossIterationSection>,
+    /// The same assertion stability and with-skill-vs-without-skill records, narrowed to
+    /// each split, so a train gain and a flat test result sit side by side with the
+    /// overall numbers above.
+    pub by_split: BTreeMap<EvalSplit, SplitSummary>,
+    /// Set when the overall `with_skill` assertion pass rate has cleared its headroom
+    /// threshold, so a change to the skill has no room left to show up in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub headroom: Option<HeadroomWarning>,
+    /// Whether this iteration's `with_skill` arm beat the previous iteration's on each
+    /// split, and what that says about keeping or reverting the change. Absent when there
+    /// is no previous iteration to compare against.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub keep_or_revert: Option<KeepOrRevertSection>,
+    /// How each scenario's runs used each tool, from the runs whose transcripts were
+    /// measured. Empty for a report recorded before transcripts were measured.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tool_usage: Vec<ScenarioToolUsage>,
+}
 
-#[path = "iteration_summary_types/__type_2_scenariotoolusage.rs"]
-mod __type_2_scenariotoolusage;
-pub use self::__type_2_scenariotoolusage::ScenarioToolUsage;
+/// Every tool one scenario's runs called, so a tool whose results flood a turn or whose
+/// calls keep repeating stands out from the run totals it is buried in.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+pub struct ScenarioToolUsage {
+    pub scenario: ScenarioKind,
+    /// Runs whose transcripts were measured.
+    pub measured_runs: RunCount,
+    pub tools: Vec<ToolTally>,
+}
 
-#[path = "iteration_summary_types/__type_3_suitecomparison.rs"]
-mod __type_3_suitecomparison;
-pub use self::__type_3_suitecomparison::SuiteComparison;
+/// Whether the eval suite is the same one the previous iteration ran, which the
+/// keep-or-revert verdict below depends on: a pass-rate change against a suite that
+/// gained or lost cases is not a change in the skill.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, JsonSchema)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum SuiteComparison {
+    SameSuite,
+    DifferentSuites {
+        current_suite_hash: String,
+        previous_suite_hash: String,
+    },
+}
 
-#[path = "iteration_summary_types/__type_4_splitdelta.rs"]
-mod __type_4_splitdelta;
-pub use self::__type_4_splitdelta::SplitDelta;
+/// The `with_skill` assertion and run pass-rate change between this iteration and the
+/// previous one, and the 95% intervals around each. The assertion pass rate drives the
+/// verdict this rides alongside: it pools every scored assertion rather than collapsing a
+/// case with three assertions and one with one assertion to the same single vote a run
+/// pass rate would give them, so it moves on the same evidence the reviewer's bundle does.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, JsonSchema)]
+pub struct SplitDelta {
+    pub assertion_pass_rate_delta: f64,
+    pub assertion_pass_rate_delta_interval: Interval,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub run_pass_rate_delta: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub run_pass_rate_delta_interval: Option<Interval>,
+    /// Change in the fraction of cases where at least one attempt passed ("pass@k"),
+    /// `None` when a split drew no graded case in one or both iterations. Distinct from
+    /// `run_pass_rate_delta`: that pools attempts, this pools cases, so the two read
+    /// differently once a case draws more than one attempt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pass_at_k_delta: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pass_at_k_delta_interval: Option<Interval>,
+    /// Change in the fraction of cases where every attempt passed ("pass^k"), the matched
+    /// aggregate `pass_at_k_delta` is often mistaken for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pass_pow_k_delta: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pass_pow_k_delta_interval: Option<Interval>,
+}
 
-#[path = "iteration_summary_types/__type_5_splitverdict.rs"]
-mod __type_5_splitverdict;
-pub use self::__type_5_splitverdict::SplitVerdict;
+/// The verdict for one split's `with_skill` delta against the previous iteration, derived
+/// from whether `assertion_pass_rate_delta_interval` excludes zero.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, JsonSchema)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum SplitVerdict {
+    /// The interval sits entirely above zero: this split's `with_skill` arm did better.
+    Improved(SplitDelta),
+    /// The interval sits entirely below zero: this split's `with_skill` arm did worse.
+    Regressed(SplitDelta),
+    /// The interval straddles zero: the change has not beaten this split's own noise.
+    Indistinguishable(SplitDelta),
+    /// Neither iteration scored a `with_skill` run on this split, so there is nothing to
+    /// compare. Never treated as `Indistinguishable`: silence about a split is not a
+    /// finding about it.
+    NoRuns,
+}
 
-#[path = "iteration_summary_types/__type_6_saturationcap.rs"]
-mod __type_6_saturationcap;
-pub use self::__type_6_saturationcap::SaturationCap;
+/// Why `recommendation` cannot be read as ordinary silence on the test split: the split it
+/// depends on most had already used up its room before this iteration ran, so no change
+/// could have shown as `improved` there regardless of what the change did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "reason", rename_all = "snake_case")]
+pub enum SaturationCap {
+    TestSplitSaturated,
+}
 
-#[path = "iteration_summary_types/__type_7_recommendation.rs"]
-mod __type_7_recommendation;
-pub use self::__type_7_recommendation::Recommendation;
+/// What the two verdicts above say to do with the change under review.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Recommendation {
+    /// The held-out split improved: the change generalized past the cases it was tuned on.
+    Keep,
+    /// The held-out split regressed: the change made the skill worse where it counts.
+    Revert,
+    /// Train improved while test did not, which is what a skill that learned the suite
+    /// instead of the task looks like.
+    SuspectedOverfitting,
+    /// Neither split moved far enough to say either way, or the suites being compared are
+    /// not the same suite.
+    Inconclusive,
+}
 
-#[path = "iteration_summary_types/__type_8_keeporrevertsection.rs"]
-mod __type_8_keeporrevertsection;
-pub use self::__type_8_keeporrevertsection::KeepOrRevertSection;
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, JsonSchema)]
+pub struct KeepOrRevertSection {
+    pub suites: SuiteComparison,
+    /// Empty when `suites` is `different_suites`, since a verdict across two different
+    /// suites is not a verdict about the change.
+    pub by_split: BTreeMap<EvalSplit, SplitVerdict>,
+    pub recommendation: Recommendation,
+    /// Set when the test split's `with_skill` arm has no headroom left, so `recommendation`
+    /// is not misread as an ordinary `inconclusive` or a clean `keep`: the split it depends
+    /// on most could not have shown `improved` here no matter what the change did.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub capped_by_saturation: Option<SaturationCap>,
+    /// Whether this iteration's `with_skill` runs cost more, ran longer or spent more
+    /// tokens than the previous iteration's. Kept apart from `recommendation`, which reads
+    /// pass rates only. Absent from a document written before these verdicts existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub efficiency: Option<EfficiencySection>,
+}
 
-#[path = "iteration_summary_types/__type_9_splitsummary.rs"]
-mod __type_9_splitsummary;
-pub use self::__type_9_splitsummary::SplitSummary;
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct SplitSummary {
+    pub always_pass: Vec<AssertionStabilityRecord>,
+    pub always_fail: Vec<AssertionStabilityRecord>,
+    pub helped_by_skill: Vec<HelpedBySkillRecord>,
+    /// Set when this split's `with_skill` assertion pass rate has cleared its headroom
+    /// threshold, which matters most on the test split: the keep-or-revert verdict can
+    /// never read `improved` there once it has.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub headroom: Option<HeadroomWarning>,
+}
 
-#[path = "iteration_summary_types/__type_10_assertionkey.rs"]
-mod __type_10_assertionkey;
-pub use self::__type_10_assertionkey::AssertionKey;
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash, JsonSchema)]
+pub struct AssertionKey {
+    pub eval_id: String,
+    pub assertion_text: String,
+}
 
-#[path = "iteration_summary_types/__type_11_assertionstabilityrecord.rs"]
-mod __type_11_assertionstabilityrecord;
-pub use self::__type_11_assertionstabilityrecord::AssertionStabilityRecord;
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct AssertionStabilityRecord {
+    pub eval_case_id: String,
+    pub assertion: String,
+    pub attempts_observed: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cross_iteration_delta: Option<CrossIterationDelta>,
+}
 
-#[path = "iteration_summary_types/__type_12_crossiterationdelta.rs"]
-mod __type_12_crossiterationdelta;
-pub use self::__type_12_crossiterationdelta::CrossIterationDelta;
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CrossIterationDelta {
+    New,
+    Stable,
+    Lost,
+}
 
-#[path = "iteration_summary_types/__type_13_helpedbyskillrecord.rs"]
-mod __type_13_helpedbyskillrecord;
-pub use self::__type_13_helpedbyskillrecord::HelpedBySkillRecord;
+/// `delta` is a subtraction between two pass rates, each already a ratio over its own
+/// arm's attempts. Nothing about `with_skill_pass_rate` or `without_skill_pass_rate`
+/// says whether that ratio was drawn from three attempts or thirty, so the attempt
+/// counts ride alongside it rather than being left for a reader to assume.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct HelpedBySkillRecord {
+    pub eval_case_id: String,
+    pub assertion: String,
+    pub with_skill_pass_rate: f64,
+    pub without_skill_pass_rate: f64,
+    pub delta: f64,
+    pub with_skill_attempts: u32,
+    pub without_skill_attempts: u32,
+}
 
-#[path = "iteration_summary_types/__type_14_timingoutlierrecord.rs"]
-mod __type_14_timingoutlierrecord;
-pub use self::__type_14_timingoutlierrecord::TimingOutlierRecord;
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct TimingOutlierRecord {
+    pub eval_case_id: String,
+    pub scenario_id: String,
+    pub attempt: u32,
+    pub duration_ms: u64,
+    pub median_ms: f64,
+    pub mad_ms: f64,
+}
 
-#[path = "iteration_summary_types/__type_15_tokenoutlierrecord.rs"]
-mod __type_15_tokenoutlierrecord;
-pub use self::__type_15_tokenoutlierrecord::TokenOutlierRecord;
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct TokenOutlierRecord {
+    pub eval_case_id: String,
+    pub scenario_id: String,
+    pub attempt: u32,
+    pub total_tokens: u64,
+    pub median_tokens: f64,
+    pub mad_tokens: f64,
+}
 
-#[path = "iteration_summary_types/__type_16_crossiterationsection.rs"]
-mod __type_16_crossiterationsection;
-pub use self::__type_16_crossiterationsection::CrossIterationSection;
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct CrossIterationSection {
+    pub previous_report_id: String,
+    pub previous_iteration: u32,
+    pub newly_always_pass: Vec<AssertionStabilityRecord>,
+    pub no_longer_always_pass: Vec<AssertionStabilityRecord>,
+    pub newly_always_fail: Vec<AssertionStabilityRecord>,
+    pub no_longer_always_fail: Vec<AssertionStabilityRecord>,
+}
 
 #[derive(Debug, Clone, Deserialize)]
 struct ReportForSummary {
@@ -1333,9 +1495,26 @@ fn diff_records(
         .collect()
 }
 
-#[path = "iteration_summary_types/__type_17_previousreport.rs"]
-mod __type_17_previousreport;
-pub use self::__type_17_previousreport::PreviousReport;
+/// A previous report a scan has already located and parsed, so a caller reads its
+/// `report.json` exactly once no matter how many projections of it are needed.
+pub struct PreviousReport {
+    dir: PathBuf,
+    document: serde_json::Value,
+}
+
+impl PreviousReport {
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    pub fn drift_snapshot(&self) -> Result<eval_suite_drift::ReportDriftSnapshot> {
+        eval_suite_drift::report_drift_snapshot_from_value(&self.document)
+    }
+
+    fn report_for_summary(&self) -> Result<ReportForSummary> {
+        serde_json::from_value(self.document.clone()).map_err(EvalError::from)
+    }
+}
 
 pub fn detect_previous_report_dir(report_dir: &Path, current_iteration: u32) -> Option<PreviousReport> {
     if current_iteration <= 1 {

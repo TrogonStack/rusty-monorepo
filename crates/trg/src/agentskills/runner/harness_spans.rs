@@ -42,9 +42,32 @@ pub struct HarnessStream<'a> {
     pub ended: StreamEnd,
 }
 
-#[path = "harness_spans_types/__type_1_streamend.rs"]
-mod __type_1_streamend;
-pub use self::__type_1_streamend::StreamEnd;
+/// How a harness's stdout stopped, and when.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StreamEnd {
+    /// The harness exited on its own.
+    Exited(SystemTime),
+    /// The run's time limit killed the harness.
+    TimedOut(SystemTime),
+    /// One of the run's caps on tool calls or turns killed the harness.
+    CapReached(SystemTime),
+}
+
+impl StreamEnd {
+    fn at(self) -> SystemTime {
+        match self {
+            Self::Exited(at) | Self::TimedOut(at) | Self::CapReached(at) => at,
+        }
+    }
+
+    fn unfinished(self) -> StepFailure {
+        match self {
+            Self::Exited(_) => StepFailure::Unfinished,
+            Self::TimedOut(_) => StepFailure::TimedOut,
+            Self::CapReached(_) => StepFailure::BudgetExhausted,
+        }
+    }
+}
 
 impl<'a> HarnessStream<'a> {
     fn events(&self) -> impl Iterator<Item = (Value, SystemTime)> + 'a {
@@ -63,29 +86,151 @@ fn parse_event(line: &[u8]) -> Option<Value> {
     serde_json::from_str::<Value>(text).ok()
 }
 
-#[path = "harness_spans_types/__type_2_turnusage.rs"]
-mod __type_2_turnusage;
-pub use self::__type_2_turnusage::TurnUsage;
+/// Token counts one model turn reported, each `None` when the harness left it out.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TurnUsage {
+    pub input: Option<u64>,
+    pub output: Option<u64>,
+    pub cache_read: Option<u64>,
+    pub cache_write: Option<u64>,
+}
 
-#[path = "harness_spans_types/__type_3_stepfailure.rs"]
-mod __type_3_stepfailure;
-pub use self::__type_3_stepfailure::StepFailure;
+impl TurnUsage {
+    fn read(block: Option<&Value>, names: [&str; 4]) -> Self {
+        let count = |name: &str| block.and_then(|block| block.get(name)).and_then(Value::as_u64);
+        Self {
+            input: count(names[0]),
+            output: count(names[1]),
+            cache_read: count(names[2]),
+            cache_write: count(names[3]),
+        }
+    }
 
-#[path = "harness_spans_types/__type_4_stepkind.rs"]
-mod __type_4_stepkind;
-pub use self::__type_4_stepkind::StepKind;
+    /// Every input token the call sent, cached or not; `None` when none were reported.
+    fn sent(self) -> Option<u64> {
+        [self.input, self.cache_read, self.cache_write]
+            .into_iter()
+            .flatten()
+            .reduce(u64::saturating_add)
+    }
 
-#[path = "harness_spans_types/__type_5_harnessstep.rs"]
-mod __type_5_harnessstep;
-pub use self::__type_5_harnessstep::HarnessStep;
+    fn attributes(self) -> impl Iterator<Item = KeyValue> {
+        [
+            (GEN_AI_USAGE_INPUT_TOKENS, self.input),
+            (GEN_AI_USAGE_OUTPUT_TOKENS, self.output),
+            (GEN_AI_USAGE_CACHE_READ_INPUT_TOKENS, self.cache_read),
+            (GEN_AI_USAGE_CACHE_WRITE_INPUT_TOKENS, self.cache_write),
+        ]
+        .into_iter()
+        .filter_map(|(key, value)| value.map(|value| KeyValue::new(key, i64::try_from(value).unwrap_or(i64::MAX))))
+    }
+}
 
-#[path = "harness_spans_types/__type_6_harnesssummary.rs"]
-mod __type_6_harnesssummary;
-pub use self::__type_6_harnesssummary::HarnessSummary;
+/// Why a rebuilt span is marked failed, as its low-cardinality `error.type`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StepFailure {
+    /// The harness reported the tool call itself failed.
+    ToolError,
+    /// The turn the harness reported as failed.
+    TurnFailed,
+    /// The harness exited before the step reported finishing.
+    Unfinished,
+    /// The run's time limit killed the harness before the step reported finishing.
+    TimedOut,
+    /// A cap on the run's tool calls or turns killed the harness before the step
+    /// reported finishing.
+    BudgetExhausted,
+}
 
-#[path = "harness_spans_types/__type_7_reconstruction.rs"]
-mod __type_7_reconstruction;
-pub use self::__type_7_reconstruction::Reconstruction;
+impl StepFailure {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ToolError => "tool_error",
+            Self::TurnFailed => "turn_failed",
+            Self::Unfinished => "unfinished",
+            Self::TimedOut => "timeout",
+            Self::BudgetExhausted => "budget_exhausted",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum StepKind {
+    Chat {
+        /// The model `trg` asked the harness for, absent when the harness chose.
+        request_model: Option<String>,
+        /// The model the harness's stream says answered.
+        response_model: Option<String>,
+        response_id: Option<String>,
+        usage: TurnUsage,
+    },
+    Tool {
+        name: String,
+        call_id: String,
+        arguments: Option<String>,
+        result: Option<String>,
+    },
+}
+
+/// One `chat` or `execute_tool` span, rebuilt.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HarnessStep {
+    pub kind: StepKind,
+    pub start: SystemTime,
+    pub end: SystemTime,
+    pub failure: Option<StepFailure>,
+}
+
+impl HarnessStep {
+    pub fn name(&self) -> String {
+        match &self.kind {
+            StepKind::Chat {
+                request_model,
+                response_model,
+                ..
+            } => match request_model.as_ref().or(response_model.as_ref()) {
+                Some(model) => format!("{} {model}", gen_ai_operation_name::CHAT),
+                None => gen_ai_operation_name::CHAT.to_string(),
+            },
+            StepKind::Tool { name, .. } => format!("{} {name}", gen_ai_operation_name::EXECUTE_TOOL),
+        }
+    }
+
+    pub fn is_tool(&self) -> bool {
+        matches!(self.kind, StepKind::Tool { .. })
+    }
+
+    pub fn duration_secs(&self) -> f64 {
+        self.end
+            .duration_since(self.start)
+            .map(|elapsed| elapsed.as_secs_f64())
+            .unwrap_or_default()
+    }
+}
+
+/// What the harness's terminal event said about the whole invocation.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HarnessSummary {
+    pub duration_ms: Option<u64>,
+    pub api_duration_ms: Option<u64>,
+    pub response_model: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Reconstruction {
+    pub steps: Vec<HarnessStep>,
+    pub summary: HarnessSummary,
+}
+
+impl Reconstruction {
+    pub fn tool_calls(&self) -> usize {
+        self.steps.iter().filter(|step| step.is_tool()).count()
+    }
+
+    pub fn inference_calls(&self) -> usize {
+        self.steps.len() - self.tool_calls()
+    }
+}
 
 /// Whether tool arguments and results may be copied onto the rebuilt spans.
 #[derive(Debug, Clone, Copy)]
@@ -193,9 +338,75 @@ fn rebuild(runner: Runner, stream: HarnessStream, request_model: Option<&str>, c
     live.finish(stream.ended)
 }
 
-#[path = "harness_spans_types/__type_8_livereconstruction.rs"]
-mod __type_8_livereconstruction;
-pub use self::__type_8_livereconstruction::LiveReconstruction;
+/// A reconstruction fed one line at a time, so a run can be watched while it executes
+/// and stopped at the step that crossed one of its caps.
+pub struct LiveReconstruction {
+    runner: Runner,
+    builder: StepBuilder,
+    content: ToolContent,
+    codex_turn: Option<CodexTurn>,
+    cursor_model: Option<String>,
+    /// Whether the open opencode step has run a tool yet, which is where its model call ended.
+    opencode_tool_seen: bool,
+}
+
+impl LiveReconstruction {
+    fn begin(runner: Runner, started_at: SystemTime, request_model: Option<&str>, content: ToolContent) -> Self {
+        Self {
+            runner,
+            builder: StepBuilder::new(started_at, request_model),
+            content,
+            codex_turn: None,
+            cursor_model: None,
+            opencode_tool_seen: false,
+        }
+    }
+
+    /// Counts steps without keeping what any of them carried.
+    pub fn counting(runner: Runner, started_at: SystemTime) -> Self {
+        Self::begin(runner, started_at, None, ToolContent(false))
+    }
+
+    pub fn observe_line(&mut self, line: &[u8], at: SystemTime) {
+        if let Some(event) = parse_event(line) {
+            self.observe(&event, at);
+        }
+    }
+
+    fn observe(&mut self, event: &Value, at: SystemTime) {
+        match self.runner {
+            Runner::ClaudeCode => claude_code(&mut self.builder, event, at, self.content),
+            Runner::Codex => codex(&mut self.builder, &mut self.codex_turn, event, at, self.content),
+            Runner::CursorAgent => cursor_agent(&mut self.builder, &mut self.cursor_model, event, at, self.content),
+            Runner::TrogonaiAgent => trogonai_agent(&mut self.builder, event, at, self.content),
+            Runner::OpenCode => opencode(&mut self.builder, &mut self.opencode_tool_seen, event, at, self.content),
+            Runner::Pi => pi(&mut self.builder, event, at, self.content),
+        }
+    }
+
+    /// Tool calls seen so far, including any still running.
+    pub fn tool_calls(&self) -> usize {
+        self.builder.steps.iter().filter(|step| step.is_tool()).count() + self.builder.tools.len()
+    }
+
+    /// Model calls seen so far, including one still answering.
+    pub fn model_calls(&self) -> usize {
+        self.builder.steps.iter().filter(|step| !step.is_tool()).count() + usize::from(self.builder.turn.is_some())
+    }
+
+    fn finish(mut self, ended: StreamEnd) -> Reconstruction {
+        if self.runner == Runner::CursorAgent && self.builder.summary.response_model.is_none() {
+            self.builder.summary.response_model = self.cursor_model.take();
+        }
+        // An opencode step whose tool already started had finished its model call there;
+        // only the `step_finish` carrying its usage is missing. The stream ending now does
+        // not stretch that call over the tool's run or fail it.
+        if self.runner == Runner::OpenCode && self.opencode_tool_seen {
+            self.builder.close_turn(None);
+        }
+        self.builder.finish(ended)
+    }
+}
 
 struct OpenTool {
     name: String,

@@ -90,57 +90,329 @@ impl fmt::Debug for Fingerprint {
     }
 }
 
-#[path = "mirror_types/__type_1_mirrorname.rs"]
-mod __type_1_mirrorname;
-pub use self::__type_1_mirrorname::MirrorName;
+/// The name a `[secrets.mirrors.<name>]` table is declared under.
+///
+/// Limited to what a TOML bare key holds, so a mirror can always be written
+/// as `[secrets.mirrors.<name>]` without quoting and can be typed on the
+/// command line as it is written in the file.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Deserialize)]
+#[serde(try_from = "String")]
+pub struct MirrorName(String);
 
-#[path = "mirror_types/__type_2_mirrornameerror.rs"]
-mod __type_2_mirrornameerror;
-pub use self::__type_2_mirrornameerror::MirrorNameError;
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum MirrorNameError {
+    #[error("a mirror name must not be empty")]
+    Empty,
 
-#[path = "mirror_types/__type_3_mirrorconfig.rs"]
-mod __type_3_mirrorconfig;
-pub use self::__type_3_mirrorconfig::MirrorConfig;
+    #[error("mirror name `{0}` may hold only ASCII letters, digits, `-` and `_`")]
+    Characters(String),
+}
 
-#[path = "mirror_types/__type_4_rawmirrortarget.rs"]
-mod __type_4_rawmirrortarget;
-pub use self::__type_4_rawmirrortarget::RawMirrorTarget;
+impl MirrorName {
+    pub fn parse(raw: &str) -> Result<Self, MirrorNameError> {
+        if raw.is_empty() {
+            return Err(MirrorNameError::Empty);
+        }
+        if !raw.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')) {
+            return Err(MirrorNameError::Characters(raw.to_string()));
+        }
+        Ok(Self(raw.to_string()))
+    }
 
-#[path = "mirror_types/__type_5_rawtransittarget.rs"]
-mod __type_5_rawtransittarget;
-pub use self::__type_5_rawtransittarget::RawTransitTarget;
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
 
-#[path = "mirror_types/__type_6_rawmirrortargetfields.rs"]
-mod __type_6_rawmirrortargetfields;
-pub use self::__type_6_rawmirrortargetfields::RawMirrorTargetFields;
+impl TryFrom<String> for MirrorName {
+    type Error = MirrorNameError;
 
-#[path = "mirror_types/__type_7_rawmirrortargeterror.rs"]
-mod __type_7_rawmirrortargeterror;
-pub use self::__type_7_rawmirrortargeterror::RawMirrorTargetError;
+    fn try_from(raw: String) -> Result<Self, Self::Error> {
+        Self::parse(&raw)
+    }
+}
 
-#[path = "mirror_types/__type_8_valuetarget.rs"]
-mod __type_8_valuetarget;
-pub use self::__type_8_valuetarget::ValueTarget;
+impl fmt::Display for MirrorName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
 
-#[path = "mirror_types/__type_9_secrettarget.rs"]
-mod __type_9_secrettarget;
-pub use self::__type_9_secrettarget::SecretTarget;
+/// One `[secrets.mirrors.<name>]` table as the file spelled it.
+///
+/// The source is the inline table a var is written as, so a value is
+/// addressed here exactly as it is anywhere else in the config. A target is
+/// that same table, or a Transit key addressed the way a signer addresses one.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct MirrorConfig {
+    pub source: RawSecretVar,
+    pub targets: Vec<RawMirrorTarget>,
+}
 
-#[path = "mirror_types/__type_10_transittarget.rs"]
-mod __type_10_transittarget;
-pub use self::__type_10_transittarget::TransitTarget;
+/// One entry of `targets` as the file spelled it: either a var (`backend`
+/// with `path` and `key`, `ref`, or `secret`), or `backend` with `transit_key`
+/// and optionally `transit_mount`.
+///
+/// Both spellings share one table because the fields present tell which one
+/// applies, the way they do for a signer address. The choice is made while
+/// parsing, so a Transit target that also carries an address, or a mount with
+/// no key, cannot be built.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(try_from = "RawMirrorTargetFields")]
+pub enum RawMirrorTarget {
+    Var(RawSecretVar),
+    Transit(RawTransitTarget),
+}
 
-#[path = "mirror_types/__type_11_mirrortarget.rs"]
-mod __type_11_mirrortarget;
-pub use self::__type_11_mirrortarget::MirrorTarget;
+/// A Transit target as the file spelled it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RawTransitTarget {
+    pub backend: String,
+    pub transit_key: String,
+    pub transit_mount: Option<String>,
+}
 
-#[path = "mirror_types/__type_12_mirror.rs"]
-mod __type_12_mirror;
-pub use self::__type_12_mirror::Mirror;
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RawMirrorTargetFields {
+    backend: String,
+    #[serde(default)]
+    path: Option<String>,
+    #[serde(default)]
+    key: Option<String>,
+    #[serde(default, rename = "ref")]
+    reference: Option<String>,
+    #[serde(default)]
+    secret: Option<String>,
+    #[serde(default)]
+    transit_key: Option<String>,
+    #[serde(default)]
+    transit_mount: Option<String>,
+}
 
-#[path = "mirror_types/__type_13_mirrorconfigerror.rs"]
-mod __type_13_mirrorconfigerror;
-pub use self::__type_13_mirrorconfigerror::MirrorConfigError;
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum RawMirrorTargetError {
+    #[error(
+        "a Transit target is `{{ backend, transit_key }}` with an optional `transit_mount`, and cannot also carry `path`, `key`, `ref` or `secret`"
+    )]
+    MixedTarget,
+
+    #[error("a Transit target needs `transit_key`")]
+    MissingTransitKey,
+
+    #[error(transparent)]
+    Address(#[from] AddressShapeError),
+}
+
+impl TryFrom<RawMirrorTargetFields> for RawMirrorTarget {
+    type Error = RawMirrorTargetError;
+
+    fn try_from(fields: RawMirrorTargetFields) -> Result<Self, Self::Error> {
+        let has_address =
+            fields.path.is_some() || fields.key.is_some() || fields.reference.is_some() || fields.secret.is_some();
+        match (fields.transit_key, fields.transit_mount) {
+            (None, None) => {
+                let address = RawAddress::from_parts(
+                    &fields.backend,
+                    fields.path,
+                    fields.key,
+                    fields.reference,
+                    fields.secret,
+                )?;
+                Ok(Self::Var(RawSecretVar::new(fields.backend, address)))
+            }
+            _ if has_address => Err(RawMirrorTargetError::MixedTarget),
+            (None, Some(_)) => Err(RawMirrorTargetError::MissingTransitKey),
+            (Some(transit_key), transit_mount) => Ok(Self::Transit(RawTransitTarget {
+                backend: fields.backend,
+                transit_key,
+                transit_mount,
+            })),
+        }
+    }
+}
+
+/// A value written into a backend that stores values.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ValueTarget {
+    var: SecretVar,
+    path: SecretPath,
+    key: SecretKey,
+}
+
+/// A Secret Manager secret that receives a new version.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SecretTarget {
+    var: SecretVar,
+    /// The project the backend writes into. Two backends may name one
+    /// project under different accounts, so the backend name does not say
+    /// which secret is written; this does.
+    project: GcpProject,
+    secret: GcpSecretId,
+}
+
+/// An OpenBao Transit key a private SSH key is imported into.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TransitTarget {
+    backend: String,
+    /// Which OpenBao the backend reaches: its `addr` as `OpenBaoBackend::new`
+    /// normalizes it, so two backends naming one server share a value. A
+    /// backend whose `addr` cannot be read without the environment it is
+    /// declared against falls back to `backend:<name>`, which no address
+    /// spells.
+    endpoint: String,
+    key: TransitKeyName,
+    mount: TransitMount,
+}
+
+/// One place a mirror writes, already checked to be one `trg` can write to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MirrorTarget {
+    Value(ValueTarget),
+    Secret(SecretTarget),
+    Transit(TransitTarget),
+}
+
+impl MirrorTarget {
+    pub fn backend(&self) -> &str {
+        match self {
+            Self::Value(t) => t.var.backend(),
+            Self::Secret(t) => t.var.backend(),
+            Self::Transit(t) => &t.backend,
+        }
+    }
+
+    /// The address, for machine-readable output.
+    pub fn address(&self) -> String {
+        match self {
+            Self::Value(t) => t.var.to_string(),
+            Self::Secret(t) => t.var.to_string(),
+            Self::Transit(t) => format!(
+                "Transit key `{}` (mount `{}`) from backend `{}`",
+                t.key.as_str(),
+                t.mount.as_str(),
+                t.backend
+            ),
+        }
+    }
+
+    /// `<path>#<key> (<backend>)`, for a line of output that already says
+    /// which mirror it is about.
+    pub fn describe(&self) -> String {
+        match self {
+            Self::Value(t) => format!("{}#{} ({})", t.path, t.key, t.var.backend()),
+            Self::Secret(t) => format!("{} ({})", t.secret, t.var.backend()),
+            Self::Transit(t) => format!("{}/keys/{} ({})", t.mount.as_str(), t.key.as_str(), t.backend),
+        }
+    }
+}
+
+/// A mirror whose sides have been checked against the declared backends.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Mirror {
+    name: MirrorName,
+    source: SecretVar,
+    targets: Vec<MirrorTarget>,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum MirrorConfigError {
+    #[error("{0}")]
+    Var(#[from] SecretVarError),
+
+    #[error("`[secrets.mirrors.{name}]`: `targets` must name at least one target")]
+    NoTargets { name: MirrorName },
+
+    #[error(
+        "`[secrets.mirrors.{name}]`: target backend `{backend}` is of kind `{kind}`, which `trg` only reads from; mirror into a `keychain`, `openbao` or `gcp_secret_manager` backend"
+    )]
+    TargetNotWritable {
+        name: MirrorName,
+        backend: String,
+        kind: BackendKind,
+    },
+
+    #[error("`[secrets.mirrors.{name}]`: `{backend}` is not a declared secrets backend; declared: {declared}")]
+    UndeclaredTransitBackend {
+        name: MirrorName,
+        backend: String,
+        declared: String,
+    },
+
+    #[error(
+        "`[secrets.mirrors.{name}]`: backend `{backend}` is of kind `{kind}`, but a Transit key needs an `openbao` backend"
+    )]
+    TransitNotOpenbao {
+        name: MirrorName,
+        backend: String,
+        kind: BackendKind,
+    },
+
+    #[error(
+        "`[secrets.mirrors.{name}]`: `{field}` must be made of [A-Za-z0-9._-] (`transit_mount` may nest with `/`), got `{value}`"
+    )]
+    TransitSegment {
+        name: MirrorName,
+        field: &'static str,
+        value: String,
+    },
+
+    #[error("`[secrets.mirrors.{name}]`: the source and a target are the same address, {address}")]
+    SameAddress { name: MirrorName, address: String },
+
+    #[error(
+        "`[secrets.mirrors.{name}]`: target key `{SOURCE_KEY}` is reserved for the reference to where the value came from"
+    )]
+    ReservedKey { name: MirrorName },
+
+    #[error("`[secrets.mirrors.{name}]`: target {target} is listed more than once")]
+    RepeatedTarget { name: MirrorName, target: String },
+
+    #[error("`[secrets.mirrors.{name}]`: target {target} is already a target of `[secrets.mirrors.{first}]`")]
+    DuplicateTarget {
+        name: MirrorName,
+        first: MirrorName,
+        target: String,
+    },
+
+    #[error(
+        "`[secrets.mirrors.{name}]`: path `{path}` in backend `{backend}` is also written by `[secrets.mirrors.{first}]` from a different source; the `{SOURCE_KEY}` key there records one origin, so mirrors sharing a path must share a source"
+    )]
+    ConflictingSource {
+        name: MirrorName,
+        first: MirrorName,
+        backend: String,
+        path: String,
+    },
+}
+
+impl Mirror {
+    pub fn name(&self) -> &MirrorName {
+        &self.name
+    }
+
+    pub fn source(&self) -> &SecretVar {
+        &self.source
+    }
+
+    pub fn targets(&self) -> &[MirrorTarget] {
+        &self.targets
+    }
+
+    /// Where the value came from, as written into each target's `source` key.
+    ///
+    /// A 1Password reference already is a portable pointer. The other kinds
+    /// are addressed by backend name, path and key, so the name is part of it.
+    fn source_reference(&self) -> String {
+        match self.source.address() {
+            SecretAddress::OnePassword(r) => r.to_string(),
+            SecretAddress::Keychain(r) => format!("{}:{}#{}", self.source.backend(), r.path(), r.key()),
+            SecretAddress::Openbao(r) => format!("{}:{}#{}", self.source.backend(), r.path(), r.key()),
+            SecretAddress::GcpSecretManager(r) => format!("{}:{}", self.source.backend(), r.secret()),
+        }
+    }
+}
 
 /// Resolve every declared mirror, in name order, so output and errors do not
 /// depend on how the file happened to be arranged.
@@ -386,19 +658,109 @@ fn canonical_endpoint(addr: &str) -> String {
         .unwrap_or_else(|_| addr.trim_end_matches('/').to_string())
 }
 
-#[path = "mirror_types/__type_14_mirroroutcome.rs"]
-mod __type_14_mirroroutcome;
-pub use self::__type_14_mirroroutcome::MirrorOutcome;
+/// What a mirror did, or in a dry run what it would do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MirrorOutcome {
+    UpToDate,
+    WouldCreate,
+    WouldUpdate,
+    Created,
+    Updated,
+}
 
-#[path = "mirror_types/__type_15_mirrorerror.rs"]
-mod __type_15_mirrorerror;
-pub use self::__type_15_mirrorerror::MirrorError;
+impl MirrorOutcome {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::UpToDate => "up to date",
+            Self::WouldCreate => "would create",
+            Self::WouldUpdate => "would update",
+            Self::Created => "created",
+            Self::Updated => "updated",
+        }
+    }
+
+    /// Whether the target held something other than what the source holds,
+    /// whether or not this run changed it.
+    pub fn is_drift(self) -> bool {
+        !matches!(self, Self::UpToDate)
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum MirrorError {
+    #[error("could not read the source: {0}")]
+    Source(#[from] VarFetchError),
+
+    #[error("refusing to mirror an empty source value; a source that was emptied or never filled is the usual reason for one")]
+    EmptySource,
+
+    #[error("target backend `{name}`: {cause}")]
+    TargetBackend {
+        name: String,
+        #[source]
+        cause: Box<BackendError>,
+    },
+
+    #[error("could not read the target: {0}")]
+    TargetRead(#[source] SecretsError),
+
+    #[error("could not write the target: {0}")]
+    TargetWrite(#[source] SecretsError),
+
+    #[error("the target did not read back what was written")]
+    ReadbackMismatch,
+
+    #[error("the source is not a key Transit can take: {0}")]
+    SourceKey(#[source] SourceKeyError),
+
+    #[error("target backend is of kind `{kind}`, but a Transit key needs an `openbao` backend (`{backend}`)")]
+    TransitNeedsOpenbao { backend: String, kind: &'static str },
+
+    #[error("the Transit key's public key could not be read: {0}")]
+    TransitKey(#[source] TransitKeyError),
+
+    #[error(
+        "the Transit key holds a `{held}` key but the source is `{wanted}`, and a Transit key cannot change type; mirror into a new `transit_key` or delete this one"
+    )]
+    TransitTypeChange { held: String, wanted: &'static str },
+
+    #[error(
+        "the Transit key {}, so a new version of it would be a private key that can be taken back out of Transit; mirror into a new `transit_key` name instead",
+        exposure(*exportable, *allow_plaintext_backup)
+    )]
+    TransitKeyExposed {
+        exportable: bool,
+        allow_plaintext_backup: bool,
+    },
+
+    #[error("the key could not be wrapped for Transit: {0}")]
+    Wrap(#[source] WrapError),
+}
 
 fn exposure(exportable: bool, allow_plaintext_backup: bool) -> &'static str {
     match (exportable, allow_plaintext_backup) {
         (true, true) => "is exportable and allows plaintext backup",
         (true, false) => "is exportable",
         _ => "allows plaintext backup",
+    }
+}
+
+impl MirrorError {
+    /// A low-cardinality name for this failure, for `error.type`.
+    pub fn error_type(&self) -> &'static str {
+        match self {
+            Self::Source(e) => e.error_type(),
+            Self::EmptySource => "empty_source",
+            Self::TargetBackend { .. } => "backend_config",
+            Self::TargetRead(e) | Self::TargetWrite(e) => e.error_type(),
+            Self::ReadbackMismatch => "readback_mismatch",
+            Self::SourceKey(_) => "source_key",
+            Self::TransitNeedsOpenbao { .. } => "backend_config",
+            Self::TransitKey(_) => "transit_key",
+            Self::TransitTypeChange { .. } => "transit_type_change",
+            Self::TransitKeyExposed { .. } => "transit_key_exposed",
+            Self::Wrap(_) => "wrap",
+        }
     }
 }
 

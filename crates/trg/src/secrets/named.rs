@@ -20,9 +20,14 @@ use crate::config::{from_toml_value, RawSecretVar, RawVarSource, SecretVarError,
 #[serde(try_from = "String")]
 pub struct SecretName(String);
 
-#[path = "named_types/__type_1_secretnameerror.rs"]
-mod __type_1_secretnameerror;
-pub use self::__type_1_secretnameerror::SecretNameError;
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum SecretNameError {
+    #[error("a secret name must not be empty")]
+    Empty,
+
+    #[error("secret name `{0}` may hold only ASCII letters, digits, `-` and `_`")]
+    Characters(String),
+}
 
 impl SecretName {
     pub fn parse(raw: &str) -> Result<Self, SecretNameError> {
@@ -62,13 +67,59 @@ impl fmt::Display for SecretName {
     }
 }
 
-#[path = "named_types/__type_2_namedsecretconfig.rs"]
-mod __type_2_namedsecretconfig;
-pub use self::__type_2_namedsecretconfig::NamedSecretConfig;
+/// One `[secrets.vars.<name>]` table as the file spelled it.
+///
+/// Exactly the secret shapes a var can take: one address, or one address with
+/// `fallbacks`. A literal or an env var is not a secret and has no place here.
+#[derive(Clone, Debug)]
+pub enum NamedSecretConfig {
+    WithFallbacks(Box<WithFallbacks<RawSecretVar>>),
+    Secret(RawSecretVar),
+}
 
-#[path = "named_types/__type_3_namedsecreterror.rs"]
-mod __type_3_namedsecreterror;
-pub use self::__type_3_namedsecreterror::NamedSecretError;
+/// Chosen by whether `fallbacks` is written, so a table that is shaped wrongly
+/// is reported as that table's own mistake rather than as "no variant matched".
+impl<'de> Deserialize<'de> for NamedSecretConfig {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        match toml::Value::deserialize(deserializer)? {
+            toml::Value::Table(table) if table.contains_key("fallbacks") => {
+                from_toml_value(toml::Value::Table(table)).map(|chain| Self::WithFallbacks(Box::new(chain)))
+            }
+            toml::Value::Table(table) if table.contains_key("backend") => {
+                from_toml_value(toml::Value::Table(table)).map(Self::Secret)
+            }
+            other => Err(serde::de::Error::custom(format!(
+                "invalid {}, expected a secret table such as `{{ backend = \"<name>\", path = \"<path>\", key = \"<key>\" }}`, \
+                 `{{ backend = \"<name>\", ref = \"op://<vault>/<item>/<field>\" }}` \
+                 or `{{ backend = \"<name>\", secret = \"<secret-id>\" }}`, \
+                 optionally with `fallbacks = [ <secret tables> ]` whose entries cannot carry `fallbacks` of their own",
+                other.type_str()
+            ))),
+        }
+    }
+}
+
+impl NamedSecretConfig {
+    pub(super) fn into_source(self) -> RawVarSource {
+        match self {
+            Self::WithFallbacks(chain) => RawVarSource::SecretWithFallbacks(chain),
+            Self::Secret(raw) => RawVarSource::Secret(raw),
+        }
+    }
+}
+
+/// Why a name did not lead to a read.
+#[derive(Debug, thiserror::Error)]
+pub enum NamedSecretError {
+    #[error("no secret named `{name}` is declared; declared: {declared}")]
+    Unknown { name: SecretName, declared: String },
+
+    #[error("no secret named `{name}` is declared; add a `[secrets.vars.{name}]` section")]
+    NoneDeclared { name: SecretName },
+
+    #[error("{0}")]
+    Var(#[from] SecretVarError),
+}
 
 #[cfg(test)]
 #[path = "named_tests.rs"]

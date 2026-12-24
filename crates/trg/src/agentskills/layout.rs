@@ -22,13 +22,20 @@ pub struct AliasIndex {
     pub evals: HashMap<String, EvalAliasEntry>,
 }
 
-#[path = "layout_types/__type_1_evalaliasentry.rs"]
-mod __type_1_evalaliasentry;
-pub use self::__type_1_evalaliasentry::EvalAliasEntry;
+/// Per-eval-case mapping from scenario (and optional attempt) to a `runs/run-NNN` path.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EvalAliasEntry {
+    #[serde(flatten)]
+    pub scenarios: HashMap<String, ScenarioAlias>,
+}
 
-#[path = "layout_types/__type_2_scenarioalias.rs"]
-mod __type_2_scenarioalias;
-pub use self::__type_2_scenarioalias::ScenarioAlias;
+/// Single run path, or per-attempt paths when `--attempts` > 1.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum ScenarioAlias {
+    Single(String),
+    Multi(HashMap<String, String>),
+}
 
 pub fn iteration_dir_name(iteration: u32) -> String {
     format!("iteration-{iteration}")
@@ -219,9 +226,32 @@ fn iteration_exists_error(iteration_dir: &Path, iteration: u32) -> Result<()> {
     )))
 }
 
-#[path = "layout_types/__type_3_drawspercell.rs"]
-mod __type_3_drawspercell;
-pub use self::__type_3_drawspercell::DrawsPerCell;
+/// How many draws each (case, scenario) cell of a report actually took.
+///
+/// Read back from the runs rather than taken from the operator's `--attempts`, because a
+/// case can pin its own count. Keyed on the cell and not on the pass, so a case drawn once
+/// still lands in an unsuffixed scenario directory even when another case in the same pass
+/// was drawn five times.
+pub struct DrawsPerCell(HashMap<(String, ScenarioKind), u32>);
+
+impl DrawsPerCell {
+    pub fn of(runs: &[RunRecord]) -> Self {
+        let mut draws: HashMap<(String, ScenarioKind), u32> = HashMap::new();
+        for run in runs {
+            let cell = (run.eval_case_id.clone(), run.scenario_id);
+            let highest = draws.entry(cell).or_insert(run.attempt);
+            *highest = (*highest).max(run.attempt);
+        }
+        Self(draws)
+    }
+
+    pub fn of_run(&self, run: &RunRecord) -> u32 {
+        self.0
+            .get(&(run.eval_case_id.clone(), run.scenario_id))
+            .copied()
+            .unwrap_or(1)
+    }
+}
 
 pub fn build_alias_index(bundle: &ReportBundle, slugs: &HashMap<String, String>, draws: &DrawsPerCell) -> AliasIndex {
     let mut evals: HashMap<String, EvalAliasEntry> = HashMap::new();

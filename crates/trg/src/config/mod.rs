@@ -112,9 +112,13 @@ pub enum ConfigError {
     ServeTokenWhitespace,
 }
 
-#[path = "mod_types/__type_1_headervalueerror.rs"]
-mod __type_1_headervalueerror;
-pub use self::__type_1_headervalueerror::HeaderValueError;
+#[derive(Debug, thiserror::Error)]
+pub enum HeaderValueError {
+    #[error("empty or whitespace-only values are not allowed")]
+    Empty,
+    #[error("{0}")]
+    Invalid(#[source] http::header::InvalidHeaderValue),
+}
 
 impl ConfigError {
     /// A low-cardinality name for this failure, for `error.type`.
@@ -272,9 +276,18 @@ impl ExecEntryRaw {
     }
 }
 
-#[path = "mod_types/__type_2_resolvedmcpserver.rs"]
-mod __type_2_resolvedmcpserver;
-pub use self::__type_2_resolvedmcpserver::ResolvedMcpServer;
+/// Resolved server profile for MCP `proxy`.
+#[derive(Debug, Clone)]
+pub struct ResolvedMcpServer {
+    /// The `[secrets.backends]` entry this server addresses, if it names one.
+    pub secrets: Option<String>,
+    pub url: SecretString,
+    pub transport: Option<String>,
+    pub max_disconnected_time: Option<u64>,
+    pub initial_retry_interval: Option<u64>,
+    pub override_protocol_version: Option<String>,
+    pub http_headers: HashMap<HeaderName, SecretString>,
+}
 
 /// The config file read when neither `--config` nor `TRG_CONFIG` names one:
 /// `config.toml` in [`trg_config_dir`].
@@ -296,21 +309,105 @@ fn env_config_dir() -> PathBuf {
         })
 }
 
-#[path = "mod_types/__type_3_loadedmcp.rs"]
-mod __type_3_loadedmcp;
-pub use self::__type_3_loadedmcp::LoadedMcp;
+/// Everything one `trg mcp` invocation needs out of the config file.
+///
+/// Loaded in a single read so that `[mcp]` and `[secrets]` cannot drift apart
+/// between two parses of the same file.
+#[derive(Debug)]
+pub struct LoadedMcp {
+    pub server: ResolvedMcpServer,
+    pub secrets: SecretsSection,
+}
 
-#[path = "mod_types/__type_4_pendingmcp.rs"]
-mod __type_4_pendingmcp;
-pub use self::__type_4_pendingmcp::PendingMcp;
+/// A config that has been read and validated as far as it can be without
+/// talking to anything.
+///
+/// The file is parsed, the server is selected, and its declarations are known.
+/// What is left is the values behind any `{ backend = ... }` vars, which is a
+/// network read and so is not something a config loader should be doing on its
+/// own. The caller builds a [`crate::secrets::Registry`] out of
+/// [`PendingMcp::secrets`], fetches those, and calls [`PendingMcp::finish`].
+///
+/// Nothing before that point needs a reachable backend, so a config with a
+/// syntax error is still reported as a syntax error on a machine that is
+/// offline or holding an expired token.
+#[derive(Debug)]
+pub struct PendingMcp {
+    entry: McpServerEntry,
+    pub secrets: SecretsSection,
+}
 
-#[path = "mod_types/__type_5_loadedexec.rs"]
-mod __type_5_loadedexec;
-pub use self::__type_5_loadedexec::LoadedExec;
+impl PendingMcp {
+    /// The `[secrets.backends]` entry this server names for its own OAuth
+    /// credentials, readable before anything is fetched because it is a plain
+    /// string rather than a var. Commands that only touch stored credentials
+    /// need this and nothing else from the entry.
+    pub fn server_secrets(&self) -> Option<&str> {
+        self.entry.secrets.as_deref()
+    }
 
-#[path = "mod_types/__type_6_pendingexec.rs"]
-mod __type_6_pendingexec;
-pub use self::__type_6_pendingexec::PendingExec;
+    /// Every distinct secret this server's vars name.
+    ///
+    /// Deduplicated, because two vars pointing at the same coordinates are one
+    /// read, and sorted so the order a caller sees does not depend on hashing.
+    pub fn secret_vars(&self) -> Vec<SecretRead> {
+        let Some(vars) = &self.entry.vars else {
+            return Vec::new();
+        };
+        sorted_distinct(vars.values().filter_map(VarSource::secret_read))
+    }
+
+    pub fn finish(self, fetched: &FetchedSecrets) -> Result<LoadedMcp, ConfigError> {
+        self.finish_with_env(fetched, &|name| std::env::var(name).ok())
+    }
+
+    fn finish_with_env(
+        self,
+        fetched: &FetchedSecrets,
+        environment: &impl Fn(&str) -> Option<String>,
+    ) -> Result<LoadedMcp, ConfigError> {
+        finish_mcp(self, fetched, environment)
+    }
+}
+
+/// A launch target for `trg exec`, its `env` fully resolved.
+#[derive(Debug, Clone)]
+pub struct LoadedExec {
+    pub command: String,
+    pub args: Vec<String>,
+    pub unset: Vec<String>,
+    pub env: HashMap<String, String>,
+}
+
+/// An exec entry that has been read and validated, with its secret vars
+/// still unread — the same split [`PendingMcp`] makes, for the same reason:
+/// a config with a syntax error should read as one whether or not a backend
+/// it names is reachable.
+#[derive(Debug)]
+pub struct PendingExec {
+    entry: ExecEntry,
+    pub secrets: SecretsSection,
+}
+
+impl PendingExec {
+    /// Every distinct secret this entry's `env` names, deduplicated and
+    /// sorted for the same reason [`PendingMcp::secret_vars`] is.
+    pub fn secret_vars(&self) -> Vec<SecretRead> {
+        sorted_distinct(self.entry.env.values().flat_map(EnvValue::secret_reads))
+    }
+
+    pub fn finish(self, fetched: &FetchedSecrets) -> Result<LoadedExec, ConfigError> {
+        self.finish_with_env(fetched, &|name| std::env::var(name).ok())
+    }
+
+    fn finish_with_env(
+        self,
+        fetched: &FetchedSecrets,
+        environment: &impl Fn(&str) -> Option<String>,
+    ) -> Result<LoadedExec, ConfigError> {
+        finish_exec(self, fetched, environment)
+    }
+}
 
 /// Deduplicated and ordered, because two vars pointing at the same address
 /// are one read, and the order a caller sees should not depend on hashing.
@@ -352,9 +449,18 @@ fn list_exec_names_at(path: &Path) -> Result<Vec<String>, ConfigError> {
     Ok(names)
 }
 
-#[path = "mod_types/__type_7_listedmcpserver.rs"]
-mod __type_7_listedmcpserver;
-pub use self::__type_7_listedmcpserver::ListedMcpServer;
+/// One `[mcp.servers.<name>]` entry as `trg mcp list` shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListedMcpServer {
+    pub name: String,
+    /// The configured URL without userinfo, query or fragment, and with every
+    /// var reference left as `${name}`: nothing is resolved for display.
+    pub url: String,
+    /// The `[secrets.backends]` entry holding this server's OAuth credentials.
+    pub secrets: Option<String>,
+    /// A header named `Authorization` is configured, so OAuth is never used.
+    pub static_authorization: bool,
+}
 
 /// Every `[mcp.servers.<name>]` entry, sorted by name, with the
 /// `[secrets]` section the entries name their backends from.

@@ -32,29 +32,89 @@ impl CiPolicy {
     }
 }
 
-#[path = "ci_types/__type_1_thresholdconfig.rs"]
-mod __type_1_thresholdconfig;
-pub use self::__type_1_thresholdconfig::ThresholdConfig;
+#[derive(Debug, Clone, Default)]
+pub struct ThresholdConfig {
+    pub min_pass_rate: Option<f64>,
+    pub min_case_score: Option<f64>,
+    pub max_tokens: Option<u64>,
+    pub max_input_tokens: Option<u64>,
+    pub max_output_tokens: Option<u64>,
+    pub max_duration_ms: Option<u64>,
+    pub baseline: Option<PathBuf>,
+}
 
-#[path = "ci_types/__type_2_reportmetrics.rs"]
-mod __type_2_reportmetrics;
-pub use self::__type_2_reportmetrics::ReportMetrics;
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct ReportMetrics {
+    pub total_runs: usize,
+    pub failed_runs: usize,
+    pub skipped_runs: usize,
+    pub completed_runs: usize,
+    pub grading_files: usize,
+    pub assertion_results: usize,
+    pub passed_assertions: usize,
+    pub failed_assertions: usize,
+    pub unsupported_assertions: usize,
+    pub excluded_assertions: usize,
+    pub ungraded_assertions: usize,
+    pub pass_rate: Option<f64>,
+    pub total_tokens: u64,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub max_duration_ms: u64,
+    pub total_duration_ms: u64,
+}
 
-#[path = "ci_types/__type_3_civiolationkind.rs"]
-mod __type_3_civiolationkind;
-pub use self::__type_3_civiolationkind::CiViolationKind;
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CiViolationKind {
+    RunnerFailure,
+    FailedAssertion,
+    MissingGrading,
+    PassRateBelowMinimum,
+    NothingScored,
+    Ungraded,
+    CaseScoreBelowMinimum,
+    CaseNothingScored,
+    PassRateRegression,
+    TokenBudgetExceeded,
+    InputTokenBudgetExceeded,
+    OutputTokenBudgetExceeded,
+    TokenRegression,
+    DurationExceeded,
+    DurationRegression,
+}
 
-#[path = "ci_types/__type_4_civiolation.rs"]
-mod __type_4_civiolation;
-pub use self::__type_4_civiolation::CiViolation;
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CiViolation {
+    pub kind: CiViolationKind,
+    pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub run_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line: Option<u32>,
+}
 
-#[path = "ci_types/__type_5_cicheckresult.rs"]
-mod __type_5_cicheckresult;
-pub use self::__type_5_cicheckresult::CiCheckResult;
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct CiCheckResult {
+    pub passed: bool,
+    pub violations: Vec<CiViolation>,
+    pub metrics: ReportMetrics,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub baseline_metrics: Option<ReportMetrics>,
+}
 
-#[path = "ci_types/__type_6_evalcommandjsonoutput.rs"]
-mod __type_6_evalcommandjsonoutput;
-pub use self::__type_6_evalcommandjsonoutput::EvalCommandJsonOutput;
+#[derive(Debug, Clone, Serialize)]
+pub struct EvalCommandJsonOutput {
+    pub report_dir: String,
+    pub exit_code: ExitCode,
+    pub check: CiCheckResult,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<WorkspaceCheckReport>,
+}
 
 pub fn find_report_dir(workspace_or_child: &Path) -> Option<PathBuf> {
     let mut current = workspace_or_child.to_path_buf();
@@ -379,9 +439,14 @@ pub fn run_ci_checks(
     }
 }
 
-#[path = "ci_types/__type_7_failedassertiondetail.rs"]
-mod __type_7_failedassertiondetail;
-pub use self::__type_7_failedassertiondetail::FailedAssertionDetail;
+#[derive(Debug, Clone)]
+pub struct FailedAssertionDetail {
+    pub run_id: Option<String>,
+    pub workspace: String,
+    pub file: String,
+    pub line: u32,
+    pub text: String,
+}
 
 pub fn collect_failed_assertions(report_dir: &Path) -> Result<Vec<FailedAssertionDetail>, EvalError> {
     let runs = load_report_runs(report_dir)?;
@@ -433,9 +498,18 @@ pub fn collect_failed_assertions_in_workspace(
     Ok(())
 }
 
-#[path = "ci_types/__type_8_casescorerecord.rs"]
-mod __type_8_casescorerecord;
-pub use self::__type_8_casescorerecord::CaseScoreRecord;
+/// One case's own score, read back from the grading.json it was written to
+/// rather than from any cached field, for the same reason the rest of this
+/// module recomputes metrics from disk: a report.json that outlived the
+/// grading.json it once matched would otherwise report a gate result nothing
+/// on disk still backs.
+#[derive(Debug, Clone)]
+pub struct CaseScoreRecord {
+    pub run_id: Option<String>,
+    pub workspace: String,
+    pub file: String,
+    pub case_score: Option<f64>,
+}
 
 pub fn collect_case_scores(report_dir: &Path) -> Result<Vec<CaseScoreRecord>, EvalError> {
     let runs = load_report_runs(report_dir)?;

@@ -28,9 +28,14 @@ pub enum OutputError {
 
 pub type Result<T> = std::result::Result<T, OutputError>;
 
-#[path = "outputs_types/__type_1_outputartifact.rs"]
-mod __type_1_outputartifact;
-pub use self::__type_1_outputartifact::OutputArtifact;
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct OutputArtifact {
+    pub path: String,
+    pub size_bytes: u64,
+    pub sha256: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mime_type: Option<String>,
+}
 
 pub fn outputs_dir(workspace: &Path) -> PathBuf {
     workspace.join(OUTPUTS_DIR)
