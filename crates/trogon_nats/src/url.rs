@@ -26,6 +26,7 @@ impl NatsUrl {
         self.0.as_url_str()
     }
 
+    #[cfg(feature = "test-support")]
     pub(crate) fn scheme(&self) -> &str {
         self.0.scheme()
     }
