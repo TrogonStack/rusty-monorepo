@@ -1,0 +1,117 @@
+# trogon_oidc
+
+Reusable OpenID Connect discovery and authorization-code + PKCE primitives.
+
+This crate owns provider metadata validation, HTTPS-only discovery, authorization
+request construction, state and nonce binding, PKCE S256, authorization-code
+exchange, and JWKS-backed ID-token validation. Applications retain browser
+sessions, cookies, tenant mapping, credential custody, and provider token relay.
+
+The authorization attempt is a server-side value that the application binds to
+its own session or state store. Store it under its own `state` value, so that a
+callback consumes only the attempt it belongs to and cannot discard a newer
+login from the same browser. Pass the attempt to the code exchange and to
+ID-token verification so the issuer, client ID, and nonce remain bound to the
+same request. An attempt started with another provider is rejected before any
+credential is sent.
+
+An application keeps one shared `OidcClient` in its server state and stores the
+serialized `AuthorizationAttempt` in its server-side session or state store.
+The request and callback flow looks like this:
+
+```rust,ignore
+// Application startup, retained in shared server state
+let config: DirectOidcConfig = load_config()?;
+let oidc = OidcClient::discover(config.issuer.as_str()).await?;
+let client_authentication = ClientAuthentication::ClientSecretBasic(ClientSecret::try_new(client_secret)?);
+
+// Login endpoint
+let attempt = oidc.authorization(
+    config.client_id.as_str(),
+    config.redirect_uri.as_str(),
+    &["openid", "profile", "email"],
+)?;
+session.save(oidc_attempt_key(attempt.state()), &attempt).await?;
+return redirect(attempt.url().clone());
+
+// Callback endpoint, where `take` atomically removes and returns the entry
+let attempt: AuthorizationAttempt = session.take(oidc_attempt_key(callback.state())).await?;
+let tokens = oidc
+    .exchange_code(&attempt, callback.state(), callback.code(), &client_authentication)
+    .await?;
+let id_token = tokens.id_token.as_ref().ok_or(OidcError::InvalidIdToken)?;
+let identity = oidc.verify_id_token(id_token.expose_secret(), &attempt).await?;
+```
+
+The application still owns the session implementation, user or tenant mapping,
+and the claims it attaches to downstream requests. This crate owns the OIDC
+protocol checks shared by those callers.
+
+Client secrets, provider tokens, and the PKCE verifier are held as `secrecy`
+values, so `Debug` output redacts them and reading one takes an explicit
+`expose_secret` call. A serialized `AuthorizationAttempt` does contain the
+verifier, because the callback needs it, so store it only server-side.
+
+The client authentication method must match the client's registration. Use
+`ClientAuthentication::Public` for a client without a secret,
+`ClientSecretBasic` for the OpenID Connect default, and `ClientSecretPost` only
+for a client registered for `client_secret_post`.
+
+Signing keys are cached for five minutes. A token the cached set cannot verify
+because its key ID is new, or because it has no key ID and the provider replaced
+its only key, triggers one immediate refresh and then at most one every ten
+seconds. A login that needs another refresh within that time fails and must be
+started again, also when the last refresh failed or was abandoned. Treat
+`UnknownKeyId` and `JwksUnavailable` as a prompt to sign in again. Providers must
+give a replacement key a new key ID: a bad signature under a known key ID is
+rejected without a refresh.
+
+Authentication deployment settings are validated when they are constructed.
+Applications can use the same constructors for code-defined settings, while
+JSON or YAML configuration runs through the same constructors during
+deserialization.
+
+A deployment configures a browser sign-in, API bearer tokens, or both. The
+browser sign-in is either `direct_oidc`, where the application runs the
+authorization-code flow, or `trusted_proxy`, where a reverse proxy does. It is
+never both, so the browser session has one owner.
+
+```yaml
+browser:
+  mode: direct_oidc
+  issuer: https://issuer.example
+  client_id: console
+  redirect_uri: https://console.example/auth/callback
+  scopes: [openid, profile]
+bearer:
+  issuer: https://issuer.example
+  audiences: [console-api]
+```
+
+API clients send their token in `Authorization`. When `bearer` is combined with
+`trusted_proxy`, the proxy must forward its own token in
+`X-Forwarded-Access-Token`, which is the default. Accept that header only from
+the configured proxy networks. Adding `bearer` lets API clients authenticate
+without passing through the proxy, so configure it only when that is intended.
+
+```rust,ignore
+let config = AuthConfig::direct_oidc(
+    "https://issuer.example",
+    "console",
+    "https://console.example/auth/callback",
+    None,
+    ["openid", "profile"],
+)?
+.with_bearer(JwtConfig::try_new("https://issuer.example", ["console-api"])?)?;
+
+let proxy = AuthConfig::trusted_proxy(
+    "https://issuer.example",
+    "console",
+    "X-Forwarded-Access-Token",
+    ["10.0.0.0/8"],
+)?;
+```
+
+There is no separate `validate` step. `Issuer`, `RedirectUri`, `ScopeSet`,
+`TokenHeader`, `TrustedProxyNetworks`, and the audience types expose only
+validated values through their constructors.

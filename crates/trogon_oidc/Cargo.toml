@@ -1,0 +1,31 @@
+[package]
+name = "trogon_oidc"
+version = "0.0.0"
+edition = "2021"
+license.workspace = true
+rust-version = "1.94"
+publish = false
+description = "Reusable OpenID Connect discovery and authorization-code flow primitives"
+
+[dependencies]
+base64 = "0.23"
+getrandom = { version = "0.4", features = ["std"] }
+jsonwebtoken = { version = "12.0", default-features = false, features = ["aws_lc_rs"] }
+reqwest = { workspace = true, features = ["form"] }
+secrecy = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true, features = ["raw_value"] }
+sha2 = "0.11"
+ipnet = "2.11"
+trogon_claims = { path = "../trogon_claims", features = ["json"] }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["sync", "time"] }
+url = { version = "2.5", features = ["serde"] }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
+tokio = { workspace = true, features = ["io-util", "net", "test-util"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs"] }

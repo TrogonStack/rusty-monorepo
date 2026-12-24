@@ -3,6 +3,7 @@ members = [
   "crates/trg",
   "crates/trogon_std",
   "crates/trogon_claims",
+  "crates/trogon_oidc",
   "crates/trogon_claims_authorization",
   "crates/trogon_claims_jwt",
   "crates/trogon_claims_macros",
