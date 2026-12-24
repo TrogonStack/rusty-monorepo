@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use crate::agentskills::settings::agent_id::AgentId;
+use crate::agentskills::agent_registry::agent_id::AgentId;
 use crate::agentskills::settings::config_scope::ConfigScope;
 use crate::agentskills::settings::gitignore_mode::GitignoreMode;
 use crate::agentskills::settings::install_mode::InstallMode;
@@ -183,7 +183,10 @@ fn agent_lists_are_deduplicated_in_order() {
     );
     assert_eq!(
         layer.agents_default,
-        Some(vec![AgentId::parse("codex").unwrap(), AgentId::parse("amp").unwrap()])
+        Some(vec![
+            AgentId::from_slug("codex").unwrap(),
+            AgentId::from_slug("amp").unwrap()
+        ])
     );
 }
 

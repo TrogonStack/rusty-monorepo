@@ -7,7 +7,6 @@ use super::report::{failure, out};
 use crate::agentskills::settings::config_document::ConfigDocument;
 use crate::agentskills::settings::config_scope::ConfigScope;
 use crate::agentskills::settings::edit_error::EditError;
-use crate::agentskills::settings::error::SettingsError;
 use crate::agentskills::settings::setting_input::{parse_value, resolve_key};
 use crate::exit_code::ExitCode;
 use crate::output::print_json;
@@ -45,13 +44,12 @@ impl SetArgs {
         let shown = value.to_string().trim().to_string();
 
         let file = env.file(scope);
-        let result = (|| -> Result<_, SettingsError> {
-            let _lock = file.lock()?;
+        let result = file.locked(|| {
             let text = file.read_text()?.unwrap_or_default();
             let mut document = ConfigDocument::parse(&text, file.path())?;
             document.set(key, value);
             file.write(&document.render())
-        })();
+        });
         if let Err(error) = result {
             return failure(&error, error.fix().map(str::to_string));
         }

@@ -1,6 +1,5 @@
 use serde_json::{Map, Value};
 
-use super::agent_id::AgentId;
 use super::audit_exclusion::AuditExclusion;
 use super::choice::Choice;
 use super::config_scope::ConfigScope;
@@ -16,6 +15,7 @@ use super::max_index_size::MaxIndexSize;
 use super::origin::Origin;
 use super::submodule_policy::SubmodulePolicy;
 use super::symlink_policy::SymlinkPolicy;
+use crate::agentskills::agent_registry::agent_id::AgentId;
 
 /// The skills settings in force: the project file over the global file over
 /// the built-in defaults, decided one setting at a time.
@@ -153,7 +153,7 @@ impl SkillsSettings {
 }
 
 fn agent_ids(agents: &[AgentId]) -> Value {
-    strings(agents.iter().map(|agent| agent.as_str()))
+    strings(agents.iter().map(|agent| agent.slug()))
 }
 
 fn strings<'a>(items: impl Iterator<Item = &'a str>) -> Value {

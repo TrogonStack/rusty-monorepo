@@ -1,4 +1,4 @@
-use super::agent_id::AgentId;
+use super::agent_names::known_agents;
 use super::key::ConfigKey;
 
 /// A `config set` or `config get` request that names no usable setting or value.
@@ -33,7 +33,7 @@ impl EditError {
                 "Run with --global (-g): trg ai skills config set -g {key} <value>"
             )),
             Self::InvalidAgents { suggestions, .. } => {
-                let valid = format!("Valid agents: {}", AgentId::known().join(", "));
+                let valid = format!("Valid agents: {}", known_agents().join(", "));
                 Some(match did_you_mean(suggestions) {
                     Some(hint) => format!("{hint} {valid}"),
                     None => valid,

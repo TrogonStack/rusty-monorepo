@@ -1,86 +1,3 @@
-use std::time::Duration;
-
-pub const AGENT_IDS: [&str; 78] = [
-    "aider-desk",
-    "amp",
-    "antigravity",
-    "antigravity-cli",
-    "astrbot",
-    "autohand-code",
-    "augment",
-    "bob",
-    "claude-code",
-    "openclaw",
-    "cline",
-    "codearts-agent",
-    "codebuddy",
-    "codemaker",
-    "codestudio",
-    "codex",
-    "command-code",
-    "continue",
-    "cortex",
-    "crush",
-    "cursor",
-    "deepagents",
-    "devin",
-    "dexto",
-    "droid",
-    "eve",
-    "firebender",
-    "forgecode",
-    "fx",
-    "gemini-cli",
-    "github-copilot",
-    "goose",
-    "grok",
-    "hermes-agent",
-    "inference-sh",
-    "jazz",
-    "junie",
-    "kilo",
-    "kimchi",
-    "kimi-code-cli",
-    "kiro-cli",
-    "kode",
-    "lingma",
-    "loaf",
-    "mcpjam",
-    "minimax-code",
-    "mistral-vibe",
-    "moxby",
-    "mux",
-    "opencode",
-    "openhands",
-    "ona",
-    "pi",
-    "posit-assistant",
-    "qoder",
-    "qoder-cn",
-    "qwen-code",
-    "replit",
-    "reasonix",
-    "rovodev",
-    "roo",
-    "sarvam-code",
-    "tabnine-cli",
-    "terramind",
-    "tinycloud",
-    "trae",
-    "trae-cn",
-    "warp",
-    "windsurf",
-    "zed",
-    "zcode",
-    "zencoder",
-    "zenflow",
-    "neovate",
-    "pochi",
-    "promptscript",
-    "adal",
-    "universal",
-];
-
 pub const MAX_CONFIG_FILE_BYTES: u64 = 262_144;
 
 pub const MAX_INDEX_BYTES: u64 = 64 * 1024 * 1024;
@@ -92,12 +9,6 @@ pub const PROJECT_CONFIG_DIR: &str = ".config/trg";
 pub const CONFIG_FILE_NAME: &str = "config.toml";
 
 pub const SKILLS_TABLE: &str = "skills";
-
-pub const LOCK_TIMEOUT: Duration = Duration::from_secs(10);
-
-pub const LOCK_STALE_AFTER: Duration = Duration::from_secs(5);
-
-pub const LOCK_POLL: Duration = Duration::from_millis(50);
 
 pub const TOP_LEVEL: [&str; 13] = [
     "scope",

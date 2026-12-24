@@ -3,7 +3,6 @@ use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::PathBuf;
 
 use crate::agentskills::settings::config_file::ConfigFile;
-use crate::agentskills::settings::config_lock::ConfigLock;
 use crate::agentskills::settings::error::SettingsError;
 use crate::agentskills::settings::location::GlobalConfigLocation;
 use crate::agentskills::settings::project_root::ProjectRoot;
@@ -184,24 +183,26 @@ fn writing_through_a_link_updates_the_file_it_points_at() {
 }
 
 #[test]
-fn a_held_lock_is_exclusive_and_released_on_drop() {
-    let dir = tempfile::tempdir().unwrap();
-    let target = dir.path().join("config.toml");
-    let lock_path = dir.path().join("config.toml.lock");
+fn the_lock_is_held_while_the_body_runs_and_released_after() {
+    let project = project();
+    let file = ConfigFile::local(&project.root);
+    let lock_path = project.root.path().join(".config/trg/config.toml.lock");
 
-    let held = ConfigLock::acquire(&target).unwrap();
-    assert!(lock_path.exists());
-    drop(held);
+    file.locked(|| {
+        assert!(lock_path.exists());
+        Ok(())
+    })
+    .unwrap();
 
     assert!(!lock_path.exists());
-    drop(ConfigLock::acquire(&target).unwrap());
+    file.locked(|| Ok(())).unwrap();
 }
 
 #[test]
 fn a_stale_lock_is_taken_over() {
-    let dir = tempfile::tempdir().unwrap();
-    let target = dir.path().join("config.toml");
-    let lock_path = dir.path().join("config.toml.lock");
+    let project = project();
+    let file = ConfigFile::local(&project.root);
+    let lock_path = project.root.path().join(".config/trg/config.toml.lock");
     fs::write(&lock_path, "").unwrap();
     let old = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
     fs::File::options()
@@ -211,8 +212,20 @@ fn a_stale_lock_is_taken_over() {
         .set_modified(old)
         .unwrap();
 
-    let held = ConfigLock::acquire(&target).unwrap();
+    file.locked(|| Ok(())).unwrap();
 
-    drop(held);
     assert!(!lock_path.exists());
+}
+
+#[test]
+fn a_lock_that_cannot_be_held_is_a_busy_error() {
+    let project = project();
+    let file = ConfigFile::local(&project.root);
+    let lock_path = project.root.path().join(".config/trg/config.toml.lock");
+    fs::create_dir(&lock_path).unwrap();
+
+    let error = file.locked(|| Ok(())).unwrap_err();
+
+    assert!(matches!(&error, SettingsError::LockBusy(path) if path == &lock_path));
+    assert_eq!(error.code(), "SKILLS_CONFIG_LOCK_BUSY");
 }
