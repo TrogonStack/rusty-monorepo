@@ -14,6 +14,9 @@ use std::time::Duration;
 use tracing::{info, instrument, warn};
 use trogon_std::env::{ReadEnv, SystemEnv};
 
+#[cfg(any(feature = "aws-lc-rs", feature = "ring"))]
+use rustls::pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer};
+
 mod signed;
 
 #[derive(Debug, thiserror::Error)]
@@ -127,13 +130,13 @@ fn apply_tls(opts: ConnectOptions, tls: &NatsTls) -> Result<ConnectOptions, Conn
     if let Some(client) = client_cert {
         let cert = client.cert.path().map_err(invalid_setting(ENV_NATS_CERT))?;
         let key = client.key.path().map_err(invalid_setting(ENV_NATS_KEY))?;
-        readable(cert).map_err(invalid_setting(ENV_NATS_CERT))?;
-        readable(key).map_err(invalid_setting(ENV_NATS_KEY))?;
+        validate_certificate(cert).map_err(invalid_setting(ENV_NATS_CERT))?;
+        validate_private_key(key).map_err(invalid_setting(ENV_NATS_KEY))?;
         opts = opts.add_client_certificate(cert.to_path_buf(), key.to_path_buf());
     }
     if let Some(ca) = ca {
         let ca = ca.path().map_err(invalid_setting(ENV_NATS_CA))?;
-        readable(ca).map_err(invalid_setting(ENV_NATS_CA))?;
+        validate_certificate(ca).map_err(invalid_setting(ENV_NATS_CA))?;
         opts = opts.add_root_certificates(ca.to_path_buf());
     }
     Ok(opts)
@@ -142,13 +145,50 @@ fn apply_tls(opts: ConnectOptions, tls: &NatsTls) -> Result<ConnectOptions, Conn
 /// async-nats reads TLS files only when it dials, and with retries on the
 /// initial connect a missing file would turn into an endless reconnect loop
 /// instead of an error. Checking up front makes a typo fail fast.
-fn readable(path: &std::path::Path) -> Result<(), SettingError> {
-    std::fs::File::open(path)
-        .map(drop)
-        .map_err(|source| SettingError::Read {
-            path: path.to_path_buf(),
-            source,
-        })
+fn validate_certificate(path: &std::path::Path) -> Result<(), SettingError> {
+    validate_certificate_file(path).map_err(|source| SettingError::Read {
+        path: path.to_path_buf(),
+        source,
+    })
+}
+
+fn validate_private_key(path: &std::path::Path) -> Result<(), SettingError> {
+    validate_private_key_file(path).map_err(|source| SettingError::Read {
+        path: path.to_path_buf(),
+        source,
+    })
+}
+
+#[cfg(any(feature = "aws-lc-rs", feature = "ring"))]
+fn validate_certificate_file(path: &std::path::Path) -> std::io::Result<()> {
+    let certificates = CertificateDer::pem_file_iter(path)
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error.to_string()))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error.to_string()))?;
+    if certificates.is_empty() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "PEM file contains no certificates",
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(not(any(feature = "aws-lc-rs", feature = "ring")))]
+fn validate_certificate_file(path: &std::path::Path) -> std::io::Result<()> {
+    std::fs::File::open(path).map(drop)
+}
+
+#[cfg(any(feature = "aws-lc-rs", feature = "ring"))]
+fn validate_private_key_file(path: &std::path::Path) -> std::io::Result<()> {
+    PrivateKeyDer::from_pem_file(path)
+        .map(|_| ())
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error.to_string()))
+}
+
+#[cfg(not(any(feature = "aws-lc-rs", feature = "ring")))]
+fn validate_private_key_file(path: &std::path::Path) -> std::io::Result<()> {
+    std::fs::File::open(path).map(drop)
 }
 
 fn tls(config: &NatsConfig) -> Result<&NatsTls, ConnectError> {

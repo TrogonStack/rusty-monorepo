@@ -84,7 +84,7 @@ impl std::fmt::Debug for NatsSettings {
             .field("password", &redacted(self.password.is_some()))
             .field("token", &redacted(self.token.is_some()))
             .field("creds", &self.creds)
-            .field("nkey", &self.nkey)
+            .field("nkey", &redacted(self.nkey.is_some()))
             .field("jwt", &redacted(self.jwt.is_some()))
             .field("seed", &redacted(self.seed.is_some()))
             .field("cert", &self.cert)

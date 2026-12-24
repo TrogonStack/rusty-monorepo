@@ -422,11 +422,12 @@ fn settings_debug_redacts_secrets() {
             ("NATS_TOKEN", "super-secret-token"),
             ("NATS_JWT", "super-secret-jwt"),
             ("NATS_SEED", "super-secret-seed"),
+            ("NATS_NKEY", "super-secret-seed-file"),
             ("NATS_SOCKS_PROXY", "super-secret-proxy"),
         ])
     );
 
-    for secret in ["password", "token", "jwt", "seed", "proxy"] {
+    for secret in ["password", "token", "jwt", "seed", "proxy", "seed-file"] {
         assert!(!debug.contains(&format!("super-secret-{secret}")));
     }
     assert!(debug.contains("REDACTED"));

@@ -34,7 +34,7 @@ impl fmt::Debug for NatsIdentity {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Credentials(location) => f.debug_tuple("Credentials").field(location).finish(),
-            Self::NKey(location) => f.debug_tuple("NKey").field(location).finish(),
+            Self::NKey(_) => f.debug_tuple("NKey").field(&"<redacted>").finish(),
             Self::UserPassword { user, password } => f
                 .debug_struct("UserPassword")
                 .field("user", user)

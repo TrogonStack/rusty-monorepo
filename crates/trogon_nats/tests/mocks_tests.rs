@@ -111,6 +111,20 @@ async fn canned_replies_answer_requests() {
 }
 
 #[tokio::test]
+async fn canned_replies_preserve_a_custom_inbox() {
+    let client = AdvancedMockNatsClient::new();
+    client.set_response("svc", Bytes::from_static(b"pong"));
+
+    let reply = client
+        .send_request("svc", Request::new().inbox("reply.test".to_owned()))
+        .await
+        .unwrap();
+
+    assert_eq!(reply.subject, "reply.test".into());
+    assert_eq!(client.requested()[0].subject, "svc");
+}
+
+#[tokio::test]
 async fn scripted_failures_apply_once() {
     let client = AdvancedMockNatsClient::new();
     client.set_response("svc", Bytes::new());

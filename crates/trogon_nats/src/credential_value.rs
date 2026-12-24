@@ -22,7 +22,7 @@ pub enum SettingError {
     EnvUnset {
         name: String,
         #[source]
-        source: VarError,
+        source: EnvLookupError,
     },
     #[error("invalid NKey seed: {0}")]
     InvalidSeed(String),
@@ -53,6 +53,21 @@ pub enum SettingError {
     /// instead of ignoring it and reaching a different server than intended.
     #[error("is not supported by this client; unset it")]
     UnsupportedVariable,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum EnvLookupError {
+    #[error("variable is not present")]
+    NotPresent,
+    #[error("variable is not valid Unicode")]
+    NotUnicode,
+}
+
+fn sanitize_env_error(error: VarError) -> EnvLookupError {
+    match error {
+        VarError::NotPresent => EnvLookupError::NotPresent,
+        VarError::NotUnicode(_) => EnvLookupError::NotUnicode,
+    }
 }
 
 fn split_scheme(raw: &str) -> Option<(&str, &str)> {
@@ -118,6 +133,7 @@ impl Location {
     /// a path.
     pub async fn read_seed(&self) -> Result<String, SettingError> {
         let path = self.path()?;
+        ensure_regular_file(path).await.map_err(SettingError::SeedFileRead)?;
         let contents = tokio::fs::read_to_string(path)
             .await
             .map_err(SettingError::SeedFileRead)?;
@@ -166,7 +182,7 @@ impl CredentialValue {
                 .map(|contents| contents.trim_end_matches(['\r', '\n']).to_owned()),
             Self::Env(name) => env.var(name).map_err(|source| SettingError::EnvUnset {
                 name: name.clone(),
-                source,
+                source: sanitize_env_error(source),
             }),
             Self::Unsupported(scheme) => Err(SettingError::UnsupportedScheme(scheme.clone())),
         }
@@ -185,10 +201,26 @@ impl fmt::Debug for CredentialValue {
 }
 
 async fn read_file(path: &Path) -> Result<String, SettingError> {
+    ensure_regular_file(path).await.map_err(|source| SettingError::Read {
+        path: path.to_path_buf(),
+        source,
+    })?;
     tokio::fs::read_to_string(path)
         .await
         .map_err(|source| SettingError::Read {
             path: path.to_path_buf(),
             source,
         })
+}
+
+async fn ensure_regular_file(path: &Path) -> io::Result<()> {
+    let metadata = tokio::fs::metadata(path).await?;
+    if metadata.is_file() {
+        Ok(())
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "credential path is not a regular file",
+        ))
+    }
 }

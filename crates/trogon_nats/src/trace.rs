@@ -36,7 +36,9 @@ pub fn inject(headers: &mut HeaderMap, cx: &Context) {
 /// The result is the empty context when the headers carry none, so the caller can use it as a
 /// parent unconditionally.
 pub fn extract(headers: &HeaderMap) -> Context {
-    opentelemetry::global::get_text_map_propagator(|propagator| propagator.extract(&HeaderExtractor(headers)))
+    opentelemetry::global::get_text_map_propagator(|propagator| {
+        propagator.extract_with_context(&Context::new(), &HeaderExtractor(headers))
+    })
 }
 
 /// Writes the current [`Context`] into `headers`.
@@ -62,7 +64,16 @@ pub struct HeaderInjector<'a>(pub &'a mut HeaderMap);
 
 impl Injector for HeaderInjector<'_> {
     fn set(&mut self, key: &str, value: String) {
-        let Some(name) = existing_name(self.0, key).or_else(|| HeaderName::try_from(key).ok()) else {
+        let mut retained = HeaderMap::new();
+        for (name, values) in self.0.iter() {
+            if !name_matches(name, key) {
+                for value in values {
+                    retained.append(name.clone(), value.as_str());
+                }
+            }
+        }
+        *self.0 = retained;
+        let Some(name) = HeaderName::try_from(key).ok() else {
             return;
         };
         self.0.insert(name, value.as_str());
@@ -101,13 +112,4 @@ impl Extractor for HeaderExtractor<'_> {
 
 fn name_matches(name: &HeaderName, key: &str) -> bool {
     AsRef::<str>::as_ref(name).eq_ignore_ascii_case(key)
-}
-
-/// The spelling the map already uses for `key`, so a set replaces a value that differs only in case
-/// instead of adding a second header.
-fn existing_name(headers: &HeaderMap, key: &str) -> Option<HeaderName> {
-    headers
-        .iter()
-        .find(|(name, _)| name_matches(name, key))
-        .map(|(name, _)| name.clone())
 }

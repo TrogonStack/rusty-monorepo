@@ -53,7 +53,7 @@ pub use connect::{
     redact_server_userinfo, ConnectError,
 };
 pub use constants::*;
-pub use credential_value::{CredentialValue, Location, SettingError};
+pub use credential_value::{CredentialValue, EnvLookupError, Location, SettingError};
 pub use identity::NatsIdentity;
 pub use settings::NatsSettings;
 pub use tls::{ClientCertificate, IncompleteClientCertificate, NatsTls, TlsMisconfiguration};

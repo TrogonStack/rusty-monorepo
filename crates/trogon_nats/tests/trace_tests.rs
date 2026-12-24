@@ -67,6 +67,16 @@ fn extract_without_headers_is_an_empty_context() {
 }
 
 #[test]
+fn extract_without_headers_does_not_inherit_attached_context() {
+    with_w3c_propagator(|| {
+        let (cx, _) = sample_context();
+        let _attached = cx.attach();
+        let extracted = extract(&HeaderMap::new());
+        assert!(!extracted.span().span_context().is_valid());
+    });
+}
+
+#[test]
 fn extract_ignores_header_name_case() {
     with_w3c_propagator(|| {
         let mut headers = HeaderMap::new();
@@ -89,6 +99,24 @@ fn inject_replaces_an_existing_header_that_differs_in_case() {
             .filter(|(name, _)| AsRef::<str>::as_ref(name).eq_ignore_ascii_case("traceparent"))
             .collect();
         assert_eq!(traceparents.len(), 1, "one traceparent header remains");
+        assert!(traceparents[0].1[0].as_str().starts_with("00-4bf9"));
+    });
+}
+
+#[test]
+fn inject_replaces_all_case_variants_of_a_header() {
+    with_w3c_propagator(|| {
+        let mut headers = HeaderMap::new();
+        headers.append("traceparent", "stale-lower");
+        headers.append("Traceparent", "stale-title");
+        let (cx, _) = sample_context();
+        inject(&mut headers, &cx);
+
+        let traceparents: Vec<_> = headers
+            .iter()
+            .filter(|(name, _)| AsRef::<str>::as_ref(name).eq_ignore_ascii_case("traceparent"))
+            .collect();
+        assert_eq!(traceparents.len(), 1);
         assert!(traceparents[0].1[0].as_str().starts_with("00-4bf9"));
     });
 }

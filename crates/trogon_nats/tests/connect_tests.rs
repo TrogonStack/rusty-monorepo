@@ -10,6 +10,7 @@ use trogon_nats::{
 };
 
 const REFUSING_SERVER: &str = "127.0.0.1:1";
+const TEST_CERT_PEM: &str = "-----BEGIN CERTIFICATE-----\nAQID\n-----END CERTIFICATE-----\n";
 
 fn env_with(pairs: &[(&str, &str)]) -> InMemoryEnv {
     let mut env = InMemoryEnv::new();
@@ -156,6 +157,22 @@ async fn options_resolve_references_against_the_given_env() {
 #[tokio::test]
 async fn options_apply_tls_settings() {
     let env = InMemoryEnv::new();
+    for tls in [
+        NatsTls::Enabled {
+            ca: None,
+            client_cert: None,
+        },
+        NatsTls::Disabled,
+    ] {
+        connect_options(&config_with(NatsAuth::none()).with_tls(tls), &env)
+            .await
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn options_reject_invalid_tls_material_before_dialing() {
+    let env = InMemoryEnv::new();
     let dir = tempfile::tempdir().unwrap();
     let file = |name: &str| {
         let path = dir.path().join(name);
@@ -163,19 +180,26 @@ async fn options_apply_tls_settings() {
         path.display().to_string()
     };
     let (ca, cert, key) = (file("ca.pem"), file("c.pem"), file("k.pem"));
-    let with_ca = NatsTls::Enabled {
-        ca: Location::parse(&ca),
-        client_cert: client_cert(&cert, &format!("file://{key}")),
-    };
-    let cert_only = NatsTls::Enabled {
-        ca: None,
-        client_cert: client_cert(&cert, &key),
-    };
-
-    for tls in [with_ca, cert_only, NatsTls::Disabled] {
-        connect_options(&config_with(NatsAuth::none()).with_tls(tls), &env)
+    for (tls, setting) in [
+        (
+            NatsTls::Enabled {
+                ca: Location::parse(&ca),
+                client_cert: None,
+            },
+            "NATS_CA",
+        ),
+        (
+            NatsTls::Enabled {
+                ca: None,
+                client_cert: client_cert(&cert, &key),
+            },
+            "NATS_CERT",
+        ),
+    ] {
+        let err = connect_options(&config_with(NatsAuth::none()).with_tls(tls), &env)
             .await
-            .unwrap();
+            .unwrap_err();
+        assert!(matches!(err, ConnectError::InvalidSetting { setting: found, .. } if found == setting));
     }
 }
 
@@ -354,7 +378,7 @@ fn redact_server_userinfo_hides_credentials() {
 async fn options_reject_unreadable_tls_files_before_dialing() {
     let dir = tempfile::tempdir().unwrap();
     let present = dir.path().join("present.pem");
-    tokio::fs::write(&present, "pem").await.unwrap();
+    tokio::fs::write(&present, TEST_CERT_PEM).await.unwrap();
     let present = present.display().to_string();
     let missing = dir.path().join("missing.pem").display().to_string();
     let cases = [

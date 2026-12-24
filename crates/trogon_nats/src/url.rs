@@ -118,17 +118,17 @@ fn hex(digit: u8) -> Option<u8> {
 /// servers share: `Ok(None)` when no server carries any, and an error when
 /// servers carry different ones.
 pub(crate) fn strip_userinfo(servers: Vec<String>) -> (Vec<String>, Result<Option<String>, ConflictingUrlCredentials>) {
-    let mut seen: Vec<&str> = Vec::new();
     let split: Vec<(String, Option<&str>)> = servers.iter().map(|server| split_userinfo(server)).collect();
-    let carried = split.iter().filter_map(|(_, userinfo)| *userinfo);
-    for userinfo in carried {
-        if !seen.contains(&userinfo) {
-            seen.push(userinfo);
+    let mut seen: Vec<(String, &str)> = Vec::new();
+    for userinfo in split.iter().filter_map(|(_, userinfo)| *userinfo) {
+        let decoded = decode(userinfo);
+        if !seen.iter().any(|(known, _)| known == &decoded) {
+            seen.push((decoded, userinfo));
         }
     }
     let auth = match seen.as_slice() {
         [] => Ok(None),
-        [only] => Ok(Some((*only).to_owned())),
+        [(_, only)] => Ok(Some((*only).to_owned())),
         _ => Err(ConflictingUrlCredentials),
     };
     (split.into_iter().map(|(server, _)| server).collect(), auth)

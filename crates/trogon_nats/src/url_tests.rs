@@ -56,6 +56,17 @@ fn strip_userinfo_reports_conflicts() {
 }
 
 #[test]
+fn strip_userinfo_accepts_equivalent_percent_encoding() {
+    let (servers, auth) = strip_userinfo(vec![
+        "nats://alice:p%40ss@a:4222".into(),
+        "nats://alice:p@ss@b:4222".into(),
+    ]);
+
+    assert_eq!(servers, vec!["nats://a:4222", "nats://b:4222"]);
+    assert_eq!(auth, Ok(Some("alice:p%40ss".to_owned())));
+}
+
+#[test]
 fn strip_userinfo_lets_servers_without_userinfo_share_the_others() {
     let (servers, auth) = strip_userinfo(vec!["x@a:1".into(), "b:1".into()]);
 

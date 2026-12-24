@@ -400,13 +400,18 @@ impl RequestClient for AdvancedMockNatsClient {
     }
 
     async fn send_request<S: ToSubject + Send>(&self, subject: S, request: Request) -> Result<Message, MockError> {
-        RequestClient::request_with_headers(
+        let inbox = request.inbox.clone();
+        let mut response = RequestClient::request_with_headers(
             self,
             subject,
             request.headers.unwrap_or_default(),
             request.payload.unwrap_or_default(),
         )
-        .await
+        .await?;
+        if let Some(inbox) = inbox {
+            response.subject = inbox.into();
+        }
+        Ok(response)
     }
 }
 

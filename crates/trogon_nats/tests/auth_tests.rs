@@ -1,5 +1,6 @@
 #![allow(clippy::unwrap_used)]
 
+use secrecy::ExposeSecret;
 use std::path::PathBuf;
 use trogon_std::env::InMemoryEnv;
 
@@ -151,6 +152,11 @@ fn debug_shows_non_secret_variants() {
         NatsIdentity::Credentials(Location::Path(PathBuf::from("/etc/nats/app.creds")))
     );
     assert!(creds.contains("/etc/nats/app.creds"));
+    let nkey = format!(
+        "{:?}",
+        NatsIdentity::NKey(Location::Path(PathBuf::from("super-secret.seed")))
+    );
+    assert!(!nkey.contains("super-secret.seed"));
     assert_eq!(format!("{:?}", NatsIdentity::None), "None");
 }
 
@@ -178,5 +184,11 @@ fn from_url_uses_userinfo() {
     let config = NatsConfig::from_url(server("nats://alice:pw@host:4222"));
 
     assert_eq!(config.servers, vec!["nats://host:4222"]);
-    assert!(matches!(config.auth.unwrap().identity, NatsIdentity::UserPassword { ref user, .. } if user == "alice"));
+    let identity = config.auth.unwrap().identity;
+    assert!(matches!(&identity, NatsIdentity::UserPassword { user, .. } if user == "alice"));
+    assert!(matches!(
+        &identity,
+        NatsIdentity::UserPassword { password: CredentialValue::Literal(password), .. }
+            if password.expose_secret() == "pw"
+    ));
 }

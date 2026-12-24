@@ -43,7 +43,7 @@ trogon-std = { workspace = true }
 bytes = "1"
 futures-core = "0.3"
 futures-util = { version = "0.3", default-features = false }
-opentelemetry = { version = "0.33", default-features = false, optional = true }
+opentelemetry = { version = "0.33", default-features = false, features = ["trace"], optional = true }
 rustls = { version = "0.23", default-features = false, features = ["std"], optional = true }
 secrecy = { workspace = true }
 thiserror = { workspace = true }
