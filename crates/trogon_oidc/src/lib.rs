@@ -1,15 +1,20 @@
 #![doc = include_str!("../README.md")]
 
+mod client_authentication;
+mod constants;
+mod jwks;
+#[cfg(test)]
+#[path = "lib_tests.rs"]
+mod tests;
+
 use std::collections::BTreeMap;
 use std::fmt;
 use std::net::IpAddr;
 use std::str::FromStr;
-use std::sync::Arc;
-use std::time::{Duration, Instant};
 
-use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine;
 use ipnet::IpNet;
-use jsonwebtoken::jwk::{AlgorithmParameters, EllipticCurve, Jwk, KeyAlgorithm, KeyOperations, PublicKeyUse};
 use jsonwebtoken::{decode, decode_header, Algorithm, DecodingKey, Validation};
 use reqwest::redirect::Policy;
 use reqwest::{Client, Url};
@@ -17,13 +22,12 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::value::RawValue;
 use sha2::{Digest, Sha256};
 use thiserror::Error;
-use tokio::sync::RwLock;
+use trogon_claims::ingest::jwt_payload_from_json;
+use trogon_claims::IngestError;
 
-const JWKS_CACHE_TTL: Duration = Duration::from_secs(300);
-const MAX_DISCOVERY_BYTES: usize = 1024 * 1024;
-const MAX_JWKS_BYTES: usize = 1024 * 1024;
-const MAX_TOKEN_RESPONSE_BYTES: usize = 1024 * 1024;
-const MAX_TOKEN_BYTES: usize = 128 * 1024;
+pub use crate::client_authentication::{ClientAuthentication, ClientSecret};
+use crate::constants::{MAX_DISCOVERY_BYTES, MAX_TOKEN_BYTES, MAX_TOKEN_RESPONSE_BYTES, REQUEST_TIMEOUT};
+use crate::jwks::JwksSource;
 
 /// The authentication boundary selected by an application deployment.
 ///
@@ -80,12 +84,24 @@ pub struct JwtOnlyConfig {
 }
 
 /// A validated HTTPS OIDC issuer URL.
+///
+/// Token issuers are compared as exact strings, so the configured spelling is kept
+/// beside the parsed URL.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct Issuer(Url);
+pub struct Issuer {
+    value: String,
+    url: Url,
+}
 
 /// A validated OIDC redirect URI.
+///
+/// Providers match redirect URIs as exact strings, so the registered spelling
+/// is kept beside the parsed URL.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct RedirectUri(Url);
+pub struct RedirectUri {
+    value: String,
+    url: Url,
+}
 
 /// A non-empty OAuth client identifier.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -120,15 +136,26 @@ pub struct TrustedProxyNetworks(Vec<IpNet>);
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AudienceSet(Vec<TokenAudience>);
 
+/// The reason a configured or advertised URL was not accepted.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum UrlError {
+    /// The value is not a URL.
+    #[error("the value is not a URL")]
+    Parse(#[from] url::ParseError),
+    /// The URL breaks the scheme, host, credential, query, or fragment rules.
+    #[error("the URL breaks the OIDC URL rules")]
+    Rejected,
+}
+
 /// Errors returned when an authentication value object is invalid.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum AuthConfigError {
     /// The issuer must satisfy the HTTPS OIDC issuer rules.
     #[error("authentication issuer is invalid")]
-    InvalidIssuer,
+    InvalidIssuer(#[source] UrlError),
     /// The direct browser callback must satisfy the redirect URI rules.
     #[error("direct OIDC redirect URI is invalid")]
-    InvalidRedirectUri,
+    InvalidRedirectUri(#[source] UrlError),
     /// The OAuth client identifier is empty.
     #[error("OIDC client identifier is invalid")]
     InvalidClientId,
@@ -144,9 +171,12 @@ pub enum AuthConfigError {
     /// The trusted-proxy token header is not an allowed header.
     #[error("trusted-proxy token header is invalid")]
     InvalidTokenHeader,
-    /// The trusted-proxy network set is empty or contains an invalid network.
-    #[error("trusted-proxy networks are invalid")]
-    InvalidTrustedProxyNetworks,
+    /// A trusted-proxy network is not a CIDR network.
+    #[error("trusted-proxy network is invalid")]
+    InvalidTrustedProxyNetwork(#[source] ipnet::AddrParseError),
+    /// The trusted-proxy network set is empty.
+    #[error("at least one trusted-proxy network is required")]
+    EmptyTrustedProxyNetworks,
 }
 
 impl AuthConfig {
@@ -349,40 +379,44 @@ impl JwtOnlyConfig {
 impl Issuer {
     /// Parse and validate an HTTPS OIDC issuer URL.
     pub fn try_new(value: impl AsRef<str>) -> Result<Self, AuthConfigError> {
-        validate_issuer(value.as_ref())
-            .map(Self)
-            .map_err(|_| AuthConfigError::InvalidIssuer)
+        let value = value.as_ref();
+        let url = validate_issuer(value).map_err(AuthConfigError::InvalidIssuer)?;
+        Ok(Self {
+            value: value.to_owned(),
+            url,
+        })
     }
 
-    /// Return the issuer URL as a string.
+    /// Return the issuer exactly as it was configured.
     pub fn as_str(&self) -> &str {
-        self.0.as_str()
+        &self.value
     }
 
     /// Return the parsed issuer URL.
     pub fn as_url(&self) -> &Url {
-        &self.0
+        &self.url
     }
 }
 
 impl RedirectUri {
     /// Parse and validate an OIDC redirect URI.
     pub fn try_new(value: impl AsRef<str>) -> Result<Self, AuthConfigError> {
-        Url::parse(value.as_ref())
-            .ok()
-            .filter(valid_redirect_url)
-            .map(Self)
-            .ok_or(AuthConfigError::InvalidRedirectUri)
+        let value = value.as_ref();
+        let url = validate_redirect_uri(value).map_err(AuthConfigError::InvalidRedirectUri)?;
+        Ok(Self {
+            value: value.to_owned(),
+            url,
+        })
     }
 
-    /// Return the redirect URI as a string.
+    /// Return the redirect URI exactly as it was registered.
     pub fn as_str(&self) -> &str {
-        self.0.as_str()
+        &self.value
     }
 
     /// Return the parsed redirect URL.
     pub fn as_url(&self) -> &Url {
-        &self.0
+        &self.url
     }
 }
 
@@ -527,11 +561,8 @@ impl TrustedProxyNetworks {
             .into_iter()
             .map(|network| IpNet::from_str(network.as_ref()))
             .collect::<Result<Vec<_>, _>>()
-            .map_err(|_| AuthConfigError::InvalidTrustedProxyNetworks)?;
-        if networks.is_empty() {
-            return Err(AuthConfigError::InvalidTrustedProxyNetworks);
-        }
-        Ok(Self(networks))
+            .map_err(AuthConfigError::InvalidTrustedProxyNetwork)?;
+        Self::try_from(networks)
     }
 
     /// Return true when the address is inside one of the trusted networks.
@@ -558,7 +589,7 @@ impl TryFrom<Vec<IpNet>> for TrustedProxyNetworks {
 
     fn try_from(networks: Vec<IpNet>) -> Result<Self, Self::Error> {
         if networks.is_empty() {
-            return Err(AuthConfigError::InvalidTrustedProxyNetworks);
+            return Err(AuthConfigError::EmptyTrustedProxyNetworks);
         }
         Ok(Self(networks))
     }
@@ -633,7 +664,7 @@ impl TryFrom<String> for Issuer {
 
 impl From<Issuer> for Url {
     fn from(value: Issuer) -> Self {
-        value.0
+        value.url
     }
 }
 
@@ -675,7 +706,7 @@ impl TryFrom<String> for RedirectUri {
 
 impl From<RedirectUri> for Url {
     fn from(value: RedirectUri) -> Self {
-        value.0
+        value.url
     }
 }
 
@@ -1111,6 +1142,9 @@ pub struct ProviderMetadata {
     /// Supported ID-token signing algorithms, when advertised.
     #[serde(default)]
     pub id_token_signing_alg_values_supported: Vec<String>,
+    /// Client authentication methods accepted by the token endpoint, when advertised.
+    #[serde(default)]
+    pub token_endpoint_auth_methods_supported: Vec<String>,
 }
 
 /// An OIDC ID token after signature and claim validation.
@@ -1174,10 +1208,8 @@ impl Audience {
 #[derive(Clone, Deserialize)]
 pub struct TokenResponse {
     /// The access token returned by the provider.
-    #[serde(default)]
     pub access_token: String,
     /// The access-token type, usually `Bearer`.
-    #[serde(default)]
     pub token_type: String,
     /// The access-token lifetime in seconds.
     pub expires_in: Option<u64>,
@@ -1205,6 +1237,7 @@ impl fmt::Debug for TokenResponse {
 /// A pending authorization-code attempt. Keep it server-side until callback.
 #[derive(Clone, Deserialize, serde::Serialize)]
 pub struct AuthorizationAttempt {
+    issuer: String,
     url: Url,
     state: String,
     nonce: String,
@@ -1217,6 +1250,7 @@ impl fmt::Debug for AuthorizationAttempt {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("AuthorizationAttempt")
+            .field("issuer", &self.issuer)
             .field("url", &self.url)
             .field("client_id", &self.client_id)
             .field("redirect_uri", &self.redirect_uri)
@@ -1250,17 +1284,11 @@ impl AuthorizationAttempt {
     }
 }
 
-#[derive(Clone)]
-struct JwksCache {
-    fetched_at: Instant,
-    set: jsonwebtoken::jwk::JwkSet,
-}
-
 /// A reusable OIDC discovery and authorization-code client.
 pub struct OidcClient {
     http: Client,
     metadata: ProviderMetadata,
-    jwks: Arc<RwLock<Option<JwksCache>>>,
+    jwks: JwksSource,
 }
 
 impl OidcClient {
@@ -1272,9 +1300,10 @@ impl OidcClient {
     /// Discover a provider using an application-configured HTTP client.
     ///
     /// The caller must configure the client with HTTPS-only requests, disabled
-    /// redirects, and the intended proxy or trust roots before passing it here.
+    /// redirects, a total request timeout, and the intended proxy or trust roots
+    /// before passing it here.
     pub async fn discover_with_client(http: Client, issuer: &str) -> Result<Self, OidcError> {
-        let issuer_url = validate_issuer(issuer)?;
+        let issuer_url = validate_issuer(issuer).map_err(OidcError::InvalidIssuer)?;
         let discovery_url = discovery_url(&issuer_url)?;
         let response = http.get(discovery_url).send().await.map_err(OidcError::Http)?;
         let response = successful_response(response)?;
@@ -1286,7 +1315,7 @@ impl OidcClient {
     /// Build a client from already fetched metadata.
     pub fn from_metadata(metadata: ProviderMetadata) -> Result<Self, OidcError> {
         let client = secure_client()?;
-        let issuer = validate_issuer(&metadata.issuer)?;
+        let issuer = validate_issuer(&metadata.issuer).map_err(OidcError::InvalidIssuer)?;
         Self::from_metadata_with_client(client, issuer, metadata)
     }
 
@@ -1295,12 +1324,12 @@ impl OidcClient {
         configured_issuer: Url,
         metadata: ProviderMetadata,
     ) -> Result<Self, OidcError> {
-        if validate_issuer(&metadata.issuer)? != configured_issuer {
+        if validate_issuer(&metadata.issuer).map_err(OidcError::InvalidIssuer)? != configured_issuer {
             return Err(OidcError::IssuerMismatch);
         }
-        validate_endpoint(&metadata.authorization_endpoint)?;
-        validate_endpoint(&metadata.token_endpoint)?;
-        validate_endpoint(&metadata.jwks_uri)?;
+        validate_endpoint(&metadata.authorization_endpoint).map_err(OidcError::InvalidEndpoint)?;
+        validate_endpoint(&metadata.token_endpoint).map_err(OidcError::InvalidEndpoint)?;
+        validate_endpoint(&metadata.jwks_uri).map_err(OidcError::InvalidEndpoint)?;
         if !metadata.response_types_supported.is_empty()
             && !metadata.response_types_supported.iter().any(|value| value == "code")
         {
@@ -1314,11 +1343,8 @@ impl OidcClient {
         {
             return Err(OidcError::PkceUnsupported);
         }
-        Ok(Self {
-            http,
-            metadata,
-            jwks: Arc::new(RwLock::new(None)),
-        })
+        let jwks = JwksSource::new(http.clone(), metadata.jwks_uri.clone());
+        Ok(Self { http, metadata, jwks })
     }
 
     /// Return validated provider metadata.
@@ -1357,7 +1383,7 @@ impl OidcClient {
         if client_id.trim().is_empty() {
             return Err(OidcError::MissingClientId);
         }
-        validate_redirect_uri(redirect_uri)?;
+        validate_redirect_uri(redirect_uri).map_err(OidcError::InvalidRedirect)?;
         if scopes.is_empty()
             || !scopes.contains(&"openid")
             || scopes
@@ -1375,9 +1401,8 @@ impl OidcClient {
         {
             return Err(OidcError::InvalidAuthorizationBinding);
         }
-        let endpoint = Url::parse(&self.metadata.authorization_endpoint).map_err(|_| OidcError::InvalidEndpoint)?;
+        let mut url = validate_endpoint(&self.metadata.authorization_endpoint).map_err(OidcError::InvalidEndpoint)?;
         let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(code_verifier.as_bytes()));
-        let mut url = endpoint;
         url.query_pairs_mut()
             .append_pair("response_type", "code")
             .append_pair("client_id", client_id)
@@ -1388,6 +1413,7 @@ impl OidcClient {
             .append_pair("code_challenge", &challenge)
             .append_pair("code_challenge_method", "S256");
         Ok(AuthorizationAttempt {
+            issuer: self.metadata.issuer.clone(),
             url,
             state: state.to_owned(),
             nonce: nonce.to_owned(),
@@ -1398,37 +1424,31 @@ impl OidcClient {
     }
 
     /// Exchange a validated callback code for tokens.
+    ///
+    /// `client_authentication` must be the method the client is registered for.
+    /// The attempt is rejected before any credential is sent when it was started
+    /// with another provider.
     pub async fn exchange_code(
         &self,
         attempt: &AuthorizationAttempt,
         callback_state: &str,
         code: &str,
-        client_secret: Option<&str>,
+        client_authentication: &ClientAuthentication,
     ) -> Result<TokenResponse, OidcError> {
+        self.validate_attempt_issuer(attempt)?;
         attempt.validate_state(callback_state)?;
         if code.trim().is_empty() {
             return Err(OidcError::MissingCode);
         }
         let mut form = vec![
-            ("grant_type", "authorization_code".to_owned()),
-            ("code", code.to_owned()),
-            ("redirect_uri", attempt.redirect_uri.clone()),
-            ("client_id", attempt.client_id.clone()),
-            ("code_verifier", attempt.code_verifier.clone()),
+            ("grant_type", "authorization_code"),
+            ("code", code),
+            ("redirect_uri", attempt.redirect_uri.as_str()),
+            ("code_verifier", attempt.code_verifier.as_str()),
         ];
-        if let Some(secret) = client_secret {
-            if secret.is_empty() {
-                return Err(OidcError::InvalidClientSecret);
-            }
-            form.push(("client_secret", secret.to_owned()));
-        }
-        let response = self
-            .http
-            .post(&self.metadata.token_endpoint)
-            .form(&form)
-            .send()
-            .await
-            .map_err(OidcError::Http)?;
+        let request = self.http.post(&self.metadata.token_endpoint);
+        let request = client_authentication.apply(request, &mut form, &attempt.client_id);
+        let response = request.form(&form).send().await.map_err(OidcError::Http)?;
         let response = successful_response(response)?;
         let bytes = bounded_body(response, MAX_TOKEN_RESPONSE_BYTES).await?;
         serde_json::from_slice(&bytes).map_err(OidcError::TokenResponse)
@@ -1447,8 +1467,24 @@ impl OidcClient {
         {
             return Err(OidcError::InvalidIdToken);
         }
-        let jwks = self.jwks().await?;
-        self.verify_id_token_with_jwks(token, &attempt.client_id, &attempt.nonce, &jwks)
+        self.validate_attempt_issuer(attempt)?;
+        let keys = self.jwks.current().await?;
+        match self.verify_id_token_with_jwks(token, &attempt.client_id, &attempt.nonce, keys.set()) {
+            // The provider can start signing with a new key while the cache is fresh.
+            Err(OidcError::UnknownKeyId) => {
+                let keys = self.jwks.newer_than(&keys).await?;
+                self.verify_id_token_with_jwks(token, &attempt.client_id, &attempt.nonce, keys.set())
+            }
+            result => result,
+        }
+    }
+
+    fn validate_attempt_issuer(&self, attempt: &AuthorizationAttempt) -> Result<(), OidcError> {
+        if attempt.issuer == self.metadata.issuer {
+            Ok(())
+        } else {
+            Err(OidcError::AttemptIssuerMismatch)
+        }
     }
 
     fn verify_id_token_with_jwks(
@@ -1458,11 +1494,11 @@ impl OidcClient {
         expected_nonce: &str,
         jwks: &jsonwebtoken::jwk::JwkSet,
     ) -> Result<IdTokenClaims, OidcError> {
-        let header = decode_header(token).map_err(|_| OidcError::InvalidIdToken)?;
-        if !header
+        let header = decode_header(token).map_err(OidcError::IdTokenVerification)?;
+        if header
             .typ
             .as_deref()
-            .is_some_and(|value| value.eq_ignore_ascii_case("JWT"))
+            .is_some_and(|value| !value.eq_ignore_ascii_case("JWT"))
             || header.crit.is_some()
             || header.jku.is_some()
             || header.jwk.is_some()
@@ -1487,21 +1523,14 @@ impl OidcClient {
         {
             return Err(OidcError::UnsupportedAlgorithm);
         }
-        let kid = header.kid.ok_or(OidcError::MissingKeyId)?;
-        let mut keys = jwks
-            .keys
-            .iter()
-            .filter(|jwk| jwk.common.key_id.as_deref() == Some(kid.as_str()));
-        let jwk = keys.next().ok_or(OidcError::UnknownKeyId)?;
-        if keys.next().is_some() || !eligible_jwk(jwk, algorithm) {
-            return Err(OidcError::InvalidSigningKey);
-        }
-        let key = DecodingKey::from_jwk(jwk).map_err(|_| OidcError::InvalidSigningKey)?;
+        let jwk = jwks::signing_key(jwks, header.kid.as_deref(), algorithm)?;
+        let key = DecodingKey::from_jwk(jwk).map_err(OidcError::SigningKeyDecode)?;
         let mut validation = Validation::new(algorithm);
+        validation.validate_nbf = true;
         validation.set_issuer(&[self.metadata.issuer.as_str()]);
         validation.set_audience(&[client_id]);
         validation.set_required_spec_claims(&["iss", "sub", "aud", "exp", "iat"]);
-        let decoded = decode::<Box<RawValue>>(token, &key, &validation).map_err(|_| OidcError::InvalidIdToken)?;
+        let decoded = decode::<Box<RawValue>>(token, &key, &validation).map_err(OidcError::IdTokenVerification)?;
         let claims = parse_id_token_claims(&decoded.claims)?;
         if claims.nonce.as_deref() != Some(expected_nonce)
             || !claims.audience.contains(client_id)
@@ -1513,36 +1542,16 @@ impl OidcClient {
         Ok(claims)
     }
 
-    async fn jwks(&self) -> Result<jsonwebtoken::jwk::JwkSet, OidcError> {
-        if let Some(cache) = self.jwks.read().await.as_ref() {
-            if cache.fetched_at.elapsed() < JWKS_CACHE_TTL {
-                return Ok(cache.set.clone());
-            }
-        }
-        let response = self
-            .http
-            .get(&self.metadata.jwks_uri)
-            .send()
-            .await
-            .map_err(OidcError::Http)?;
-        let response = successful_response(response)?;
-        let bytes = bounded_body(response, MAX_JWKS_BYTES).await?;
-        let set: jsonwebtoken::jwk::JwkSet = serde_json::from_slice(&bytes).map_err(OidcError::Jwks)?;
-        *self.jwks.write().await = Some(JwksCache {
-            fetched_at: Instant::now(),
-            set: set.clone(),
-        });
-        Ok(set)
-    }
-
     /// Fetch and cache the provider's JSON Web Key Set as JSON.
     ///
     /// Applications that need to map a verified OIDC subject into a
     /// product-specific identity can reuse this cached set with their own
     /// credential verifier without coupling to this crate's JSON Web Token
-    /// library version. The protocol validation remains owned by this client.
+    /// library version. The document is the provider's own, so key metadata this
+    /// crate does not recognize is preserved. The protocol validation remains
+    /// owned by this client.
     pub async fn fetch_jwks_json(&self) -> Result<serde_json::Value, OidcError> {
-        serde_json::to_value(self.jwks().await?).map_err(OidcError::Jwks)
+        Ok(self.jwks.current().await?.document().clone())
     }
 }
 
@@ -1566,16 +1575,16 @@ pub enum OidcError {
     Jwks(#[source] serde_json::Error),
     /// Issuer is not a valid HTTPS issuer.
     #[error("OIDC issuer must be an HTTPS URL without credentials, query, or fragment")]
-    InvalidIssuer,
+    InvalidIssuer(#[source] UrlError),
     /// Discovery endpoint could not be constructed.
     #[error("OIDC discovery endpoint is invalid")]
-    InvalidDiscoveryEndpoint,
+    InvalidDiscoveryEndpoint(#[source] url::ParseError),
     /// Provider metadata issuer did not match configured issuer.
     #[error("OIDC metadata issuer did not match the configured issuer")]
     IssuerMismatch,
     /// Provider endpoint is not an acceptable HTTPS URL.
     #[error("OIDC provider endpoint is invalid")]
-    InvalidEndpoint,
+    InvalidEndpoint(#[source] UrlError),
     /// Provider did not advertise authorization-code support.
     #[error("OIDC provider does not support authorization code flow")]
     AuthorizationCodeUnsupported,
@@ -1587,7 +1596,7 @@ pub enum OidcError {
     MissingClientId,
     /// Redirect URI is not acceptable.
     #[error("OIDC redirect URI is invalid")]
-    InvalidRedirect,
+    InvalidRedirect(#[source] UrlError),
     /// OpenID scope was missing or malformed.
     #[error("OIDC scopes must include openid and contain no whitespace")]
     InvalidScopes,
@@ -1597,6 +1606,9 @@ pub enum OidcError {
     /// Callback state did not match the authorization attempt.
     #[error("OIDC callback state did not match")]
     StateMismatch,
+    /// The authorization attempt was started with another provider.
+    #[error("OIDC authorization attempt belongs to another issuer")]
+    AttemptIssuerMismatch,
     /// Authorization code was empty.
     #[error("OIDC authorization code is required")]
     MissingCode,
@@ -1609,14 +1621,23 @@ pub enum OidcError {
     /// Response exceeded a bounded size.
     #[error("OIDC response was too large")]
     ResponseTooLarge,
-    /// ID token was malformed or failed validation.
+    /// ID token broke the header, nonce, audience, or authorized-party rules.
     #[error("OIDC ID token was invalid")]
     InvalidIdToken,
+    /// ID token could not be decoded, or its signature or registered claims were rejected.
+    #[error("OIDC ID token verification failed")]
+    IdTokenVerification(#[source] jsonwebtoken::errors::Error),
+    /// ID token payload was ambiguous or had malformed registered claims.
+    #[error("OIDC ID token payload was invalid")]
+    IdTokenPayload(#[source] IngestError),
+    /// ID token claims did not have the expected types.
+    #[error("OIDC ID token claims were invalid")]
+    IdTokenClaims(#[source] serde_json::Error),
     /// ID token algorithm was not accepted.
     #[error("OIDC ID token algorithm was not accepted")]
     UnsupportedAlgorithm,
-    /// ID token did not identify a key.
-    #[error("OIDC ID token key ID was missing")]
+    /// ID token did not identify a key and the JWKS did not have exactly one candidate.
+    #[error("OIDC ID token key ID was missing and the signing key is ambiguous")]
     MissingKeyId,
     /// JWKS did not contain the requested key.
     #[error("OIDC ID token key ID was unknown")]
@@ -1624,6 +1645,12 @@ pub enum OidcError {
     /// JWKS key could not be used for verification.
     #[error("OIDC signing key was invalid")]
     InvalidSigningKey,
+    /// JWKS key material could not be decoded.
+    #[error("OIDC signing key could not be decoded")]
+    SigningKeyDecode(#[source] jsonwebtoken::errors::Error),
+    /// The last JWKS request failed and the retry interval has not elapsed.
+    #[error("OIDC JSON Web Key Set is temporarily unavailable")]
+    JwksUnavailable,
 }
 
 fn secure_client() -> Result<Client, OidcError> {
@@ -1631,6 +1658,7 @@ fn secure_client() -> Result<Client, OidcError> {
         .https_only(true)
         .redirect(Policy::none())
         .no_proxy()
+        .timeout(REQUEST_TIMEOUT)
         .build()
         .map_err(OidcError::Http)
 }
@@ -1657,16 +1685,25 @@ fn successful_response(response: reqwest::Response) -> Result<reqwest::Response,
     }
 }
 
-fn validate_issuer(value: &str) -> Result<Url, OidcError> {
-    let url = Url::parse(value).map_err(|_| OidcError::InvalidIssuer)?;
-    if url.scheme() != "https"
-        || url.host_str().is_none()
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || url.query().is_some()
-        || url.fragment().is_some()
-    {
-        return Err(OidcError::InvalidIssuer);
+/// Parse a URL under the rules shared by every OIDC URL.
+///
+/// URL parsing silently drops surrounding and embedded whitespace. Callers keep
+/// and send the original string, so it must not contain any.
+fn parse_url(value: &str) -> Result<Url, UrlError> {
+    if value.contains(|character: char| character.is_whitespace() || character.is_control()) {
+        return Err(UrlError::Rejected);
+    }
+    let url = Url::parse(value)?;
+    if url.host_str().is_none() || !url.username().is_empty() || url.password().is_some() || url.fragment().is_some() {
+        return Err(UrlError::Rejected);
+    }
+    Ok(url)
+}
+
+fn validate_issuer(value: &str) -> Result<Url, UrlError> {
+    let url = parse_url(value)?;
+    if url.scheme() != "https" || url.query().is_some() {
+        return Err(UrlError::Rejected);
     }
     Ok(url)
 }
@@ -1678,41 +1715,24 @@ fn discovery_url(issuer: &Url) -> Result<Url, OidcError> {
         base.set_path(&format!("{path}/"));
     }
     base.join(".well-known/openid-configuration")
-        .map_err(|_| OidcError::InvalidDiscoveryEndpoint)
+        .map_err(OidcError::InvalidDiscoveryEndpoint)
 }
 
-fn validate_endpoint(value: &str) -> Result<(), OidcError> {
-    let url = Url::parse(value).map_err(|_| OidcError::InvalidEndpoint)?;
-    if url.scheme() != "https"
-        || url.host_str().is_none()
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || url.fragment().is_some()
-    {
-        return Err(OidcError::InvalidEndpoint);
+fn validate_endpoint(value: &str) -> Result<Url, UrlError> {
+    let url = parse_url(value)?;
+    if url.scheme() != "https" {
+        return Err(UrlError::Rejected);
     }
-    Ok(())
+    Ok(url)
 }
 
-fn validate_redirect_uri(value: &str) -> Result<(), OidcError> {
-    Url::parse(value)
-        .ok()
-        .filter(valid_redirect_url)
-        .map(|_| ())
-        .ok_or(OidcError::InvalidRedirect)
-}
-
-fn valid_redirect_url(url: &Url) -> bool {
+fn validate_redirect_uri(value: &str) -> Result<Url, UrlError> {
+    let url = parse_url(value)?;
     let loopback = url.scheme() == "http" && matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
-    if (url.scheme() != "https" && !loopback)
-        || url.host_str().is_none()
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || url.fragment().is_some()
-    {
-        return false;
+    if url.scheme() != "https" && !loopback {
+        return Err(UrlError::Rejected);
     }
-    true
+    Ok(url)
 }
 
 fn random_value() -> Result<String, OidcError> {
@@ -1729,253 +1749,7 @@ fn algorithm_name(value: Algorithm) -> &'static str {
     }
 }
 
-fn eligible_jwk(jwk: &Jwk, algorithm: Algorithm) -> bool {
-    let common = &jwk.common;
-    if !matches!(common.public_key_use, None | Some(PublicKeyUse::Signature))
-        || common
-            .key_operations
-            .as_ref()
-            .is_some_and(|operations| !operations.contains(&KeyOperations::Verify))
-        || common
-            .key_algorithm
-            .is_some_and(|key_algorithm| key_algorithm != KeyAlgorithm::from(algorithm))
-    {
-        return false;
-    }
-    match (algorithm, &jwk.algorithm) {
-        (Algorithm::ES256, AlgorithmParameters::EllipticCurve(parameters)) => parameters.curve == EllipticCurve::P256,
-        (Algorithm::RS256, AlgorithmParameters::RSA(_)) => true,
-        _ => false,
-    }
-}
-
 fn parse_id_token_claims(payload: &RawValue) -> Result<IdTokenClaims, OidcError> {
-    trogon_claims::ingest::jwt_payload_from_json(payload).map_err(|_| OidcError::InvalidIdToken)?;
-    serde_json::from_str(payload.get()).map_err(|_| OidcError::InvalidIdToken)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use jsonwebtoken::jwk::{Jwk, JwkSet};
-    use jsonwebtoken::{encode, EncodingKey, Header};
-    use rcgen::{KeyPair, PKCS_ECDSA_P256_SHA256};
-    use serde_json::json;
-
-    fn metadata() -> ProviderMetadata {
-        ProviderMetadata {
-            issuer: "https://issuer.example".to_owned(),
-            authorization_endpoint: "https://issuer.example/authorize".to_owned(),
-            token_endpoint: "https://issuer.example/token".to_owned(),
-            jwks_uri: "https://issuer.example/jwks".to_owned(),
-            response_types_supported: vec!["code".to_owned()],
-            code_challenge_methods_supported: vec!["S256".to_owned()],
-            id_token_signing_alg_values_supported: vec!["ES256".to_owned()],
-        }
-    }
-
-    #[test]
-    fn authorization_binds_state_nonce_and_pkce() {
-        let client = OidcClient::from_metadata(metadata()).expect("metadata");
-        let attempt = client
-            .authorization("console", "https://console.example/callback", &["openid", "profile"])
-            .expect("authorization");
-        let query = attempt.url().query().expect("query");
-        assert!(query.contains("response_type=code"));
-        assert!(query.contains("code_challenge_method=S256"));
-        assert!(query.contains("client_id=console"));
-        assert!(!attempt.state().is_empty());
-        assert!(!attempt.nonce().is_empty());
-        assert!(attempt.validate_state(attempt.state()).is_ok());
-        assert!(matches!(attempt.validate_state("wrong"), Err(OidcError::StateMismatch)));
-        let restored: AuthorizationAttempt =
-            serde_json::from_str(&serde_json::to_string(&attempt).expect("serialize attempt"))
-                .expect("deserialize attempt");
-        assert_eq!(restored.url(), attempt.url());
-        assert_eq!(restored.state(), attempt.state());
-        assert_eq!(restored.nonce(), attempt.nonce());
-    }
-
-    #[test]
-    fn rejects_http_issuer_and_non_loopback_redirect() {
-        assert!(matches!(
-            OidcClient::from_metadata(ProviderMetadata {
-                issuer: "http://issuer.example".to_owned(),
-                ..metadata()
-            }),
-            Err(OidcError::InvalidIssuer)
-        ));
-        let client = OidcClient::from_metadata(metadata()).expect("metadata");
-        assert!(matches!(
-            client.authorization("console", "http://console.example/callback", &["openid"]),
-            Err(OidcError::InvalidRedirect)
-        ));
-    }
-
-    #[test]
-    fn rejects_missing_openid_scope() {
-        let client = OidcClient::from_metadata(metadata()).expect("metadata");
-        assert!(matches!(
-            client.authorization("console", "https://console.example/callback", &["profile"]),
-            Err(OidcError::InvalidScopes)
-        ));
-    }
-
-    #[test]
-    fn authentication_modes_construct_with_validated_value_objects() {
-        let direct = AuthConfig::direct_oidc(
-            "https://issuer.example",
-            "console",
-            "https://console.example/auth/callback",
-            None,
-            ["openid", "profile"],
-        )
-        .expect("direct config");
-        assert_eq!(direct.mode(), AuthMode::DirectOidc);
-        assert_eq!(
-            direct.as_direct_oidc().expect("direct mode").client_id().as_str(),
-            "console"
-        );
-
-        let proxy = AuthConfig::trusted_proxy(
-            "https://issuer.example",
-            "console",
-            "X-Forwarded-Access-Token",
-            ["10.0.0.0/8"],
-        )
-        .expect("proxy config");
-        assert_eq!(proxy.mode(), AuthMode::TrustedProxy);
-        assert!(proxy.trusts_proxy_peer("10.1.2.3".parse().expect("peer")));
-        assert!(!proxy.trusts_proxy_peer("192.0.2.1".parse().expect("peer")));
-
-        let jwt = AuthConfig::jwt_only("https://issuer.example", ["api"]).expect("JWT config");
-        assert_eq!(jwt.mode(), AuthMode::JwtOnly);
-
-        let restored: AuthConfig = serde_json::from_value(serde_json::to_value(&proxy).expect("serialize config"))
-            .expect("deserialize config");
-        assert_eq!(restored, proxy);
-    }
-
-    #[test]
-    fn authentication_modes_reject_invalid_values_at_construction_and_deserialization() {
-        assert!(matches!(
-            AuthConfig::trusted_proxy("https://issuer.example", "console", "X-User", ["10.0.0.0/8"]),
-            Err(AuthConfigError::InvalidTokenHeader)
-        ));
-        assert!(matches!(
-            AuthConfig::jwt_only("https://issuer.example", std::iter::empty::<&str>()),
-            Err(AuthConfigError::InvalidAudience)
-        ));
-        assert!(serde_json::from_str::<AuthConfig>(
-            r#"{"mode":"trusted_proxy","issuer":"https://issuer.example","audience":"console","token_header":"X-User","trusted_proxy_networks":["10.0.0.0/8"]}"#
-        )
-        .is_err());
-    }
-
-    #[test]
-    fn authentication_config_deserialization_preserves_defaults() {
-        let direct: AuthConfig = serde_json::from_str(
-            r#"{"mode":"direct_oidc","issuer":"https://issuer.example","client_id":"console","redirect_uri":"https://console.example/auth/callback"}"#,
-        )
-        .expect("direct config");
-        assert_eq!(
-            direct.as_direct_oidc().expect("direct mode").scopes().as_slice(),
-            ["openid"]
-        );
-
-        let proxy: AuthConfig = serde_json::from_str(
-            r#"{"mode":"trusted_proxy","issuer":"https://issuer.example","audience":"console","trusted_proxy_networks":["10.0.0.0/8"]}"#,
-        )
-        .expect("proxy config");
-        assert_eq!(proxy.token_header(), Some("X-Forwarded-Access-Token"));
-    }
-
-    #[test]
-    fn value_objects_support_standard_conversion_traits() {
-        let issuer = Issuer::try_from("https://issuer.example").expect("issuer");
-        let issuer_url: Url = issuer.clone().into();
-        assert_eq!(issuer_url.as_str(), issuer.as_str());
-        assert_eq!("https://issuer.example".parse::<Issuer>().expect("issuer"), issuer);
-
-        let client_id = ClientId::try_from("console").expect("client ID");
-        let client_id_string: String = client_id.clone().into();
-        assert_eq!(client_id_string, client_id.as_str());
-
-        let token_header = "Authorization".parse::<TokenHeader>().expect("token header");
-        assert_eq!(token_header.as_str(), "Authorization");
-
-        let scopes: ScopeSet = vec!["openid".to_owned(), "profile".to_owned()]
-            .try_into()
-            .expect("scopes");
-        assert_eq!(scopes.as_slice(), ["openid", "profile"]);
-
-        let config: AuthConfig = DirectOidcConfig::try_new(
-            issuer,
-            client_id,
-            "https://console.example/auth/callback",
-            None,
-            scopes.as_slice(),
-        )
-        .expect("direct config")
-        .into();
-        assert_eq!(config.mode(), AuthMode::DirectOidc);
-    }
-
-    #[test]
-    fn discovery_preserves_an_issuer_path() {
-        assert_eq!(
-            discovery_url(&Url::parse("https://issuer.example/tenant").expect("issuer"))
-                .expect("discovery")
-                .as_str(),
-            "https://issuer.example/tenant/.well-known/openid-configuration"
-        );
-        assert_eq!(
-            discovery_url(&Url::parse("https://issuer.example").expect("issuer"))
-                .expect("discovery")
-                .as_str(),
-            "https://issuer.example/.well-known/openid-configuration"
-        );
-    }
-
-    #[test]
-    fn accepts_loopback_ipv6_redirects() {
-        assert!(validate_redirect_uri("http://[::1]:8080/callback").is_ok());
-    }
-
-    #[test]
-    fn rejects_duplicate_id_token_claims_before_typed_deserialization() {
-        let raw: Box<RawValue> =
-            serde_json::from_str(r#"{"iss":"https://issuer.example","iss":"https://issuer.example","sub":"user"}"#)
-                .expect("raw JSON");
-        assert!(matches!(parse_id_token_claims(&raw), Err(OidcError::InvalidIdToken)));
-    }
-
-    #[test]
-    fn verifies_a_signed_id_token_and_its_nonce_and_audience() {
-        let pair = KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256).expect("generate key");
-        let signing_key = EncodingKey::from_ec_der(&pair.serialize_der());
-        let mut public_key = Jwk::from_encoding_key(&signing_key, Algorithm::ES256).expect("public key");
-        public_key.common.key_id = Some("signing-key".to_owned());
-        let mut header = Header::new(Algorithm::ES256);
-        header.typ = Some("JWT".to_owned());
-        header.kid = Some("signing-key".to_owned());
-        let token = encode(
-            &header,
-            &json!({
-                "iss": "https://issuer.example",
-                "sub": "user-42",
-                "aud": "console",
-                "exp": jsonwebtoken::get_current_timestamp() + 300,
-                "iat": jsonwebtoken::get_current_timestamp(),
-                "nonce": "request-nonce"
-            }),
-            &signing_key,
-        )
-        .expect("sign token");
-        let client = OidcClient::from_metadata(metadata()).expect("metadata");
-        let verified = client
-            .verify_id_token_with_jwks(&token, "console", "request-nonce", &JwkSet { keys: vec![public_key] })
-            .expect("verify token");
-        assert_eq!(verified.subject, "user-42");
-    }
+    jwt_payload_from_json(payload).map_err(OidcError::IdTokenPayload)?;
+    serde_json::from_str(payload.get()).map_err(OidcError::IdTokenClaims)
 }

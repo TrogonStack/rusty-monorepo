@@ -8,9 +8,12 @@ exchange, and JWKS-backed ID-token validation. Applications retain browser
 sessions, cookies, tenant mapping, credential custody, and provider token relay.
 
 The authorization attempt is a server-side value that the application binds to
-its own session or state store. Keep it until the callback, validate `state`
-before exchanging the code, and pass the attempt to ID-token verification so
-the client ID and nonce remain bound to the same request.
+its own session or state store. Store it under its own `state` value, so that a
+callback consumes only the attempt it belongs to and cannot discard a newer
+login from the same browser. Pass the attempt to the code exchange and to
+ID-token verification so the issuer, client ID, and nonce remain bound to the
+same request. An attempt started with another provider is rejected before any
+credential is sent.
 
 An application keeps one shared `OidcClient` in its server state and stores the
 serialized `AuthorizationAttempt` in its server-side session or state store.
@@ -19,6 +22,7 @@ The request and callback flow looks like this:
 ```rust,ignore
 // Application startup, retained in shared server state
 let oidc = OidcClient::discover(&config.issuer).await?;
+let client_authentication = ClientAuthentication::ClientSecretBasic(ClientSecret::try_new(client_secret)?);
 
 // Login endpoint
 let attempt = oidc.authorization(
@@ -26,13 +30,13 @@ let attempt = oidc.authorization(
     &config.redirect_uri,
     &["openid", "profile", "email"],
 )?;
-session.save("oidc_attempt", &attempt).await?;
+session.save(oidc_attempt_key(attempt.state()), &attempt).await?;
 return redirect(attempt.url().clone());
 
-// Callback endpoint
-let attempt: AuthorizationAttempt = session.take("oidc_attempt").await?;
+// Callback endpoint, where `take` atomically removes and returns the entry
+let attempt: AuthorizationAttempt = session.take(oidc_attempt_key(callback.state())).await?;
 let tokens = oidc
-    .exchange_code(&attempt, callback.state(), callback.code(), config.client_secret.as_deref())
+    .exchange_code(&attempt, callback.state(), callback.code(), &client_authentication)
     .await?;
 let id_token = tokens.id_token.as_deref().ok_or(OidcError::InvalidIdToken)?;
 let identity = oidc.verify_id_token(id_token, &attempt).await?;
@@ -41,6 +45,11 @@ let identity = oidc.verify_id_token(id_token, &attempt).await?;
 The application still owns the session implementation, user or tenant mapping,
 and the claims it attaches to downstream requests. This crate owns the OIDC
 protocol checks shared by those callers.
+
+The client authentication method must match the client's registration. Use
+`ClientAuthentication::Public` for a client without a secret,
+`ClientSecretBasic` for the OpenID Connect default, and `ClientSecretPost` only
+for a client registered for `client_secret_post`.
 
 Authentication deployment settings are validated when they are constructed.
 Applications can use the same constructors for code-defined settings, while
