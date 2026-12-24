@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.5.0](https://github.com/TrogonStack/rusty-monorepo/compare/trogon_dylint_lints@v0.4.0...trogon_dylint_lints@v0.5.0) (2026-12-24)
+
+
+### Features
+
+* **dylint:** Add portable telemetry profile ([#453](https://github.com/TrogonStack/rusty-monorepo/issues/453)) ([7e1d47d](https://github.com/TrogonStack/rusty-monorepo/commit/7e1d47db59c0539be391dc6f7288c25d20e04572))
+* **dylint:** Detect redundant field getters ([#462](https://github.com/TrogonStack/rusty-monorepo/issues/462)) ([d7edd3e](https://github.com/TrogonStack/rusty-monorepo/commit/d7edd3ed6f27c4f236eef04d0a00a1069c72a24e))
+* **dylint:** Keep shared Rust types in separate files ([#443](https://github.com/TrogonStack/rusty-monorepo/issues/443)) ([1d40783](https://github.com/TrogonStack/rusty-monorepo/commit/1d40783312e037b3953d1001dd75c7ff36d2a384))
+* **dylint:** Prefer integration tests for public behavior ([#363](https://github.com/TrogonStack/rusty-monorepo/issues/363)) ([89f374f](https://github.com/TrogonStack/rusty-monorepo/commit/89f374fc8768b164b8f6b76e7bba4e2e9b0f48e2))
+* **trg:** Search MCP tools and call them from the shell ([#419](https://github.com/TrogonStack/rusty-monorepo/issues/419)) ([3708399](https://github.com/TrogonStack/rusty-monorepo/commit/3708399a6c761b23c247badc85cd157fd889681c))
+* **trogon_claims:** Establish typed values and shared syntax ([#342](https://github.com/TrogonStack/rusty-monorepo/issues/342)) ([15120d3](https://github.com/TrogonStack/rusty-monorepo/commit/15120d3318a28aecedb4d138168e216151e4d5c1))
+
+
+### Bug Fixes
+
+* **dylint:** Address RUSTSEC-2026-0544 in the lint toolchain ([#446](https://github.com/TrogonStack/rusty-monorepo/issues/446)) ([8ccf77e](https://github.com/TrogonStack/rusty-monorepo/commit/8ccf77e68191fe88205f8dd26bbf5938248b96f9))
+* **dylint:** Avoid false positives on diagnostic assertions ([#356](https://github.com/TrogonStack/rusty-monorepo/issues/356)) ([9c6892e](https://github.com/TrogonStack/rusty-monorepo/commit/9c6892e6e79b938d14a19f2f3b8c8d85093d076d))
+* **dylint:** Keep tests that need test-only methods with their owner ([#445](https://github.com/TrogonStack/rusty-monorepo/issues/445)) ([8b150ed](https://github.com/TrogonStack/rusty-monorepo/commit/8b150edf43e55dc7ed4f28ec99da7562ef72c69b))
+
 ## [0.4.0](https://github.com/TrogonStack/rusty-monorepo/compare/trogon_dylint_lints@v0.3.1...trogon_dylint_lints@v0.4.0) (2026-11-07)
 
 
