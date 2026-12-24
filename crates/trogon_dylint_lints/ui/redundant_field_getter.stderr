@@ -83,5 +83,19 @@ LL |         pub(crate) fn new(name: &'a str) -> Self {
    = help: make the field `name` `pub(crate)` and remove `name`
    = note: if the getter is there to keep later code from depending on or changing the field, opt out at the site with `#[cfg_attr(dylint_lib = "trogon_dylint_lints", allow(redundant_field_getter, reason = "..."))]`
 
-warning: 6 warnings emitted
+warning: getter `value` only returns the field `value`, and protects nothing by doing so
+  --> $DIR/redundant_field_getter.rs:378:63
+   |
+LL |                     pub(in crate::raw_identifiers::r#type) fn value(&self) -> u16 {
+   |                                                               ^^^^^
+   |
+note: `new` stores each argument in a field unchanged, so a caller of `value` can already construct `Value` with any value
+  --> $DIR/redundant_field_getter.rs:374:63
+   |
+LL |                     pub(in crate::raw_identifiers::r#type) fn new(value: u16) -> Self {
+   |                                                               ^^^
+   = help: make the field `value` `pub(in crate::raw_identifiers::r#type)` and remove `value`
+   = note: if the getter is there to keep later code from depending on or changing the field, opt out at the site with `#[cfg_attr(dylint_lib = "trogon_dylint_lints", allow(redundant_field_getter, reason = "..."))]`
+
+warning: 7 warnings emitted
 

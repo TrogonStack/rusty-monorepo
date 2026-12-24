@@ -5,7 +5,7 @@ use rustc_hir::def::{CtorOf, DefKind, Res};
 use rustc_hir::def_id::{DefId, LocalDefId};
 use rustc_hir::{
     BindingMode, BlockCheckMode, BorrowKind, ByRef, Expr, ExprKind, HirId, ImplItem, ImplItemKind, ImplicitSelfKind,
-    Mutability, PatKind, StructTailExpr, find_attr,
+    Item, ItemKind, Mutability, Node, PatKind, StructTailExpr, find_attr,
 };
 use rustc_lint::LateContext;
 use rustc_middle::ty::{self, Ty, TypeckResults};
@@ -191,10 +191,34 @@ fn spelling(cx: &LateContext<'_>, struct_def_id: LocalDefId, visibility: ty::Vis
             if cx.tcx.opt_parent(own) == Some(module) {
                 "pub(super)".to_owned()
             } else {
-                format!("pub(in crate{})", cx.tcx.def_path(module).to_string_no_crate_verbose())
+                format!("pub(in crate::{})", module_path(cx, module))
             }
         }
     }
+}
+
+fn module_path(cx: &LateContext<'_>, module: DefId) -> String {
+    let mut segments = Vec::new();
+    let mut current = Some(module);
+    while let Some(def_id) = current {
+        if let Some(local) = def_id.as_local()
+            && let Node::Item(Item {
+                kind: ItemKind::Mod(ident, ..),
+                ..
+            }) = cx.tcx.hir_node_by_def_id(local)
+        {
+            let spelling = cx
+                .tcx
+                .sess
+                .source_map()
+                .span_to_snippet(ident.span)
+                .unwrap_or_else(|_| ident.name.to_string());
+            segments.push(spelling);
+        }
+        current = cx.tcx.opt_parent(def_id);
+    }
+    segments.reverse();
+    segments.join("::")
 }
 
 /// An associated function, visible at least as widely as `visibility`, through

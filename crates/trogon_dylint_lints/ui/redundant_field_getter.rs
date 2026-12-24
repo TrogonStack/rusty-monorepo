@@ -361,3 +361,25 @@ mod tests {
         }
     }
 }
+
+mod raw_identifiers {
+    pub(crate) mod r#type {
+        pub(crate) mod middle {
+            pub(crate) mod leaf {
+                pub(in crate::raw_identifiers::r#type) struct Value {
+                    value: u16,
+                }
+
+                impl Value {
+                    pub(in crate::raw_identifiers::r#type) fn new(value: u16) -> Self {
+                        Self { value }
+                    }
+
+                    pub(in crate::raw_identifiers::r#type) fn value(&self) -> u16 {
+                        self.value
+                    }
+                }
+            }
+        }
+    }
+}
