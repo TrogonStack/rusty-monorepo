@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+#MISE description = "Test trogon_nats default, each TLS backend alone, each feature and all-features"
+set -euo pipefail
+cd "${MISE_PROJECT_ROOT:?}"
+# The feature matrix must remain runnable on hosts without a NATS binary or Docker.
+# Developers and CI can override this when they provide a real server.
+export TROGON_NATS_TEST_SKIP="${TROGON_NATS_TEST_SKIP:-1}"
+cargo test --locked -p trogon_nats
+# async-nats refuses to build without a TLS backend, so no-default builds always name one.
+for backend in aws-lc-rs ring; do
+  cargo test --locked -p trogon_nats --no-default-features --features "$backend"
+done
+for feature in jetstream opentelemetry tracing-opentelemetry test-support test-support-docker; do
+  cargo test --locked -p trogon_nats --no-default-features --features "ring,$feature"
+done
+cargo test --locked -p trogon_nats --all-features

@@ -1,0 +1,63 @@
+[package]
+name = "trogon_nats"
+version = "0.1.0"
+edition = "2021"
+license.workspace = true
+description = "NATS building blocks: connection wiring from environment variables (auth, TLS, mutual TLS) and more"
+repository = "https://github.com/TrogonStack/rusty-monorepo"
+readme = "README.md"
+publish = ["trogonstack"]
+
+[lints]
+workspace = true
+
+[features]
+default = ["aws-lc-rs"]
+# TLS crypto backends. Enable exactly one when `default-features = false`.
+aws-lc-rs = ["async-nats/aws-lc-rs", "dep:rustls", "rustls/aws_lc_rs"]
+ring = ["async-nats/ring", "dep:rustls", "rustls/ring"]
+# W3C trace context propagation over message headers: `trogon_nats::trace`.
+opentelemetry = ["dep:opentelemetry"]
+# Adds `trace::inject_current`, which injects the current `tracing` span.
+tracing-opentelemetry = ["opentelemetry", "dep:tracing-opentelemetry"]
+# JetStream helpers: `trogon_nats::jetstream` (error classifiers, timeouts).
+jetstream = ["async-nats/jetstream", "async-nats/kv", "async-nats/object-store", "tokio/time"]
+# Mocks of the client traits (`trogon_nats::mocks`) and a real NATS server fixture
+# (`trogon_nats::test_support`). Not for production builds.
+test-support = [
+  "dep:tempfile",
+  "tokio/net",
+  "tokio/process",
+  "tokio/sync",
+  "tokio/time",
+  "tokio/io-util",
+]
+# Lets the fixture start a NATS container through Docker when no external server
+# or local `nats-server` binary is available.
+test-support-docker = ["test-support", "dep:testcontainers-modules"]
+
+[dependencies]
+async-nats = { version = "0.53", default-features = false }
+trogon-std = { workspace = true }
+# The three below are already dependencies of async-nats, so they add no new crates to the tree.
+bytes = "1"
+futures-core = "0.3"
+futures-util = { version = "0.3", default-features = false }
+opentelemetry = { version = "0.33", default-features = false, features = ["trace"], optional = true }
+rustls = { version = "0.23", default-features = false, features = ["std"], optional = true }
+secrecy = { workspace = true }
+thiserror = { workspace = true }
+tempfile = { workspace = true, optional = true }
+testcontainers-modules = { version = "0.16", features = ["nats", "blocking"], optional = true }
+tokio = { version = "1.55", features = ["fs"] }
+tracing = "0.1"
+tracing-opentelemetry = { version = "0.34", default-features = false, optional = true }
+
+[dev-dependencies]
+opentelemetry = { version = "0.33", features = ["trace"] }
+opentelemetry_sdk = { version = "0.33", features = ["trace"] }
+serde_json = { workspace = true }
+tempfile = { workspace = true }
+trogon-std = { workspace = true, features = ["test-support"] }
+tokio = { version = "1.55", features = ["fs", "macros", "net", "rt-multi-thread", "sync", "time"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["registry"] }

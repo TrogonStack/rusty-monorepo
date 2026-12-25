@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+#MISE description = "Package the tagged crate"
+set -euo pipefail
+cd "${MISE_PROJECT_ROOT:?}"
+# Verifies the archive builds on its own before anyone can depend on it.
+cargo package --locked -p "${TAG%@v*}"

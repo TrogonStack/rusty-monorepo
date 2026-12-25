@@ -11,6 +11,7 @@ members = [
   "crates/trogon_claims_session",
   "crates/trogon_claims_spicedb",
   "crates/trogon_claims_syntax",
+  "crates/trogon_nats",
   "crates/trogon_object_id",
   "crates/trogon_object_id_derive",
   "crates/trogon_uuid",
