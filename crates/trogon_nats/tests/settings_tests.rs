@@ -418,8 +418,10 @@ fn settings_debug_redacts_secrets() {
     let debug = format!(
         "{:?}",
         settings(&[
+            ("NATS_USER", "super-secret-user"),
             ("NATS_PASSWORD", "super-secret-password"),
             ("NATS_TOKEN", "super-secret-token"),
+            ("NATS_CREDS", "super-secret-creds-file"),
             ("NATS_JWT", "super-secret-jwt"),
             ("NATS_SEED", "super-secret-seed"),
             ("NATS_NKEY", "super-secret-seed-file"),
@@ -427,7 +429,16 @@ fn settings_debug_redacts_secrets() {
         ])
     );
 
-    for secret in ["password", "token", "jwt", "seed", "proxy", "seed-file"] {
+    for secret in [
+        "user",
+        "password",
+        "token",
+        "creds-file",
+        "jwt",
+        "seed",
+        "proxy",
+        "seed-file",
+    ] {
         assert!(!debug.contains(&format!("super-secret-{secret}")));
     }
     assert!(debug.contains("REDACTED"));

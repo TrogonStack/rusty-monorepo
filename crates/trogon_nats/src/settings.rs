@@ -50,12 +50,12 @@ use trogon_std::env::ReadEnv;
 #[derive(Clone, Default)]
 pub struct NatsSettings {
     pub url: Option<String>,
-    pub user: Option<String>,
+    pub user: Option<SecretString>,
     pub password: Option<SecretString>,
     pub token: Option<SecretString>,
-    pub creds: Option<String>,
+    pub creds: Option<SecretString>,
     /// An NKey seed file location.
-    pub nkey: Option<String>,
+    pub nkey: Option<SecretString>,
     pub jwt: Option<SecretString>,
     pub seed: Option<SecretString>,
     pub cert: Option<String>,
@@ -80,13 +80,13 @@ impl std::fmt::Debug for NatsSettings {
                     .as_deref()
                     .map(|url| url.split(',').map(redact_server_userinfo).collect::<Vec<_>>().join(",")),
             )
-            .field("user", &redacted(self.user.is_some()))
-            .field("password", &redacted(self.password.is_some()))
-            .field("token", &redacted(self.token.is_some()))
+            .field("user", &self.user)
+            .field("password", &self.password)
+            .field("token", &self.token)
             .field("creds", &self.creds)
-            .field("nkey", &redacted(self.nkey.is_some()))
-            .field("jwt", &redacted(self.jwt.is_some()))
-            .field("seed", &redacted(self.seed.is_some()))
+            .field("nkey", &self.nkey)
+            .field("jwt", &self.jwt)
+            .field("seed", &self.seed)
             .field("cert", &self.cert)
             .field("key", &self.key)
             .field("ca", &self.ca)
@@ -111,6 +111,10 @@ fn location(value: &Option<String>) -> Option<Location> {
     non_empty(value).and_then(Location::parse)
 }
 
+fn secret_location(value: &Option<SecretString>) -> Option<Location> {
+    secret(value).and_then(Location::parse)
+}
+
 impl NatsSettings {
     /// Reads the `nats` CLI variables (`NATS_URL`, `NATS_CREDS`, ...). Unset and
     /// empty variables are left as `None`.
@@ -119,11 +123,11 @@ impl NatsSettings {
         let read_secret = |name: &str| read(name).filter(|value| !value.is_empty()).map(SecretString::from);
         Self {
             url: read(ENV_NATS_URL),
-            user: read(ENV_NATS_USER),
+            user: read_secret(ENV_NATS_USER),
             password: read_secret(ENV_NATS_PASSWORD),
             token: read_secret(ENV_NATS_TOKEN),
-            creds: read(ENV_NATS_CREDS),
-            nkey: read(ENV_NATS_NKEY),
+            creds: read_secret(ENV_NATS_CREDS),
+            nkey: read_secret(ENV_NATS_NKEY),
             jwt: read_secret(ENV_NATS_JWT),
             seed: read_secret(ENV_NATS_SEED),
             cert: read(ENV_NATS_CERT),
@@ -155,7 +159,7 @@ impl NatsSettings {
     }
 
     fn auth(&self) -> Result<NatsAuth, AuthMisconfiguration> {
-        let user = non_empty(&self.user);
+        let user = secret(&self.user);
         let password = secret(&self.password);
         let jwt = secret(&self.jwt);
         let seed = secret(&self.seed);
@@ -191,9 +195,9 @@ impl NatsSettings {
                     });
                 }
             }
-        } else if let Some(creds) = location(&self.creds) {
+        } else if let Some(creds) = secret_location(&self.creds) {
             NatsIdentity::Credentials(creds)
-        } else if let Some(nkey) = location(&self.nkey) {
+        } else if let Some(nkey) = secret_location(&self.nkey) {
             NatsIdentity::NKey(nkey)
         } else if let Some(jwt) = jwt.and_then(CredentialValue::parse) {
             NatsIdentity::Jwt {
