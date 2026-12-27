@@ -115,8 +115,8 @@ fn hex(digit: u8) -> Option<u8> {
     char::from(digit).to_digit(16).map(|value| value as u8)
 }
 
-/// Strips userinfo from every server. The second value is the raw userinfo the
-/// servers share: `Ok(None)` when no server carries any, and an error when
+/// Strips userinfo from every server. The second value is the decoded userinfo
+/// the servers share: `Ok(None)` when no server carries any, and an error when
 /// servers carry different ones.
 pub(crate) fn strip_userinfo(servers: Vec<String>) -> (Vec<String>, Result<Option<String>, ConflictingUrlCredentials>) {
     let split: Vec<(String, Option<&str>)> = servers.iter().map(|server| split_userinfo(server)).collect();
