@@ -47,6 +47,28 @@ The application still owns the session implementation, user or tenant mapping,
 and the claims it attaches to downstream requests. This crate owns the OIDC
 protocol checks shared by those callers.
 
+To require claims at login, pass a `ClaimPolicy` to `verify_id_token_with_policy`.
+Request the `email` scope when your issuer needs it. The checks apply to the
+ID token itself.
+
+```rust,ignore
+let policy = ClaimPolicy {
+    required_claim: Some("groups=operators".parse()?),
+    require_verified_email: true,
+};
+let verified = oidc
+    .verify_id_token_with_policy(id_token.expose_secret(), &attempt, &policy)
+    .await?;
+let subject = &verified.claims().subject;
+let email = verified.raw_claims().verified_email();
+```
+
+`VerifiedIdToken` exposes the OIDC fields and the same duplicate-checked
+`trogon_claims::RawClaims` used during verification. Pass the latter to
+`Identity::ingest` for an application-specific projection. Use
+`ClaimPolicy::default()` to access both views without requiring additional
+claims. The existing `verify_id_token` returns only the OIDC view.
+
 Client secrets, provider tokens, and the PKCE verifier are held as `secrecy`
 values, so `Debug` output redacts them and reading one takes an explicit
 `expose_secret` call. A serialized `AuthorizationAttempt` does contain the

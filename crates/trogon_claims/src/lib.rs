@@ -306,6 +306,8 @@ mod relation_name;
 pub mod request;
 #[cfg(feature = "request")]
 mod request_extensions;
+#[cfg(feature = "json")]
+mod required_claim;
 mod role_claim_type;
 mod role_name;
 mod scope;
@@ -422,6 +424,8 @@ pub use refinement::{
 };
 #[cfg(feature = "spicedb")]
 pub use relation_name::RelationName;
+#[cfg(feature = "json")]
+pub use required_claim::{RequiredClaim, RequiredClaimError};
 pub use role_claim_type::RoleClaimType;
 pub use role_name::RoleName;
 pub use scope::{ScopeName, ScopeNameError, ScopeSet};
