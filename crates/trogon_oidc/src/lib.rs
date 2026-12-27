@@ -1188,7 +1188,7 @@ pub struct ProviderMetadata {
 
 /// Optional checks on the signed ID token, in addition to OIDC verification.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct IdTokenRequirements {
+pub struct ClaimPolicy {
     /// Require exact text or membership in a flat string array.
     pub required_claim: Option<RequiredClaim>,
     /// Require a nonblank email and the issuer's boolean verification assertion.
@@ -1521,18 +1521,18 @@ impl OidcClient {
         token: &str,
         attempt: &AuthorizationAttempt,
     ) -> Result<IdTokenClaims, OidcError> {
-        self.verify_id_token_with_requirements(token, attempt, &IdTokenRequirements::default())
+        self.verify_id_token_with_policy(token, attempt, &ClaimPolicy::default())
             .await
             .map(|verified| verified.claims)
     }
 
-    /// Verify the token, then check the application's requirements against that
-    /// same payload. A failed requirement never triggers a signing key refresh.
-    pub async fn verify_id_token_with_requirements(
+    /// Apply the claim policy to the verified ID token. A policy rejection
+    /// never triggers a signing key refresh.
+    pub async fn verify_id_token_with_policy(
         &self,
         token: &str,
         attempt: &AuthorizationAttempt,
-        requirements: &IdTokenRequirements,
+        policy: &ClaimPolicy,
     ) -> Result<VerifiedIdToken, OidcError> {
         if token.is_empty()
             || token.len() > MAX_TOKEN_BYTES
@@ -1551,11 +1551,11 @@ impl OidcClient {
             }
             result => result,
         }?;
-        if requirements
+        if policy
             .required_claim
             .as_ref()
             .is_some_and(|claim| !claim.matches(&verified.raw))
-            || (requirements.require_verified_email && verified.raw.verified_email().is_none())
+            || (policy.require_verified_email && verified.raw.verified_email().is_none())
         {
             return Err(OidcError::InvalidIdToken);
         }

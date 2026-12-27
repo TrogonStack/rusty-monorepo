@@ -4,7 +4,7 @@ use jsonwebtoken::jwk::KeyAlgorithm;
 use jsonwebtoken::Algorithm;
 use serde_json::json;
 use tokio::time;
-use trogon_oidc::{IdTokenRequirements, OidcError};
+use trogon_oidc::{ClaimPolicy, OidcError};
 
 use crate::support::{attempt, jwks, Provider, SigningKey};
 
@@ -62,48 +62,36 @@ async fn verifies_requirements_on_the_original_signed_claims() {
     let client = provider.client().await;
     let attempt = attempt(&client);
     let mut claims = provider.claims(&attempt);
-    let mut requirements = IdTokenRequirements {
+    let mut policy = ClaimPolicy {
         required_claim: Some("amr=otp".parse().expect("authentication method")),
         require_verified_email: false,
     };
-    let verify = async |claims: &serde_json::Value, requirements: &IdTokenRequirements| {
+    let verify = async |claims: &serde_json::Value, policy: &ClaimPolicy| {
         client
-            .verify_id_token_with_requirements(&key.sign(claims), &attempt, requirements)
+            .verify_id_token_with_policy(&key.sign(claims), &attempt, policy)
             .await
     };
-    assert!(matches!(
-        verify(&claims, &requirements).await,
-        Err(OidcError::InvalidIdToken)
-    ));
+    assert!(matches!(verify(&claims, &policy).await, Err(OidcError::InvalidIdToken)));
     claims["amr"] = json!(["pwd", "otp"]);
-    let verified = verify(&claims, &requirements).await.expect("method is present");
+    let verified = verify(&claims, &policy).await.expect("method is present");
     assert_eq!(verified.claims().subject, "user-42");
     assert_eq!(verified.raw_claims().verified_email(), None);
-    requirements.require_verified_email = true;
-    assert!(matches!(
-        verify(&claims, &requirements).await,
-        Err(OidcError::InvalidIdToken)
-    ));
+    policy.require_verified_email = true;
+    assert!(matches!(verify(&claims, &policy).await, Err(OidcError::InvalidIdToken)));
 
     claims["email"] = json!("user@example");
     claims["email_verified"] = json!(true);
-    let verified = verify(&claims, &requirements).await.expect("both requirements met");
+    let verified = verify(&claims, &policy).await.expect("both requirements met");
     assert_eq!(
         verified.raw_claims().verified_email().expect("email").as_str(),
         "user@example"
     );
     claims["amr"] = json!(["pwd"]);
-    assert!(matches!(
-        verify(&claims, &requirements).await,
-        Err(OidcError::InvalidIdToken)
-    ));
-    requirements.required_claim = None;
-    verify(&claims, &requirements).await.expect("email alone");
+    assert!(matches!(verify(&claims, &policy).await, Err(OidcError::InvalidIdToken)));
+    policy.required_claim = None;
+    verify(&claims, &policy).await.expect("email alone");
     claims["nonce"] = json!("different");
-    assert!(matches!(
-        verify(&claims, &requirements).await,
-        Err(OidcError::InvalidIdToken)
-    ));
+    assert!(matches!(verify(&claims, &policy).await, Err(OidcError::InvalidIdToken)));
 }
 
 #[tokio::test]
