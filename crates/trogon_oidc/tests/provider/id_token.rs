@@ -4,7 +4,7 @@ use jsonwebtoken::jwk::KeyAlgorithm;
 use jsonwebtoken::Algorithm;
 use serde_json::json;
 use tokio::time;
-use trogon_oidc::OidcError;
+use trogon_oidc::{IdTokenRequirements, OidcError};
 
 use crate::support::{attempt, jwks, Provider, SigningKey};
 
@@ -51,6 +51,58 @@ async fn verifies_signature_nonce_and_audience() {
     assert!(matches!(
         client.verify_id_token(&impostor.sign(&claims), &attempt).await,
         Err(OidcError::IdTokenVerification(_))
+    ));
+}
+
+#[tokio::test]
+async fn verifies_requirements_on_the_original_signed_claims() {
+    let provider = Provider::new().await;
+    let key = SigningKey::new("current");
+    provider.reply(JWKS_PATH, 200, &jwks(&[&key]));
+    let client = provider.client().await;
+    let attempt = attempt(&client);
+    let mut claims = provider.claims(&attempt);
+    let mut requirements = IdTokenRequirements {
+        required_claim: Some("amr=otp".parse().expect("authentication method")),
+        require_verified_email: false,
+    };
+    let verify = async |claims: &serde_json::Value, requirements: &IdTokenRequirements| {
+        client
+            .verify_id_token_with_requirements(&key.sign(claims), &attempt, requirements)
+            .await
+    };
+    assert!(matches!(
+        verify(&claims, &requirements).await,
+        Err(OidcError::InvalidIdToken)
+    ));
+    claims["amr"] = json!(["pwd", "otp"]);
+    let verified = verify(&claims, &requirements).await.expect("method is present");
+    assert_eq!(verified.claims().subject, "user-42");
+    assert_eq!(verified.raw_claims().verified_email(), None);
+    requirements.require_verified_email = true;
+    assert!(matches!(
+        verify(&claims, &requirements).await,
+        Err(OidcError::InvalidIdToken)
+    ));
+
+    claims["email"] = json!("user@example");
+    claims["email_verified"] = json!(true);
+    let verified = verify(&claims, &requirements).await.expect("both requirements met");
+    assert_eq!(
+        verified.raw_claims().verified_email().expect("email").as_str(),
+        "user@example"
+    );
+    claims["amr"] = json!(["pwd"]);
+    assert!(matches!(
+        verify(&claims, &requirements).await,
+        Err(OidcError::InvalidIdToken)
+    ));
+    requirements.required_claim = None;
+    verify(&claims, &requirements).await.expect("email alone");
+    claims["nonce"] = json!("different");
+    assert!(matches!(
+        verify(&claims, &requirements).await,
+        Err(OidcError::InvalidIdToken)
     ));
 }
 

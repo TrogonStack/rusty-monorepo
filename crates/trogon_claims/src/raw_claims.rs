@@ -3,10 +3,12 @@ use std::collections::HashSet;
 
 use serde_json::value::RawValue;
 
+use crate::claim_text::ClaimText;
 use crate::claim_type::ClaimType;
 use crate::raw_claims_error::RawClaimsError;
 use crate::raw_json::{RawJson, RawKind};
 use crate::raw_scan::object_members;
+use crate::well_known_claim::WellKnownClaim;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RawClaims(Vec<(ClaimType, RawJson)>);
@@ -73,6 +75,17 @@ impl RawClaims {
             .iter()
             .find(|(candidate, _)| candidate.as_str() == name)
             .map(|(_, value)| value)
+    }
+
+    /// Returns a nonblank email only when this payload also asserts the boolean
+    /// `email_verified: true`. The caller authenticates the payload's issuer.
+    pub fn verified_email(&self) -> Option<ClaimText> {
+        if self.get_named(WellKnownClaim::EmailVerified.as_str())?.as_bool() != Some(true) {
+            return None;
+        }
+        self.get_named(WellKnownClaim::Email.as_str())?
+            .claim_text()
+            .filter(|email| !email.as_str().trim().is_empty())
     }
 
     pub fn len(&self) -> usize {

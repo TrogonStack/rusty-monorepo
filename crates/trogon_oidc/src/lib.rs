@@ -25,7 +25,8 @@ use serde_json::value::RawValue;
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 use trogon_claims::ingest::jwt_payload_from_json;
-use trogon_claims::IngestError;
+pub use trogon_claims::RequiredClaim;
+use trogon_claims::{IngestError, RawClaims};
 
 pub use crate::client_authentication::{ClientAuthentication, ClientSecret};
 use crate::constants::{MAX_DISCOVERY_BYTES, MAX_TOKEN_BYTES, MAX_TOKEN_RESPONSE_BYTES, REQUEST_TIMEOUT};
@@ -1185,7 +1186,35 @@ pub struct ProviderMetadata {
     pub token_endpoint_auth_methods_supported: Vec<String>,
 }
 
-/// An OIDC ID token after signature and claim validation.
+/// Optional checks on the signed ID token, in addition to OIDC verification.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct IdTokenRequirements {
+    /// Require exact text or membership in a flat string array.
+    pub required_claim: Option<RequiredClaim>,
+    /// Require a nonblank email and the issuer's boolean verification assertion.
+    pub require_verified_email: bool,
+}
+
+/// Immutable views of the same verified ID token. Only the OIDC verifier
+/// constructs this value, after checking the authorization attempt.
+pub struct VerifiedIdToken {
+    claims: IdTokenClaims,
+    raw: RawClaims,
+}
+
+impl VerifiedIdToken {
+    /// OIDC fields bound to the authorization attempt.
+    pub fn claims(&self) -> &IdTokenClaims {
+        &self.claims
+    }
+
+    /// The original, duplicate-checked payload for typed claim queries and identity ingestion.
+    pub fn raw_claims(&self) -> &RawClaims {
+        &self.raw
+    }
+}
+
+/// OIDC fields and additional claims. Deserialization alone does not verify a token.
 #[derive(Clone, Debug, Deserialize)]
 pub struct IdTokenClaims {
     /// The issuer claim.
@@ -1492,6 +1521,19 @@ impl OidcClient {
         token: &str,
         attempt: &AuthorizationAttempt,
     ) -> Result<IdTokenClaims, OidcError> {
+        self.verify_id_token_with_requirements(token, attempt, &IdTokenRequirements::default())
+            .await
+            .map(|verified| verified.claims)
+    }
+
+    /// Verify the token, then check the application's requirements against that
+    /// same payload. A failed requirement never triggers a signing key refresh.
+    pub async fn verify_id_token_with_requirements(
+        &self,
+        token: &str,
+        attempt: &AuthorizationAttempt,
+        requirements: &IdTokenRequirements,
+    ) -> Result<VerifiedIdToken, OidcError> {
         if token.is_empty()
             || token.len() > MAX_TOKEN_BYTES
             || attempt.client_id.trim().is_empty()
@@ -1501,14 +1543,23 @@ impl OidcClient {
         }
         self.validate_attempt_issuer(attempt)?;
         let keys = self.jwks.current().await?;
-        match self.verify_id_token_with_jwks(token, &attempt.client_id, &attempt.nonce, keys.set()) {
+        let verified = match self.verify_id_token_with_jwks(token, &attempt.client_id, &attempt.nonce, keys.set()) {
             // The provider can start signing with a new key while the cache is fresh.
             Err(error) if may_need_newer_keys(&error, token) => {
                 let keys = self.jwks.newer_than(&keys).await?;
                 self.verify_id_token_with_jwks(token, &attempt.client_id, &attempt.nonce, keys.set())
             }
             result => result,
+        }?;
+        if requirements
+            .required_claim
+            .as_ref()
+            .is_some_and(|claim| !claim.matches(&verified.raw))
+            || (requirements.require_verified_email && verified.raw.verified_email().is_none())
+        {
+            return Err(OidcError::InvalidIdToken);
         }
+        Ok(verified)
     }
 
     fn validate_attempt_issuer(&self, attempt: &AuthorizationAttempt) -> Result<(), OidcError> {
@@ -1525,7 +1576,7 @@ impl OidcClient {
         client_id: &str,
         expected_nonce: &str,
         jwks: &jsonwebtoken::jwk::JwkSet,
-    ) -> Result<IdTokenClaims, OidcError> {
+    ) -> Result<VerifiedIdToken, OidcError> {
         let header = decode_header(token).map_err(OidcError::IdTokenVerification)?;
         if header
             .typ
@@ -1569,7 +1620,7 @@ impl OidcClient {
         validation.set_audience(&[client_id]);
         validation.set_required_spec_claims(&["iss", "sub", "aud", "exp", "iat"]);
         let decoded = decode::<Box<RawValue>>(token, &key, &validation).map_err(OidcError::IdTokenVerification)?;
-        let claims = parse_id_token_claims(&decoded.claims)?;
+        let (claims, raw) = parse_id_token_claims(&decoded.claims)?;
         if claims.nonce.as_deref() != Some(expected_nonce)
             || !claims.audience.contains(client_id)
             || claims.azp.as_deref().is_some_and(|value| value != client_id)
@@ -1577,7 +1628,7 @@ impl OidcClient {
         {
             return Err(OidcError::InvalidIdToken);
         }
-        Ok(claims)
+        Ok(VerifiedIdToken { claims, raw })
     }
 
     /// Fetch and cache the provider's JSON Web Key Set as JSON.
@@ -1806,7 +1857,8 @@ fn may_need_newer_keys(error: &OidcError, token: &str) -> bool {
     }
 }
 
-fn parse_id_token_claims(payload: &RawValue) -> Result<IdTokenClaims, OidcError> {
-    jwt_payload_from_json(payload).map_err(OidcError::IdTokenPayload)?;
-    serde_json::from_str(payload.get()).map_err(OidcError::IdTokenClaims)
+fn parse_id_token_claims(payload: &RawValue) -> Result<(IdTokenClaims, RawClaims), OidcError> {
+    let raw = jwt_payload_from_json(payload).map_err(OidcError::IdTokenPayload)?;
+    let claims = serde_json::from_str(payload.get()).map_err(OidcError::IdTokenClaims)?;
+    Ok((claims, raw))
 }
