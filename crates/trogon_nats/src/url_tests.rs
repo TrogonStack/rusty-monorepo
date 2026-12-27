@@ -33,11 +33,11 @@ fn split_userinfo_ignores_at_signs_after_the_authority() {
 
 #[test]
 fn decode_handles_escapes_and_stray_percent_signs() {
-    assert_eq!(decode("a%40b%2Fc"), "a@b/c");
-    assert_eq!(decode("100%"), "100%");
-    assert_eq!(decode("%zz%4"), "%zz%4");
-    assert_eq!(decode("%C3%A9"), "\u{e9}");
-    assert_eq!(decode("%ff"), "\u{fffd}");
+    assert_eq!(decode_userinfo("a%40b%2Fc"), "a@b/c");
+    assert_eq!(decode_userinfo("100%"), "100%");
+    assert_eq!(decode_userinfo("%zz%4"), "%zz%4");
+    assert_eq!(decode_userinfo("%C3%A9"), "\u{e9}");
+    assert_eq!(decode_userinfo("%ff"), "\u{fffd}");
 }
 
 #[test]
@@ -63,7 +63,7 @@ fn strip_userinfo_accepts_equivalent_percent_encoding() {
     ]);
 
     assert_eq!(servers, vec!["nats://a:4222", "nats://b:4222"]);
-    assert_eq!(auth, Ok(Some("alice:p%40ss".to_owned())));
+    assert_eq!(auth, Ok(Some("alice:p@ss".to_owned())));
 }
 
 #[test]

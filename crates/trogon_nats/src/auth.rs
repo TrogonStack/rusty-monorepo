@@ -7,7 +7,7 @@ use crate::identity::NatsIdentity;
 use crate::tls::{NatsTls, TlsMisconfiguration};
 use crate::token::NatsToken;
 use crate::unsupported::UnsupportedVariable;
-use crate::url::{decode, strip_userinfo, ConflictingUrlCredentials, NatsUrl};
+use crate::url::{strip_userinfo, ConflictingUrlCredentials, NatsUrl};
 
 /// NATS authentication: one identity, plus a token that may accompany any of
 /// them or stand alone. There is at most one token, so two tokens cannot be
@@ -131,11 +131,9 @@ impl NatsConfig {
 /// as unset. Both are percent-decoded and kept as literals, never as references.
 fn auth_from_userinfo(userinfo: &str) -> Option<NatsAuth> {
     let (user, password) = userinfo.split_once(':').unwrap_or((userinfo, ""));
-    let user = decode(user);
     if user.is_empty() {
         return None;
     }
-    let password = decode(password);
     Some(if password.is_empty() {
         NatsAuth {
             identity: NatsIdentity::None,
@@ -146,7 +144,7 @@ fn auth_from_userinfo(userinfo: &str) -> Option<NatsAuth> {
         }
     } else {
         NatsAuth::from(NatsIdentity::UserPassword {
-            user,
+            user: user.to_owned(),
             password: CredentialValue::Literal(SecretString::from(password)),
         })
     })

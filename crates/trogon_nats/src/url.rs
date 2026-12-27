@@ -85,9 +85,10 @@ fn split_userinfo(server: &str) -> (String, Option<&str>) {
     }
 }
 
-/// Decodes `%XX` escapes. A `%` not followed by two hex digits stays as written,
-/// and bytes that are not UTF-8 after decoding are replaced.
-pub(crate) fn decode(raw: &str) -> String {
+/// Decodes percent escapes in URL userinfo. A `%` not followed by two hex
+/// digits stays as written, and bytes that are not UTF-8 after decoding are
+/// replaced.
+fn decode_userinfo(raw: &str) -> String {
     let bytes = raw.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -121,14 +122,14 @@ pub(crate) fn strip_userinfo(servers: Vec<String>) -> (Vec<String>, Result<Optio
     let split: Vec<(String, Option<&str>)> = servers.iter().map(|server| split_userinfo(server)).collect();
     let mut seen: Vec<(String, &str)> = Vec::new();
     for userinfo in split.iter().filter_map(|(_, userinfo)| *userinfo) {
-        let decoded = decode(userinfo);
+        let decoded = decode_userinfo(userinfo);
         if !seen.iter().any(|(known, _)| known == &decoded) {
             seen.push((decoded, userinfo));
         }
     }
     let auth = match seen.as_slice() {
         [] => Ok(None),
-        [(_, only)] => Ok(Some((*only).to_owned())),
+        [(decoded, _)] => Ok(Some(decoded.clone())),
         _ => Err(ConflictingUrlCredentials),
     };
     (split.into_iter().map(|(server, _)| server).collect(), auth)
