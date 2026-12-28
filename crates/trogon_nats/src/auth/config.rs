@@ -4,8 +4,8 @@ use crate::tls::{NatsTls, TlsMisconfiguration};
 use crate::unsupported::UnsupportedVariable;
 use crate::url::{strip_userinfo, ConflictingUrlCredentials, NatsUrl};
 
-/// Everything needed to connect. `auth`, `tls`, `url_credentials` and
-/// `unsupported` keep a misconfiguration as it was read, so
+/// Everything needed to connect. `auth`, `tls`, `url_credentials_error` and
+/// `unsupported_error` keep a misconfiguration as it was read, so
 /// [`connect`](crate::connect()), [`connect_once`](crate::connect_once()) and
 /// [`connect_options`](crate::connect_options()) report it instead of
 /// connecting some other way.
@@ -16,10 +16,10 @@ pub struct NatsConfig {
     pub servers: Vec<String>,
     pub auth: Result<NatsAuth, AuthMisconfiguration>,
     pub tls: Result<NatsTls, TlsMisconfiguration>,
-    /// An error when `auth` came from server URLs that carry different userinfo.
-    pub url_credentials: Result<(), ConflictingUrlCredentials>,
-    /// An error when a variable this crate cannot honor was set.
-    pub unsupported: Result<(), UnsupportedVariable>,
+    /// Present when server URLs carry different userinfo values.
+    pub url_credentials_error: Option<ConflictingUrlCredentials>,
+    /// Present when a variable this crate cannot honor was set.
+    pub unsupported_error: Option<UnsupportedVariable>,
 }
 
 impl NatsConfig {
@@ -35,19 +35,19 @@ impl NatsConfig {
     /// never replaced by URL userinfo.
     pub(crate) fn resolved(servers: Vec<String>, auth: Result<NatsAuth, AuthMisconfiguration>) -> Self {
         let (servers, from_url) = strip_userinfo(servers);
-        let (auth, url_credentials) = match (auth, from_url) {
+        let (auth, url_credentials_error) = match (auth, from_url) {
             (Ok(auth), Ok(Some(userinfo))) if auth.is_none() => {
-                (Ok(auth_from_userinfo(&userinfo).unwrap_or(auth)), Ok(()))
+                (Ok(auth_from_userinfo(&userinfo).unwrap_or(auth)), None)
             }
-            (Ok(auth), Err(conflict)) if auth.is_none() => (Ok(auth), Err(conflict)),
-            (auth, _) => (auth, Ok(())),
+            (Ok(auth), Err(conflict)) if auth.is_none() => (Ok(auth), Some(conflict)),
+            (auth, _) => (auth, None),
         };
         Self {
             servers,
             auth,
             tls: Ok(NatsTls::default()),
-            url_credentials,
-            unsupported: Ok(()),
+            url_credentials_error,
+            unsupported_error: None,
         }
     }
 

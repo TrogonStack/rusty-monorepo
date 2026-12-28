@@ -61,7 +61,7 @@ fn empty_values_are_unset_for_every_variable() {
     assert_eq!(config.servers, vec!["localhost:4222"]);
     assert!(config.auth.unwrap().is_none());
     assert_eq!(config.tls, Ok(NatsTls::default()));
-    assert_eq!(config.unsupported, Ok(()));
+    assert_eq!(config.unsupported_error, None);
 }
 
 #[test]

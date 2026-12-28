@@ -291,16 +291,16 @@ fn unsupported_value_scheme_is_kept_for_connect_time() {
 #[test]
 fn context_and_socks_proxy_are_unsupported() {
     assert_eq!(
-        config(&[("NATS_CONTEXT", "prod")]).unsupported,
-        Err(UnsupportedVariable("NATS_CONTEXT"))
+        config(&[("NATS_CONTEXT", "prod")]).unsupported_error,
+        Some(UnsupportedVariable("NATS_CONTEXT"))
     );
     assert_eq!(
-        config(&[("NATS_SOCKS_PROXY", "socks5://proxy:1080")]).unsupported,
-        Err(UnsupportedVariable("NATS_SOCKS_PROXY"))
+        config(&[("NATS_SOCKS_PROXY", "socks5://proxy:1080")]).unsupported_error,
+        Some(UnsupportedVariable("NATS_SOCKS_PROXY"))
     );
     assert_eq!(
-        config(&[("NATS_CONTEXT", ""), ("NATS_SOCKS_PROXY", "")]).unsupported,
-        Ok(())
+        config(&[("NATS_CONTEXT", ""), ("NATS_SOCKS_PROXY", "")]).unsupported_error,
+        None
     );
 }
 
@@ -463,7 +463,7 @@ fn url_userinfo_becomes_user_password_and_leaves_the_address() {
 
     assert_eq!(config.servers, vec!["nats://host1:4222", "tls://host2:4222"]);
     assert_eq!(user_password(&config), Some(("alice", "s3cret")));
-    assert_eq!(config.url_credentials, Ok(()));
+    assert_eq!(config.url_credentials_error, None);
 }
 
 #[test]
@@ -529,7 +529,7 @@ fn identical_userinfo_on_every_server_is_not_a_conflict() {
 
     assert_eq!(config.servers, vec!["nats://h1:4222", "nats://h2:4222", "h3:4222"]);
     assert_eq!(user_password(&config), Some(("a", "1")));
-    assert_eq!(config.url_credentials, Ok(()));
+    assert_eq!(config.url_credentials_error, None);
 }
 
 #[test]
@@ -538,7 +538,7 @@ fn different_userinfo_across_servers_is_a_misconfiguration() {
 
     assert_eq!(config.servers, vec!["nats://h1:4222", "nats://h2:4222"]);
     assert!(auth(&config).is_none());
-    assert_eq!(config.url_credentials, Err(ConflictingUrlCredentials));
+    assert_eq!(config.url_credentials_error, Some(ConflictingUrlCredentials));
 }
 
 #[test]

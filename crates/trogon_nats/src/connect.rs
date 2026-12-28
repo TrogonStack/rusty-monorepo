@@ -119,9 +119,10 @@ fn invalid_auth_setting(misconfiguration: &AuthMisconfiguration) -> ConnectError
 }
 
 fn unsupported(config: &NatsConfig) -> Result<(), ConnectError> {
-    config
-        .unsupported
-        .map_err(|UnsupportedVariable(setting)| invalid_setting(setting)(SettingError::UnsupportedVariable))
+    match config.unsupported_error {
+        Some(UnsupportedVariable(setting)) => Err(invalid_setting(setting)(SettingError::UnsupportedVariable)),
+        None => Ok(()),
+    }
 }
 
 fn apply_tls(opts: ConnectOptions, tls: &NatsTls) -> Result<ConnectOptions, ConnectError> {
@@ -223,7 +224,7 @@ fn check(config: &NatsConfig) -> Result<(&NatsAuth, &NatsTls), ConnectError> {
     }
     unsupported(config)?;
     let tls = tls(config)?;
-    if config.url_credentials.is_err() {
+    if config.url_credentials_error.is_some() {
         return Err(invalid_setting(ENV_NATS_URL)(SettingError::ConflictingUserinfo));
     }
     Ok((auth(config)?, tls))
@@ -400,7 +401,7 @@ pub async fn connect_once_with(
 ) -> Result<Client, ConnectError> {
     let config = NatsConfig {
         auth: Ok(auth),
-        url_credentials: Ok(()),
+        url_credentials_error: None,
         ..config.clone()
     };
     let opts = prepare(&config).await?;

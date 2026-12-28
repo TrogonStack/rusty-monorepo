@@ -144,18 +144,18 @@ impl NatsSettings {
     pub fn resolve(&self, env: &impl ReadEnv) -> NatsConfig {
         let mut config = NatsConfig::resolved(self.servers(), self.auth());
         config.tls = self.tls(env.var(ENV_NATS_TLS_DISABLED).ok());
-        config.unsupported = self.unsupported();
+        config.unsupported_error = self.unsupported();
         config
     }
 
-    fn unsupported(&self) -> Result<(), UnsupportedVariable> {
+    fn unsupported(&self) -> Option<UnsupportedVariable> {
         [
             (ENV_NATS_CONTEXT, non_empty(&self.context)),
             (ENV_NATS_SOCKS_PROXY, non_empty(&self.socks_proxy)),
         ]
         .into_iter()
         .find(|(_, value)| value.is_some())
-        .map_or(Ok(()), |(name, _)| Err(UnsupportedVariable(name)))
+        .map(|(name, _)| UnsupportedVariable(name))
     }
 
     fn auth(&self) -> Result<NatsAuth, AuthMisconfiguration> {

@@ -166,7 +166,7 @@ fn explicit_auth_wins_over_url_userinfo() {
 
     assert_eq!(config.servers, vec!["nats://host:4222"]);
     assert!(config.auth.unwrap().token.is_some());
-    assert_eq!(config.url_credentials, Ok(()));
+    assert_eq!(config.url_credentials_error, None);
 }
 
 #[test]
@@ -176,7 +176,7 @@ fn explicit_auth_ignores_conflicting_url_userinfo() {
         NatsAuth::token(value("tok")),
     );
 
-    assert_eq!(config.url_credentials, Ok(()));
+    assert_eq!(config.url_credentials_error, None);
 }
 
 #[test]
