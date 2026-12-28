@@ -1,12 +1,12 @@
 use reqwest::Url;
 use trogon_oidc::{
-    AuthConfig, AuthConfigError, BrowserAuth, ClaimPolicy, ClaimType, ClientId, DirectOidcConfig, Issuer, JwtConfig,
-    RedirectUri, RequiredClaim, ScopeSet, TokenHeader, WellKnownClaim,
+    AuthConfig, AuthConfigError, BrowserAuth, ClaimMatcher, ClaimPolicy, ClaimType, ClientId, DirectOidcConfig, Issuer,
+    JwtConfig, RedirectUri, ScopeSet, TokenHeader, WellKnownClaim,
 };
 
 #[test]
 fn claim_policy_accepts_an_existing_matcher() {
-    let operators = RequiredClaim::new(WellKnownClaim::Groups, "operators");
+    let operators = ClaimMatcher::new(WellKnownClaim::Groups, "operators");
     let groups = ClaimPolicy::require(operators);
     assert_eq!(groups, "groups=operators".parse().expect("configured policy"));
     assert!(!groups.requires_verified_email());
@@ -15,7 +15,7 @@ fn claim_policy_accepts_an_existing_matcher() {
     assert_ne!(both, ClaimPolicy::default().require_verified_email());
 
     let name = ClaimType::try_new("team name").expect("custom claim");
-    let team = RequiredClaim::new(name, "team A=B");
+    let team = ClaimMatcher::new(name, "team A=B");
     let custom = ClaimPolicy::require(team);
     assert_eq!(custom, "team name=team A=B".parse().expect("configured policy"));
 }

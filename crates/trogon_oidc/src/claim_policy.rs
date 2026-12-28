@@ -1,6 +1,6 @@
 use std::str::FromStr;
 
-use trogon_claims::{RawClaims, RequiredClaim};
+use trogon_claims::{ClaimMatcher, RawClaims};
 
 use crate::AuthConfigError;
 
@@ -8,15 +8,15 @@ use crate::AuthConfigError;
 /// The default policy adds no checks.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ClaimPolicy {
-    claim: Option<RequiredClaim>,
+    matcher: Option<ClaimMatcher>,
     verified_email: bool,
 }
 
 impl ClaimPolicy {
     /// Require the signed ID token to match the supplied claim rule.
-    pub fn require(claim: RequiredClaim) -> Self {
+    pub fn require(matcher: ClaimMatcher) -> Self {
         Self {
-            claim: Some(claim),
+            matcher: Some(matcher),
             ..Self::default()
         }
     }
@@ -34,7 +34,7 @@ impl ClaimPolicy {
     }
 
     pub(super) fn accepts(&self, claims: &RawClaims) -> bool {
-        self.claim.as_ref().is_none_or(|claim| claim.matches(claims))
+        self.matcher.as_ref().is_none_or(|matcher| matcher.matches(claims))
             && (!self.verified_email || claims.verified_email().is_some())
     }
 }

@@ -4,38 +4,38 @@ use thiserror::Error;
 
 use crate::{ClaimText, ClaimType, RawClaims, ValueObjectError};
 
-/// A top-level claim that must equal or contain one exact string.
+/// Matches exact text in a top-level string claim or a flat array of strings.
 ///
 /// Configuration strings split at the first `=`. Both parts allow internal
 /// spaces. Use [`Self::new`] for literal names or values outside that syntax.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RequiredClaim {
+pub struct ClaimMatcher {
     name: ClaimType,
     value: ClaimText,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 #[non_exhaustive]
-pub enum RequiredClaimError {
+pub enum ClaimMatcherError {
     #[error("expected NAME=VALUE with nonempty parts, no surrounding whitespace and no control characters")]
     InvalidSyntax,
     #[error(transparent)]
     InvalidName(#[from] ValueObjectError),
 }
 
-impl FromStr for RequiredClaim {
-    type Err = RequiredClaimError;
+impl FromStr for ClaimMatcher {
+    type Err = ClaimMatcherError;
 
     fn from_str(input: &str) -> Result<Self, Self::Err> {
-        let (name, value) = input.split_once('=').ok_or(RequiredClaimError::InvalidSyntax)?;
+        let (name, value) = input.split_once('=').ok_or(ClaimMatcherError::InvalidSyntax)?;
         if name.trim() != name || value.is_empty() || value.trim() != value || input.chars().any(char::is_control) {
-            return Err(RequiredClaimError::InvalidSyntax);
+            return Err(ClaimMatcherError::InvalidSyntax);
         }
         Ok(Self::new(ClaimType::try_from(name)?, value.to_owned()))
     }
 }
 
-impl RequiredClaim {
+impl ClaimMatcher {
     /// Match the supplied name and text exactly, including whitespace.
     pub fn new(name: impl Into<ClaimType>, value: impl Into<ClaimText>) -> Self {
         Self {

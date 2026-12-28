@@ -53,9 +53,9 @@ must include the group, a nonblank email and the boolean `email_verified: true`
 in the ID token.
 
 ```rust
-use trogon_oidc::{ClaimPolicy, RequiredClaim, WellKnownClaim};
+use trogon_oidc::{ClaimMatcher, ClaimPolicy, WellKnownClaim};
 
-let operators = RequiredClaim::new(WellKnownClaim::Groups, "operators");
+let operators = ClaimMatcher::new(WellKnownClaim::Groups, "operators");
 let policy = ClaimPolicy::require(operators).require_verified_email();
 # assert!(policy.requires_verified_email());
 ```
@@ -67,7 +67,7 @@ containing that exact value. To require only a verified email, use
 Applications can parse a setting such as `team name=Console Operators` as a
 `ClaimPolicy`. The first `=` separates the name from the value. Both must be
 nonempty and free of surrounding whitespace and control characters.
-`RequiredClaim::new` takes both parts literally, so it also works for a name
+`ClaimMatcher::new` takes both parts literally, so it also works for a name
 containing `=` or a value with leading or trailing spaces.
 
 ```rust,ignore

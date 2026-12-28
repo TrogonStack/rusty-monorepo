@@ -1,10 +1,10 @@
 #![cfg(feature = "json")]
 #![allow(clippy::expect_used)]
 
-use trogon_claims::{ClaimType, RawClaims, RequiredClaim, WellKnownClaim};
+use trogon_claims::{ClaimMatcher, ClaimType, RawClaims, WellKnownClaim};
 
 #[test]
-fn rejects_ambiguous_or_blank_requirements() {
+fn rejects_ambiguous_or_blank_rules() {
     for input in [
         "",
         "groups",
@@ -20,13 +20,13 @@ fn rejects_ambiguous_or_blank_requirements() {
         "g\0roups=member",
         "groups=\u{2003}",
     ] {
-        assert!(input.parse::<RequiredClaim>().is_err(), "{input:?}");
+        assert!(input.parse::<ClaimMatcher>().is_err(), "{input:?}");
     }
 }
 
 #[test]
 fn configured_rule_preserves_internal_spaces_and_splits_only_once() {
-    let rule = "team name=team A=B".parse::<RequiredClaim>().expect("configured rule");
+    let rule = "team name=team A=B".parse::<ClaimMatcher>().expect("configured rule");
     for (json, matches) in [
         (r#"{"team name":"team A=B"}"#, true),
         (r#"{"team  name":"team A=B"}"#, false),
@@ -40,7 +40,7 @@ fn configured_rule_preserves_internal_spaces_and_splits_only_once() {
 #[test]
 fn typed_rule_matches_literal_names_and_values() {
     let name = ClaimType::try_new(" team = name ").expect("custom claim");
-    let rule = RequiredClaim::new(name, " member ");
+    let rule = ClaimMatcher::new(name, " member ");
     for (json, matches) in [
         (r#"{" team = name ":[" member "]}"#, true),
         (r#"{"team = name":" member "}"#, false),
@@ -53,7 +53,7 @@ fn typed_rule_matches_literal_names_and_values() {
 
 #[test]
 fn an_empty_string_is_distinct_from_a_missing_or_null_claim() {
-    let rule = RequiredClaim::new(WellKnownClaim::Groups, "");
+    let rule = ClaimMatcher::new(WellKnownClaim::Groups, "");
     for (json, matches) in [(r#"{"groups":""}"#, true), (r#"{"groups":null}"#, false), ("{}", false)] {
         let claims = RawClaims::from_slice(json.as_bytes()).expect("claims");
         assert_eq!(rule.matches(&claims), matches, "{json}");
@@ -62,21 +62,21 @@ fn an_empty_string_is_distinct_from_a_missing_or_null_claim() {
 
 #[test]
 fn matches_decoded_text_in_a_single_claim_or_flat_array() {
-    let required = "https://id.example/groups=équipe A=B"
-        .parse::<RequiredClaim>()
-        .expect("claim requirement");
+    let rule = "https://id.example/groups=équipe A=B"
+        .parse::<ClaimMatcher>()
+        .expect("configured rule");
     for json in [
         r#"{"https://id.example/groups":"équipe A=B"}"#,
         r#"{"https://id.example/gr\u006fups":["other","\u00e9quipe A=B",""]}"#,
     ] {
         let claims = RawClaims::from_slice(json.as_bytes()).expect("claims");
-        assert!(required.matches(&claims), "{json}");
+        assert!(rule.matches(&claims), "{json}");
     }
 }
 
 #[test]
 fn rejects_missing_inexact_or_malformed_claims() {
-    let required = "groups=member".parse::<RequiredClaim>().expect("claim requirement");
+    let rule = "groups=member".parse::<ClaimMatcher>().expect("configured rule");
     for json in [
         r#"{"roles":"member"}"#,
         r#"{"Groups":"member"}"#,
@@ -94,7 +94,7 @@ fn rejects_missing_inexact_or_malformed_claims() {
         r#"{"groups":["member",[]]}"#,
     ] {
         let claims = RawClaims::from_slice(json.as_bytes()).expect("claims");
-        assert!(!required.matches(&claims), "{json}");
+        assert!(!rule.matches(&claims), "{json}");
     }
 }
 

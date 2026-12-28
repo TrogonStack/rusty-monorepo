@@ -4,7 +4,7 @@ use jsonwebtoken::jwk::KeyAlgorithm;
 use jsonwebtoken::Algorithm;
 use serde_json::json;
 use tokio::time;
-use trogon_oidc::{ClaimPolicy, ClaimType, OidcError, RequiredClaim};
+use trogon_oidc::{ClaimMatcher, ClaimPolicy, ClaimType, OidcError};
 
 use crate::support::{attempt, jwks, Provider, SigningKey};
 
@@ -62,7 +62,7 @@ async fn verifies_requirements_on_the_original_signed_claims() {
     let client = provider.client().await;
     let attempt = attempt(&client);
     let mut claims = provider.claims(&attempt);
-    let otp = "amr=otp".parse::<RequiredClaim>().expect("authentication method");
+    let otp = "amr=otp".parse::<ClaimMatcher>().expect("authentication method");
     let policy = ClaimPolicy::require(otp);
     let verify = async |claims: &serde_json::Value, policy: &ClaimPolicy| {
         client
@@ -87,7 +87,7 @@ async fn verifies_requirements_on_the_original_signed_claims() {
     claims["amr"] = json!(["pwd"]);
     assert!(matches!(verify(&claims, &policy).await, Err(OidcError::InvalidIdToken)));
     let name = ClaimType::try_new("team = name").expect("custom claim");
-    let team = RequiredClaim::new(name, " operators ");
+    let team = ClaimMatcher::new(name, " operators ");
     let policy = ClaimPolicy::require(team);
     claims["team = name"] = json!("operators");
     assert!(matches!(verify(&claims, &policy).await, Err(OidcError::InvalidIdToken)));

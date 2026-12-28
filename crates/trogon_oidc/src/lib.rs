@@ -26,7 +26,7 @@ use serde_json::value::RawValue;
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 use trogon_claims::ingest::jwt_payload_from_json;
-pub use trogon_claims::{ClaimType, RequiredClaim, WellKnownClaim};
+pub use trogon_claims::{ClaimMatcher, ClaimType, WellKnownClaim};
 use trogon_claims::{IngestError, RawClaims};
 
 pub use crate::claim_policy::ClaimPolicy;
@@ -171,7 +171,7 @@ pub enum AuthConfigError {
     InvalidClientId,
     /// An ID-token claim rule has an invalid name or value.
     #[error(transparent)]
-    InvalidClaim(#[from] trogon_claims::RequiredClaimError),
+    InvalidClaim(#[from] trogon_claims::ClaimMatcherError),
     /// Direct OIDC scopes must be non-empty and include `openid`.
     #[error("direct OIDC scopes are invalid")]
     InvalidScopes,
