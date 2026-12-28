@@ -8,7 +8,7 @@ mod jwks;
 #[path = "lib_tests.rs"]
 mod tests;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::net::IpAddr;
 use std::str::FromStr;
@@ -1271,7 +1271,6 @@ impl Audience {
     }
 
     fn same_recipients(&self, other: &Self) -> bool {
-        use std::collections::BTreeSet;
         self.values().iter().collect::<BTreeSet<_>>() == other.values().iter().collect::<BTreeSet<_>>()
     }
 
