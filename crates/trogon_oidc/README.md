@@ -55,16 +55,20 @@ in the ID token.
 ```rust
 use trogon_oidc::{ClaimPolicy, WellKnownClaim};
 
-let policy = ClaimPolicy::require(WellKnownClaim::Groups, "operators")?
+let policy = ClaimPolicy::require(WellKnownClaim::Groups, "operators")
     .require_verified_email();
 # assert!(policy.requires_verified_email());
-# Ok::<(), trogon_oidc::AuthConfigError>(())
 ```
 
 The `groups` claim must be the string `operators` or a flat array of strings
-containing that exact value. Applications that read configuration can parse
-`groups=operators` directly as a `ClaimPolicy`. To require only a verified
-email, use `ClaimPolicy::default().require_verified_email()`.
+containing that exact value. To require only a verified email, use
+`ClaimPolicy::default().require_verified_email()`.
+
+Applications can parse a setting such as `team name=Console Operators` as a
+`ClaimPolicy`. The first `=` separates the name from the value. Both must be
+nonempty and free of surrounding whitespace and control characters.
+`ClaimPolicy::require` takes both parts literally, so it also works for a name
+containing `=` or a value with leading or trailing spaces.
 
 ```rust,ignore
 let verified = oidc

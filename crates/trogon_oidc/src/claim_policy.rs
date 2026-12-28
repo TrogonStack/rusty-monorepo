@@ -14,8 +14,9 @@ pub struct ClaimPolicy {
 
 impl ClaimPolicy {
     /// Require an exact string or membership in a flat array of strings.
-    pub fn require(name: impl Into<ClaimType>, value: impl Into<ClaimText>) -> Result<Self, AuthConfigError> {
-        Ok(Self::with_claim(RequiredClaim::try_new(name.into(), value.into())?))
+    /// Both the claim name and the expected text are literal.
+    pub fn require(name: impl Into<ClaimType>, value: impl Into<ClaimText>) -> Self {
+        Self::with_claim(RequiredClaim::new(name.into(), value.into()))
     }
 
     fn with_claim(claim: RequiredClaim) -> Self {

@@ -10,7 +10,10 @@ fn rejects_ambiguous_or_blank_requirements() {
         "groups",
         "=member",
         "groups=",
-        "group name=member",
+        " group=member",
+        "group =member",
+        "  =member",
+        "group\tname=member",
         "groups= member",
         "groups=member ",
         "groups=m\nember",
@@ -22,17 +25,38 @@ fn rejects_ambiguous_or_blank_requirements() {
 }
 
 #[test]
-fn typed_and_parsed_rules_validate_the_same_parts() {
-    let name = ClaimType::from(WellKnownClaim::Groups);
-    let typed = RequiredClaim::try_new(name.clone(), "team A=B".into()).expect("typed rule");
-    assert_eq!(typed, "groups=team A=B".parse().expect("configured rule"));
-
-    for value in ["", " member", "member ", "m\nember", "m\0ember"] {
-        assert!(RequiredClaim::try_new(name.clone(), value.into()).is_err());
+fn configured_rule_preserves_internal_spaces_and_splits_only_once() {
+    let rule = "team name=team A=B".parse::<RequiredClaim>().expect("configured rule");
+    for (json, matches) in [
+        (r#"{"team name":"team A=B"}"#, true),
+        (r#"{"team  name":"team A=B"}"#, false),
+        (r#"{"team name":"team A"}"#, false),
+    ] {
+        let claims = RawClaims::from_slice(json.as_bytes()).expect("claims");
+        assert_eq!(rule.matches(&claims), matches, "{json}");
     }
-    for invalid in ["group name", "group=name", "group\0name"] {
-        let name = ClaimType::try_new(invalid).expect("nonempty claim name");
-        assert!(RequiredClaim::try_new(name, "member".into()).is_err());
+}
+
+#[test]
+fn typed_rule_matches_literal_names_and_values() {
+    let name = ClaimType::try_new(" team = name ").expect("custom claim");
+    let rule = RequiredClaim::new(name, " member ".into());
+    for (json, matches) in [
+        (r#"{" team = name ":[" member "]}"#, true),
+        (r#"{"team = name":" member "}"#, false),
+        (r#"{" team = name ":"member"}"#, false),
+    ] {
+        let claims = RawClaims::from_slice(json.as_bytes()).expect("claims");
+        assert_eq!(rule.matches(&claims), matches, "{json}");
+    }
+}
+
+#[test]
+fn an_empty_string_is_distinct_from_a_missing_or_null_claim() {
+    let rule = RequiredClaim::new(WellKnownClaim::Groups.into(), "".into());
+    for (json, matches) in [(r#"{"groups":""}"#, true), (r#"{"groups":null}"#, false), ("{}", false)] {
+        let claims = RawClaims::from_slice(json.as_bytes()).expect("claims");
+        assert_eq!(rule.matches(&claims), matches, "{json}");
     }
 }
 

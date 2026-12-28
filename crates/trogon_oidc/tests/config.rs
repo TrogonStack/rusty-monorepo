@@ -6,19 +6,16 @@ use trogon_oidc::{
 
 #[test]
 fn claim_policy_accepts_typed_and_configured_rules() {
-    let groups = ClaimPolicy::require(WellKnownClaim::Groups, "operators").expect("group policy");
+    let groups = ClaimPolicy::require(WellKnownClaim::Groups, "operators");
     assert_eq!(groups, "groups=operators".parse().expect("configured policy"));
     assert!(!groups.requires_verified_email());
     let both = groups.require_verified_email();
     assert!(both.requires_verified_email());
     assert_ne!(both, ClaimPolicy::default().require_verified_email());
 
-    let name = ClaimType::try_new("https://id.example/groups").expect("custom claim");
-    let custom = ClaimPolicy::require(name, "team A=B").expect("custom policy");
-    assert_eq!(
-        custom,
-        "https://id.example/groups=team A=B".parse().expect("configured policy")
-    );
+    let name = ClaimType::try_new("team name").expect("custom claim");
+    let custom = ClaimPolicy::require(name, "team A=B");
+    assert_eq!(custom, "team name=team A=B".parse().expect("configured policy"));
 }
 
 #[test]
@@ -28,12 +25,12 @@ fn invalid_claim_rules_never_fall_back_to_the_default_policy() {
         "groups",
         "=operators",
         "groups=",
-        "bad name=operators",
+        "groups =operators",
         "groups= operators",
+        "groups=operators ",
     ] {
         assert!(input.parse::<ClaimPolicy>().is_err(), "{input:?}");
     }
-    assert!(ClaimPolicy::require(WellKnownClaim::Groups, "operators ").is_err());
 }
 
 #[test]

@@ -6,8 +6,8 @@ use crate::{ClaimText, ClaimType, RawClaims, ValueObjectError};
 
 /// A top-level claim that must equal or contain one exact string.
 ///
-/// Parse `NAME=VALUE` using the first equals sign. Names exclude whitespace.
-/// Values may contain internal spaces. Neither part accepts control characters.
+/// Configuration strings split at the first `=`. Both parts allow internal
+/// spaces. Use [`Self::new`] for literal names or values outside that syntax.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RequiredClaim {
     name: ClaimType,
@@ -17,7 +17,7 @@ pub struct RequiredClaim {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 #[non_exhaustive]
 pub enum RequiredClaimError {
-    #[error("expected NAME=VALUE with a nonblank value and no surrounding whitespace")]
+    #[error("expected NAME=VALUE with nonempty parts, no surrounding whitespace and no control characters")]
     InvalidSyntax,
     #[error(transparent)]
     InvalidName(#[from] ValueObjectError),
@@ -28,25 +28,17 @@ impl FromStr for RequiredClaim {
 
     fn from_str(input: &str) -> Result<Self, Self::Err> {
         let (name, value) = input.split_once('=').ok_or(RequiredClaimError::InvalidSyntax)?;
-        Self::try_new(name.parse()?, value.to_owned().into())
+        if name.trim() != name || value.is_empty() || value.trim() != value || input.chars().any(char::is_control) {
+            return Err(RequiredClaimError::InvalidSyntax);
+        }
+        Ok(Self::new(name.parse()?, value.to_owned().into()))
     }
 }
 
 impl RequiredClaim {
-    /// Build the same exact match as `NAME=VALUE` from its typed parts.
-    pub fn try_new(name: ClaimType, value: ClaimText) -> Result<Self, RequiredClaimError> {
-        let text = value.as_str();
-        if name
-            .as_str()
-            .chars()
-            .any(|c| c == '=' || c.is_whitespace() || c.is_control())
-            || text.is_empty()
-            || text.trim() != text
-            || text.chars().any(char::is_control)
-        {
-            return Err(RequiredClaimError::InvalidSyntax);
-        }
-        Ok(Self { name, value })
+    /// Match the supplied name and text exactly, including whitespace.
+    pub fn new(name: ClaimType, value: ClaimText) -> Self {
+        Self { name, value }
     }
 
     /// A mixed array fails even when one string matches. The caller must verify
