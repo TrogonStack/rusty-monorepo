@@ -1267,7 +1267,7 @@ impl Audience {
     }
 }
 
-/// The token response returned by the authorization-code exchange.
+/// The token response returned by a code exchange or refresh grant.
 #[derive(Clone, Debug, Deserialize)]
 pub struct TokenResponse {
     /// The access token returned by the provider.
@@ -1497,14 +1497,44 @@ impl OidcClient {
         if code.trim().is_empty() {
             return Err(OidcError::MissingCode);
         }
-        let mut form = vec![
+        let form = vec![
             ("grant_type", "authorization_code"),
             ("code", code),
             ("redirect_uri", attempt.redirect_uri.as_str()),
             ("code_verifier", attempt.code_verifier.expose_secret()),
         ];
+        self.request_tokens(&attempt.client_id, form, client_authentication)
+            .await
+    }
+
+    /// Exchange a refresh token for new tokens under the original grant (RFC 6749 §6).
+    ///
+    /// Use the issuer, client ID and authentication method of the original exchange.
+    /// Replace the stored refresh token when the response supplies a new one.
+    /// If omitted, retain the original. Serialize refreshes for the same grant.
+    pub async fn refresh_token(
+        &self,
+        client_id: &ClientId,
+        refresh_token: &SecretString,
+        client_authentication: &ClientAuthentication,
+    ) -> Result<TokenResponse, OidcError> {
+        let token = refresh_token.expose_secret();
+        if token.trim().is_empty() {
+            return Err(OidcError::MissingRefreshToken);
+        }
+        let form = vec![("grant_type", "refresh_token"), ("refresh_token", token)];
+        self.request_tokens(client_id.as_str(), form, client_authentication)
+            .await
+    }
+
+    async fn request_tokens<'a>(
+        &self,
+        client_id: &'a str,
+        mut form: Vec<(&'static str, &'a str)>,
+        client_authentication: &'a ClientAuthentication,
+    ) -> Result<TokenResponse, OidcError> {
         let request = self.http.post(&self.metadata.token_endpoint);
-        let request = client_authentication.apply(request, &mut form, &attempt.client_id);
+        let request = client_authentication.apply(request, &mut form, client_id);
         let response = request.form(&form).send().await.map_err(OidcError::Http)?;
         let response = successful_response(response)?;
         let bytes = bounded_body(response, MAX_TOKEN_RESPONSE_BYTES).await?;
@@ -1692,6 +1722,9 @@ pub enum OidcError {
     /// Authorization code was empty.
     #[error("OIDC authorization code is required")]
     MissingCode,
+    /// Refresh token was empty.
+    #[error("OIDC refresh token is required")]
+    MissingRefreshToken,
     /// Client secret was empty when supplied.
     #[error("OIDC client secret cannot be empty")]
     InvalidClientSecret,
