@@ -22,7 +22,7 @@ pub struct NatsTestServer {
 impl std::fmt::Debug for NatsTestServer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("NatsTestServer")
-            .field("url", &crate::redact_server_userinfo(self.url.as_str()))
+            .field("url", &crate::redact_server_userinfo(self.url.as_ref()))
             .field("backend", &self.backend_name())
             .finish()
     }
@@ -92,7 +92,7 @@ impl NatsTestServer {
 
     /// The server URL, such as `nats://127.0.0.1:4222`.
     pub fn url(&self) -> &str {
-        self.url.as_str()
+        self.url.as_ref()
     }
 
     /// Which backend serves this: `external`, `local`, or `docker`.

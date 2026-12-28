@@ -54,7 +54,7 @@ impl NatsConfig {
     /// Builds a config from a validated NATS server URL.
     pub fn from_url(url: impl Into<NatsUrl>) -> Self {
         let url = url.into();
-        Self::new(vec![url.as_str().to_owned()], NatsAuth::none())
+        Self::new(vec![url.as_ref().to_owned()], NatsAuth::none())
     }
 
     pub fn with_tls(mut self, tls: NatsTls) -> Self {
