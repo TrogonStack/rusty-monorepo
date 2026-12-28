@@ -3,6 +3,7 @@ use crate::auth_misconfiguration::AuthMisconfiguration;
 use crate::tls::{NatsTls, TlsMisconfiguration};
 use crate::unsupported::UnsupportedVariable;
 use crate::url::{strip_userinfo, ConflictingUrlCredentials, NatsUrl};
+use crate::ReconnectPolicy;
 
 /// Everything needed to connect. `auth`, `tls`, `url_credentials_error` and
 /// `unsupported_error` keep a misconfiguration as it was read, so
@@ -16,6 +17,7 @@ pub struct NatsConfig {
     pub servers: Vec<String>,
     pub auth: Result<NatsAuth, AuthMisconfiguration>,
     pub tls: Result<NatsTls, TlsMisconfiguration>,
+    pub reconnect_policy: ReconnectPolicy,
     /// Present when server URLs carry different userinfo values.
     pub url_credentials_error: Option<ConflictingUrlCredentials>,
     /// Present when a variable this crate cannot honor was set.
@@ -46,6 +48,7 @@ impl NatsConfig {
             servers,
             auth,
             tls: Ok(NatsTls::default()),
+            reconnect_policy: ReconnectPolicy::default(),
             url_credentials_error,
             unsupported_error: None,
         }
@@ -59,6 +62,11 @@ impl NatsConfig {
 
     pub fn with_tls(mut self, tls: NatsTls) -> Self {
         self.tls = Ok(tls);
+        self
+    }
+
+    pub fn with_reconnect_policy(mut self, reconnect_policy: ReconnectPolicy) -> Self {
+        self.reconnect_policy = reconnect_policy;
         self
     }
 

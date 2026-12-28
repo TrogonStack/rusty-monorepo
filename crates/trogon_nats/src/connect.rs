@@ -2,13 +2,14 @@ use crate::auth::{NatsAuth, NatsConfig};
 use crate::auth_misconfiguration::AuthMisconfiguration;
 use crate::constants::{
     ENV_NATS_CA, ENV_NATS_CERT, ENV_NATS_JWT, ENV_NATS_KEY, ENV_NATS_PASSWORD, ENV_NATS_SEED, ENV_NATS_TLS_DISABLED,
-    ENV_NATS_TOKEN, ENV_NATS_URL, ENV_NATS_USER, FIRST_CONNECT_ATTEMPT, MAX_RECONNECT_DELAY, TLS_DISABLED_VALUES,
+    ENV_NATS_TOKEN, ENV_NATS_URL, ENV_NATS_USER, TLS_DISABLED_VALUES,
 };
 use crate::credential_value::SettingError;
 use crate::crypto::ensure_default_provider;
 use crate::identity::NatsIdentity;
 use crate::tls::{NatsTls, TlsMisconfiguration};
 use crate::unsupported::UnsupportedVariable;
+use crate::ReconnectPolicy;
 use async_nats::{Client, ConnectOptions, Event};
 use std::time::Duration;
 use tracing::{info, instrument, warn};
@@ -43,18 +44,6 @@ pub enum ConnectError {
     },
     #[error("No NATS servers to connect to")]
     NoServers,
-}
-
-fn reconnect_delay(attempts: usize) -> Duration {
-    if attempts <= FIRST_CONNECT_ATTEMPT {
-        return Duration::ZERO;
-    }
-    let delay = Duration::from_secs(std::cmp::min(
-        MAX_RECONNECT_DELAY.as_secs(),
-        2u64.saturating_pow(attempts as u32),
-    ));
-    info!(attempts, delay_secs = delay.as_secs(), "NATS reconnect delay");
-    delay
 }
 
 fn log_event(event: &Event) {
@@ -327,7 +316,7 @@ pub async fn connect_with(
     let opts = log_events(
         opts.retry_on_initial_connect()
             .connection_timeout(connection_timeout)
-            .reconnect_delay_callback(reconnect_delay),
+            .reconnect_delay_callback(reconnect_callback(config.reconnect_policy)),
     );
     let result = customize(opts).connect(&config.servers).await;
     connected(config, result)
@@ -358,7 +347,7 @@ pub async fn connect_or_fail_with(
     let opts = prepare(config).await?;
     let opts = log_events(
         opts.connection_timeout(connection_timeout)
-            .reconnect_delay_callback(reconnect_delay),
+            .reconnect_delay_callback(reconnect_callback(config.reconnect_policy)),
     );
     let result = customize(opts).connect(&config.servers).await;
     connected(config, result)
@@ -407,9 +396,20 @@ pub async fn connect_once_with(
     let opts = prepare(&config).await?;
     let opts = opts
         .connection_timeout(connection_timeout)
+        .reconnect_delay_callback(reconnect_callback(config.reconnect_policy))
         .max_reconnects(config.servers.len());
     let result = customize(opts).connect(&config.servers).await;
     connected(&config, result)
+}
+
+fn reconnect_callback(policy: ReconnectPolicy) -> impl Fn(usize) -> Duration + Send + Sync + 'static {
+    move |attempts| {
+        let delay = policy.delay(attempts);
+        if delay > Duration::ZERO {
+            info!(attempts, delay_secs = delay.as_secs_f64(), "NATS reconnect delay");
+        }
+        delay
+    }
 }
 
 #[cfg(test)]

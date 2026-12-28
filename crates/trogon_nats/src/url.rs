@@ -4,9 +4,11 @@
 
 mod conflicting_credentials;
 mod nats_url;
+mod nats_urls;
 
 pub use conflicting_credentials::ConflictingUrlCredentials;
 pub use nats_url::NatsUrl;
+pub use nats_urls::NatsUrls;
 
 pub(crate) fn redact_server_userinfo(server: &str) -> String {
     let authority_start = server.find("://").map_or(0, |scheme_end| scheme_end + 3);

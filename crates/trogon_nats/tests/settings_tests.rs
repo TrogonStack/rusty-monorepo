@@ -309,7 +309,7 @@ fn explicit_settings_win_over_the_environment_they_started_from() {
     let from_env = settings(&[("NATS_TOKEN", "env-token"), ("NATS_URL", "env-host:4222")]);
     let explicit = NatsSettings {
         token: Some("explicit-token".to_owned().into()),
-        url: Some("explicit-host:4222".to_owned()),
+        url: Some("explicit-host:4222".to_owned().into()),
         ..from_env
     };
 

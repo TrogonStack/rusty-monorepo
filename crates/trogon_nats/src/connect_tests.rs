@@ -3,18 +3,31 @@ use async_nats::{ClientError, ServerError};
 
 #[test]
 fn reconnect_delay_skips_the_wait_before_the_first_attempt() {
-    assert_eq!(reconnect_delay(0), Duration::ZERO);
-    assert_eq!(reconnect_delay(1), Duration::ZERO);
+    let policy = ReconnectPolicy::default();
+    assert_eq!(policy.delay(0), Duration::ZERO);
+    assert_eq!(policy.delay(1), Duration::ZERO);
 }
 
 #[test]
 fn reconnect_delay_backs_off_exponentially_up_to_the_cap() {
-    assert_eq!(reconnect_delay(2).as_secs(), 4);
-    assert_eq!(reconnect_delay(3).as_secs(), 8);
-    assert_eq!(reconnect_delay(4).as_secs(), 16);
-    assert_eq!(reconnect_delay(5).as_secs(), 30);
-    assert_eq!(reconnect_delay(100).as_secs(), 30);
-    assert_eq!(reconnect_delay(usize::MAX).as_secs(), 30);
+    let policy = ReconnectPolicy::default();
+    assert_eq!(policy.delay(2).as_secs(), 4);
+    assert_eq!(policy.delay(3).as_secs(), 8);
+    assert_eq!(policy.delay(4).as_secs(), 16);
+    assert_eq!(policy.delay(5).as_secs(), 30);
+    assert_eq!(policy.delay(100).as_secs(), 30);
+    assert_eq!(policy.delay(usize::MAX).as_secs(), 30);
+}
+
+#[test]
+fn reconnect_policy_accepts_setup_specific_defaults() {
+    let policy = ReconnectPolicy::new(2, Duration::from_secs(10));
+
+    assert_eq!(policy.first_attempt_without_delay(), 2);
+    assert_eq!(policy.max_delay(), Duration::from_secs(10));
+    assert_eq!(policy.delay(2), Duration::ZERO);
+    assert_eq!(policy.delay(3), Duration::from_secs(8));
+    assert_eq!(policy.delay(4), Duration::from_secs(10));
 }
 
 #[test]

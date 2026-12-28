@@ -2,7 +2,6 @@ use secrecy::{ExposeSecret, SecretString};
 
 use crate::auth::{NatsAuth, NatsConfig};
 use crate::auth_misconfiguration::AuthMisconfiguration;
-use crate::connect::redact_server_userinfo;
 use crate::constants::{
     DEFAULT_NATS_URL, ENV_NATS_CA, ENV_NATS_CERT, ENV_NATS_CONTEXT, ENV_NATS_CREDS, ENV_NATS_JWT, ENV_NATS_KEY,
     ENV_NATS_NKEY, ENV_NATS_PASSWORD, ENV_NATS_SEED, ENV_NATS_SOCKS_PROXY, ENV_NATS_TLS_DISABLED, ENV_NATS_TOKEN,
@@ -13,6 +12,7 @@ use crate::identity::NatsIdentity;
 use crate::tls::{ClientCertificate, IncompleteClientCertificate, NatsTls, TlsMisconfiguration};
 use crate::token::NatsToken;
 use crate::unsupported::UnsupportedVariable;
+use crate::url::NatsUrls;
 use trogon_std::env::ReadEnv;
 
 /// Raw, unparsed connection inputs. Every source (environment, CLI flags,
@@ -47,9 +47,9 @@ use trogon_std::env::ReadEnv;
 /// disable TLS.
 ///
 /// Empty values count as unset. Errors name the variable and never its value.
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct NatsSettings {
-    pub url: Option<String>,
+    pub url: Option<NatsUrls>,
     pub user: Option<SecretString>,
     pub password: Option<SecretString>,
     pub token: Option<SecretString>,
@@ -64,36 +64,7 @@ pub struct NatsSettings {
     /// Unsupported: setting it makes resolution fail when connecting.
     pub context: Option<String>,
     /// Unsupported: setting it makes resolution fail when connecting.
-    pub socks_proxy: Option<String>,
-}
-
-/// `url` can carry userinfo and `user` alone is used as a token, so both are
-/// redacted along with the secret fields.
-impl std::fmt::Debug for NatsSettings {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let redacted = |set: bool| set.then_some("[REDACTED]");
-        f.debug_struct("NatsSettings")
-            .field(
-                "url",
-                &self
-                    .url
-                    .as_deref()
-                    .map(|url| url.split(',').map(redact_server_userinfo).collect::<Vec<_>>().join(",")),
-            )
-            .field("user", &self.user)
-            .field("password", &self.password)
-            .field("token", &self.token)
-            .field("creds", &self.creds)
-            .field("nkey", &self.nkey)
-            .field("jwt", &self.jwt)
-            .field("seed", &self.seed)
-            .field("cert", &self.cert)
-            .field("key", &self.key)
-            .field("ca", &self.ca)
-            .field("context", &self.context)
-            .field("socks_proxy", &redacted(self.socks_proxy.is_some()))
-            .finish()
-    }
+    pub socks_proxy: Option<SecretString>,
 }
 
 fn non_empty(value: &Option<String>) -> Option<&str> {
@@ -122,7 +93,7 @@ impl NatsSettings {
         let read = |name: &str| env.var(name).ok();
         let read_secret = |name: &str| read(name).filter(|value| !value.is_empty()).map(SecretString::from);
         Self {
-            url: read(ENV_NATS_URL),
+            url: read(ENV_NATS_URL).map(NatsUrls::from),
             user: read_secret(ENV_NATS_USER),
             password: read_secret(ENV_NATS_PASSWORD),
             token: read_secret(ENV_NATS_TOKEN),
@@ -134,7 +105,7 @@ impl NatsSettings {
             key: read(ENV_NATS_KEY),
             ca: read(ENV_NATS_CA),
             context: read(ENV_NATS_CONTEXT),
-            socks_proxy: read(ENV_NATS_SOCKS_PROXY),
+            socks_proxy: read_secret(ENV_NATS_SOCKS_PROXY),
         }
     }
 
@@ -151,7 +122,7 @@ impl NatsSettings {
     fn unsupported(&self) -> Option<UnsupportedVariable> {
         [
             (ENV_NATS_CONTEXT, non_empty(&self.context)),
-            (ENV_NATS_SOCKS_PROXY, non_empty(&self.socks_proxy)),
+            (ENV_NATS_SOCKS_PROXY, secret(&self.socks_proxy)),
         ]
         .into_iter()
         .find(|(_, value)| value.is_some())
@@ -258,7 +229,10 @@ impl NatsSettings {
     }
 
     fn servers(&self) -> Vec<String> {
-        non_empty(&self.url)
+        self.url
+            .as_ref()
+            .map(AsRef::as_ref)
+            .filter(|value: &&str| !value.is_empty())
             .unwrap_or(DEFAULT_NATS_URL)
             .split(',')
             .map(|server| server.trim().to_owned())

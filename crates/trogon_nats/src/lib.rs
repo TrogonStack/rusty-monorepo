@@ -35,6 +35,7 @@ mod identity;
 pub mod jetstream;
 #[cfg(feature = "test-support")]
 pub mod mocks;
+mod reconnect;
 pub mod settings;
 #[cfg(feature = "test-support")]
 pub mod test_support;
@@ -55,9 +56,10 @@ pub use connect::{
 pub use constants::*;
 pub use credential_value::{CredentialValue, EnvLookupError, Location, SettingError};
 pub use identity::NatsIdentity;
+pub use reconnect::ReconnectPolicy;
 pub use settings::NatsSettings;
 pub use tls::{ClientCertificate, IncompleteClientCertificate, NatsTls, TlsMisconfiguration};
 pub use token::NatsToken;
 pub use trogon_std::env::{ReadEnv, SystemEnv};
 pub use unsupported::UnsupportedVariable;
-pub use url::{ConflictingUrlCredentials, NatsUrl};
+pub use url::{ConflictingUrlCredentials, NatsUrl, NatsUrls};
