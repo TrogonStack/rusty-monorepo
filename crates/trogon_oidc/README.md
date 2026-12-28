@@ -47,24 +47,30 @@ The application still owns the session implementation, user or tenant mapping,
 and the claims it attaches to downstream requests. This crate owns the OIDC
 protocol checks shared by those callers.
 
-To restrict login to operators with a verified email, request the `email`
-scope and pass a `ClaimPolicy` to `verify_id_token_with_policy`. The issuer
-must include the group, a nonblank email and the boolean `email_verified: true`
-in the ID token.
+To restrict login to operators who used a one-time password and have a
+verified email, request the `email` scope and pass a `ClaimPolicy` to
+`verify_id_token_with_policy`.
 
 ```rust
 use trogon_oidc::{ClaimMatcher, ClaimPolicy, WellKnownClaim};
 
 let operators = ClaimMatcher::new(WellKnownClaim::Groups, "operators");
-let policy = ClaimPolicy::require(operators).require_verified_email();
+let otp = ClaimMatcher::new(WellKnownClaim::Amr, "otp");
+let policy = ClaimPolicy::default()
+    .require(operators)
+    .require(otp)
+    .require_verified_email();
 # assert!(policy.requires_verified_email());
 ```
 
-The `groups` claim must be the string `operators` or a flat array of strings
-containing that exact value. To require only a verified email, use
-`ClaimPolicy::default().require_verified_email()`.
+All rules must match the same verified ID token. Each matcher looks for an
+exact string or an entry in a flat string array. Requiring `groups=operators`
+and `groups=auditors` means the array must contain both values. The email
+check requires a nonblank `email` and the boolean `email_verified: true`.
+To require only a verified email, use `ClaimPolicy::default().require_verified_email()`.
 
-Applications can parse a setting such as `team name=Console Operators` as a
+Parse each setting, such as `team name=Console Operators`, as a `ClaimMatcher`
+and pass it to `require`. A single setting also parses directly as a
 `ClaimPolicy`. The first `=` separates the name from the value. Both must be
 nonempty and free of surrounding whitespace and control characters.
 `ClaimMatcher::new` takes both parts literally, so it also works for a name

@@ -8,17 +8,17 @@ use crate::AuthConfigError;
 /// The default policy adds no checks.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ClaimPolicy {
-    matcher: Option<ClaimMatcher>,
+    matchers: Vec<ClaimMatcher>,
     verified_email: bool,
 }
 
 impl ClaimPolicy {
-    /// Require the signed ID token to match the supplied claim rule.
-    pub fn require(matcher: ClaimMatcher) -> Self {
-        Self {
-            matcher: Some(matcher),
-            ..Self::default()
-        }
+    /// Add a rule. All rules must match the same verified ID token,
+    /// including rules that check different values of the same claim.
+    #[must_use]
+    pub fn require(mut self, matcher: ClaimMatcher) -> Self {
+        self.matchers.push(matcher);
+        self
     }
 
     /// Also require a nonblank email and the issuer's boolean verification assertion.
@@ -34,7 +34,7 @@ impl ClaimPolicy {
     }
 
     pub(super) fn accepts(&self, claims: &RawClaims) -> bool {
-        self.matcher.as_ref().is_none_or(|matcher| matcher.matches(claims))
+        self.matchers.iter().all(|matcher| matcher.matches(claims))
             && (!self.verified_email || claims.verified_email().is_some())
     }
 }
@@ -44,6 +44,6 @@ impl FromStr for ClaimPolicy {
 
     /// Parse one `NAME=VALUE` rule from configuration.
     fn from_str(input: &str) -> Result<Self, Self::Err> {
-        Ok(Self::require(input.parse()?))
+        Ok(Self::default().require(input.parse()?))
     }
 }

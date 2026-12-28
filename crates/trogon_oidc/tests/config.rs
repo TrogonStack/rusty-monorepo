@@ -7,7 +7,7 @@ use trogon_oidc::{
 #[test]
 fn claim_policy_accepts_an_existing_matcher() {
     let operators = ClaimMatcher::new(WellKnownClaim::Groups, "operators");
-    let groups = ClaimPolicy::require(operators);
+    let groups = ClaimPolicy::default().require(operators);
     assert_eq!(groups, "groups=operators".parse().expect("configured policy"));
     assert!(!groups.requires_verified_email());
     let both = groups.require_verified_email();
@@ -16,7 +16,7 @@ fn claim_policy_accepts_an_existing_matcher() {
 
     let name = ClaimType::try_new("team name").expect("custom claim");
     let team = ClaimMatcher::new(name, "team A=B");
-    let custom = ClaimPolicy::require(team);
+    let custom = ClaimPolicy::default().require(team);
     assert_eq!(custom, "team name=team A=B".parse().expect("configured policy"));
 }
 
