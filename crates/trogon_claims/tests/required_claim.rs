@@ -40,7 +40,7 @@ fn configured_rule_preserves_internal_spaces_and_splits_only_once() {
 #[test]
 fn typed_rule_matches_literal_names_and_values() {
     let name = ClaimType::try_new(" team = name ").expect("custom claim");
-    let rule = RequiredClaim::new(name, " member ".into());
+    let rule = RequiredClaim::new(name, " member ");
     for (json, matches) in [
         (r#"{" team = name ":[" member "]}"#, true),
         (r#"{"team = name":" member "}"#, false),
@@ -53,7 +53,7 @@ fn typed_rule_matches_literal_names_and_values() {
 
 #[test]
 fn an_empty_string_is_distinct_from_a_missing_or_null_claim() {
-    let rule = RequiredClaim::new(WellKnownClaim::Groups.into(), "".into());
+    let rule = RequiredClaim::new(WellKnownClaim::Groups, "");
     for (json, matches) in [(r#"{"groups":""}"#, true), (r#"{"groups":null}"#, false), ("{}", false)] {
         let claims = RawClaims::from_slice(json.as_bytes()).expect("claims");
         assert_eq!(rule.matches(&claims), matches, "{json}");

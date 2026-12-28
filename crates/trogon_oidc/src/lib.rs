@@ -26,7 +26,7 @@ use serde_json::value::RawValue;
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 use trogon_claims::ingest::jwt_payload_from_json;
-pub use trogon_claims::{ClaimType, WellKnownClaim};
+pub use trogon_claims::{ClaimType, RequiredClaim, WellKnownClaim};
 use trogon_claims::{IngestError, RawClaims};
 
 pub use crate::claim_policy::ClaimPolicy;

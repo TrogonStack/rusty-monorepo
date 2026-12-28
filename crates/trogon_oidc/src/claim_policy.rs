@@ -1,6 +1,6 @@
 use std::str::FromStr;
 
-use trogon_claims::{ClaimText, ClaimType, RawClaims, RequiredClaim};
+use trogon_claims::{RawClaims, RequiredClaim};
 
 use crate::AuthConfigError;
 
@@ -13,13 +13,8 @@ pub struct ClaimPolicy {
 }
 
 impl ClaimPolicy {
-    /// Require an exact string or membership in a flat array of strings.
-    /// Both the claim name and the expected text are literal.
-    pub fn require(name: impl Into<ClaimType>, value: impl Into<ClaimText>) -> Self {
-        Self::with_claim(RequiredClaim::new(name.into(), value.into()))
-    }
-
-    fn with_claim(claim: RequiredClaim) -> Self {
+    /// Require the signed ID token to match the supplied claim rule.
+    pub fn require(claim: RequiredClaim) -> Self {
         Self {
             claim: Some(claim),
             ..Self::default()
@@ -49,6 +44,6 @@ impl FromStr for ClaimPolicy {
 
     /// Parse one `NAME=VALUE` rule from configuration.
     fn from_str(input: &str) -> Result<Self, Self::Err> {
-        Ok(Self::with_claim(input.parse()?))
+        Ok(Self::require(input.parse()?))
     }
 }
