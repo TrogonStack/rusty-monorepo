@@ -1194,6 +1194,7 @@ pub struct ProviderMetadata {
 /// Immutable views of the same verified ID token. Only the OIDC verifier
 /// constructs this value, after checking the authorization attempt.
 pub struct VerifiedIdToken {
+    client_id: String,
     claims: IdTokenClaims,
     raw: RawClaims,
 }
@@ -1260,6 +1261,18 @@ impl Audience {
             Self::Single(value) => value == expected,
             Self::Multiple(values) => values.iter().any(|value| value == expected),
         }
+    }
+
+    fn values(&self) -> &[String] {
+        match self {
+            Self::Single(value) => std::slice::from_ref(value),
+            Self::Multiple(values) => values,
+        }
+    }
+
+    fn same_recipients(&self, other: &Self) -> bool {
+        use std::collections::BTreeSet;
+        self.values().iter().collect::<BTreeSet<_>>() == other.values().iter().collect::<BTreeSet<_>>()
     }
 
     fn has_multiple(&self) -> bool {
@@ -1538,7 +1551,15 @@ impl OidcClient {
         let response = request.form(&form).send().await.map_err(OidcError::Http)?;
         let response = successful_response(response)?;
         let bytes = bounded_body(response, MAX_TOKEN_RESPONSE_BYTES).await?;
-        serde_json::from_slice(&bytes).map_err(OidcError::TokenResponse)
+        let tokens: TokenResponse = serde_json::from_slice(&bytes).map_err(OidcError::TokenResponse)?;
+        if tokens
+            .refresh_token
+            .as_ref()
+            .is_some_and(|value| value.expose_secret().trim().is_empty())
+        {
+            return Err(OidcError::MissingRefreshToken);
+        }
+        Ok(tokens)
     }
 
     /// Verify an ID token using the provider's cached JWKS and authorization attempt.
@@ -1560,27 +1581,58 @@ impl OidcClient {
         attempt: &AuthorizationAttempt,
         policy: &ClaimPolicy,
     ) -> Result<VerifiedIdToken, OidcError> {
-        if token.is_empty()
-            || token.len() > MAX_TOKEN_BYTES
-            || attempt.client_id.trim().is_empty()
-            || attempt.nonce.is_empty()
-        {
+        self.validate_attempt_issuer(attempt)?;
+        if attempt.client_id.trim().is_empty() || attempt.nonce.is_empty() {
             return Err(OidcError::InvalidIdToken);
         }
-        self.validate_attempt_issuer(attempt)?;
-        let keys = self.jwks.current().await?;
-        let verified = match self.verify_id_token_with_jwks(token, &attempt.client_id, &attempt.nonce, keys.set()) {
-            // The provider can start signing with a new key while the cache is fresh.
-            Err(error) if may_need_newer_keys(&error, token) => {
-                let keys = self.jwks.newer_than(&keys).await?;
-                self.verify_id_token_with_jwks(token, &attempt.client_id, &attempt.nonce, keys.set())
-            }
-            result => result,
-        }?;
-        if !policy.accepts(&verified.raw) {
+        let verified = self.verify_signed_token(token, &attempt.client_id).await?;
+        if verified.claims.nonce.as_deref() != Some(&attempt.nonce) || !policy.accepts(&verified.raw) {
             return Err(OidcError::InvalidIdToken);
         }
         Ok(verified)
+    }
+
+    /// Verify an ID token returned during refresh against the original sign-in
+    /// (OpenID Connect Core §12.2). Retain the result of
+    /// [Self::verify_id_token_with_policy] for the lifetime of the grant.
+    /// The issuer may omit the nonce. If present it must match the original.
+    pub async fn verify_refreshed_id_token(
+        &self,
+        token: &str,
+        original: &VerifiedIdToken,
+        policy: &ClaimPolicy,
+    ) -> Result<VerifiedIdToken, OidcError> {
+        let initial = &original.claims;
+        if initial.issuer != self.metadata.issuer || initial.nonce.is_none() {
+            return Err(OidcError::InvalidIdToken);
+        }
+        let verified = self.verify_signed_token(token, &original.client_id).await?;
+        let claims = &verified.claims;
+        if claims.subject != initial.subject
+            || !claims.audience.same_recipients(&initial.audience)
+            || claims.azp != initial.azp
+            || (verified.raw.get_named("nonce").is_some() && claims.nonce != initial.nonce)
+            || (verified.raw.get_named("auth_time").is_some() && claims.auth_time != initial.auth_time)
+            || !policy.accepts(&verified.raw)
+        {
+            return Err(OidcError::InvalidIdToken);
+        }
+        Ok(verified)
+    }
+
+    async fn verify_signed_token(&self, token: &str, client_id: &str) -> Result<VerifiedIdToken, OidcError> {
+        if token.is_empty() || token.len() > MAX_TOKEN_BYTES {
+            return Err(OidcError::InvalidIdToken);
+        }
+        let keys = self.jwks.current().await?;
+        match self.verify_id_token_with_jwks(token, client_id, keys.set()) {
+            // The provider can start signing with a new key while the cache is fresh.
+            Err(error) if may_need_newer_keys(&error, token) => {
+                let keys = self.jwks.newer_than(&keys).await?;
+                self.verify_id_token_with_jwks(token, client_id, keys.set())
+            }
+            result => result,
+        }
     }
 
     fn validate_attempt_issuer(&self, attempt: &AuthorizationAttempt) -> Result<(), OidcError> {
@@ -1595,7 +1647,6 @@ impl OidcClient {
         &self,
         token: &str,
         client_id: &str,
-        expected_nonce: &str,
         jwks: &jsonwebtoken::jwk::JwkSet,
     ) -> Result<VerifiedIdToken, OidcError> {
         let header = decode_header(token).map_err(OidcError::IdTokenVerification)?;
@@ -1642,14 +1693,17 @@ impl OidcClient {
         validation.set_required_spec_claims(&["iss", "sub", "aud", "exp", "iat"]);
         let decoded = decode::<Box<RawValue>>(token, &key, &validation).map_err(OidcError::IdTokenVerification)?;
         let (claims, raw) = parse_id_token_claims(&decoded.claims)?;
-        if claims.nonce.as_deref() != Some(expected_nonce)
-            || !claims.audience.contains(client_id)
+        if !claims.audience.contains(client_id)
             || claims.azp.as_deref().is_some_and(|value| value != client_id)
             || (claims.audience.has_multiple() && claims.azp.as_deref() != Some(client_id))
         {
             return Err(OidcError::InvalidIdToken);
         }
-        Ok(VerifiedIdToken { claims, raw })
+        Ok(VerifiedIdToken {
+            client_id: client_id.to_owned(),
+            claims,
+            raw,
+        })
     }
 
     /// Fetch and cache the provider's JSON Web Key Set as JSON.

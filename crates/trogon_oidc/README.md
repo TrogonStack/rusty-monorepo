@@ -40,7 +40,11 @@ let tokens = oidc
     .exchange_code(&attempt, callback.state(), callback.code(), &client_authentication)
     .await?;
 let id_token = tokens.id_token.as_ref().ok_or(OidcError::InvalidIdToken)?;
-let identity = oidc.verify_id_token(id_token.expose_secret(), &attempt).await?;
+let policy = ClaimPolicy::default();
+let original = oidc
+    .verify_id_token_with_policy(id_token.expose_secret(), &attempt, &policy)
+    .await?;
+let identity = original.claims();
 ```
 
 The application still owns the session implementation, user or tenant mapping,
@@ -56,12 +60,20 @@ rotated credential.
 let renewed = oidc
     .refresh_token(&config.client_id, &refresh_token, &client_authentication)
     .await?;
+if let Some(id_token) = &renewed.id_token {
+    oidc.verify_refreshed_id_token(id_token.expose_secret(), &original, &policy)
+        .await?;
+}
 let refresh_token = renewed.refresh_token.unwrap_or(refresh_token);
 ```
 
 Save the new access token and refresh token together. The provider can omit
 the refresh token when the original remains valid. A refresh response can also
-omit the ID token. The application controls session expiry and reauthentication.
+omit the ID token. Keep the verified sign-in token as the reference for every
+renewal. A refreshed ID token can omit the nonce. If supplied, it must match
+the sign-in nonce. The verifier also checks the original issuer, subject,
+audience, authorized party and any returned authentication time. End the
+session if verification fails or the provider returns a blank replacement.
 
 To restrict login to operators who used a one-time password and have a
 verified email, request the `email` scope and pass a `ClaimPolicy` to

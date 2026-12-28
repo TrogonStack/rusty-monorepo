@@ -210,6 +210,25 @@ async fn refresh_can_omit_the_rotated_token() {
 }
 
 #[tokio::test]
+async fn refresh_rejects_a_blank_replacement_token() {
+    let provider = Provider::new().await;
+    let client = provider.client().await;
+    let id = ClientId::try_new("console").expect("client ID");
+    let original = SecretString::from("original");
+    for blank in ["", "  "] {
+        provider.reply(
+            TOKEN_PATH,
+            200,
+            &json!({"access_token":"renewed", "token_type":"Bearer", "refresh_token":blank}),
+        );
+        let result = client
+            .refresh_token(&id, &original, &ClientAuthentication::Public)
+            .await;
+        assert!(matches!(result, Err(OidcError::MissingRefreshToken)));
+    }
+}
+
+#[tokio::test]
 async fn blank_refresh_token_is_rejected_before_sending_credentials() {
     let provider = Provider::new().await;
     let client = provider.client().await;
