@@ -28,21 +28,27 @@ impl FromStr for RequiredClaim {
 
     fn from_str(input: &str) -> Result<Self, Self::Err> {
         let (name, value) = input.split_once('=').ok_or(RequiredClaimError::InvalidSyntax)?;
-        if name.chars().any(char::is_whitespace)
-            || value.is_empty()
-            || value.trim() != value
-            || input.chars().any(char::is_control)
-        {
-            return Err(RequiredClaimError::InvalidSyntax);
-        }
-        Ok(Self {
-            name: name.parse()?,
-            value: value.to_owned().into(),
-        })
+        Self::try_new(name.parse()?, value.to_owned().into())
     }
 }
 
 impl RequiredClaim {
+    /// Build the same exact match as `NAME=VALUE` from its typed parts.
+    pub fn try_new(name: ClaimType, value: ClaimText) -> Result<Self, RequiredClaimError> {
+        let text = value.as_str();
+        if name
+            .as_str()
+            .chars()
+            .any(|c| c == '=' || c.is_whitespace() || c.is_control())
+            || text.is_empty()
+            || text.trim() != text
+            || text.chars().any(char::is_control)
+        {
+            return Err(RequiredClaimError::InvalidSyntax);
+        }
+        Ok(Self { name, value })
+    }
+
     /// A mixed array fails even when one string matches. The caller must verify
     /// the credential before trusting the result.
     pub fn matches(&self, claims: &RawClaims) -> bool {

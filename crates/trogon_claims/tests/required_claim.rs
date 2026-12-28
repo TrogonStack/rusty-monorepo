@@ -1,7 +1,7 @@
 #![cfg(feature = "json")]
 #![allow(clippy::expect_used)]
 
-use trogon_claims::{RawClaims, RequiredClaim};
+use trogon_claims::{ClaimType, RawClaims, RequiredClaim, WellKnownClaim};
 
 #[test]
 fn rejects_ambiguous_or_blank_requirements() {
@@ -18,6 +18,21 @@ fn rejects_ambiguous_or_blank_requirements() {
         "groups=\u{2003}",
     ] {
         assert!(input.parse::<RequiredClaim>().is_err(), "{input:?}");
+    }
+}
+
+#[test]
+fn typed_and_parsed_rules_validate_the_same_parts() {
+    let name = ClaimType::from(WellKnownClaim::Groups);
+    let typed = RequiredClaim::try_new(name.clone(), "team A=B".into()).expect("typed rule");
+    assert_eq!(typed, "groups=team A=B".parse().expect("configured rule"));
+
+    for value in ["", " member", "member ", "m\nember", "m\0ember"] {
+        assert!(RequiredClaim::try_new(name.clone(), value.into()).is_err());
+    }
+    for invalid in ["group name", "group=name", "group\0name"] {
+        let name = ClaimType::try_new(invalid).expect("nonempty claim name");
+        assert!(RequiredClaim::try_new(name, "member".into()).is_err());
     }
 }
 

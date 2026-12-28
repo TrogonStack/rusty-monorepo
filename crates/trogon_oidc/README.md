@@ -47,15 +47,26 @@ The application still owns the session implementation, user or tenant mapping,
 and the claims it attaches to downstream requests. This crate owns the OIDC
 protocol checks shared by those callers.
 
-To require claims at login, pass a `ClaimPolicy` to `verify_id_token_with_policy`.
-Request the `email` scope when your issuer needs it. The checks apply to the
-ID token itself.
+To restrict login to operators with a verified email, request the `email`
+scope and pass a `ClaimPolicy` to `verify_id_token_with_policy`. The issuer
+must include the group, a nonblank email and the boolean `email_verified: true`
+in the ID token.
+
+```rust
+use trogon_oidc::{ClaimPolicy, WellKnownClaim};
+
+let policy = ClaimPolicy::require(WellKnownClaim::Groups, "operators")?
+    .require_verified_email();
+# assert!(policy.requires_verified_email());
+# Ok::<(), trogon_oidc::AuthConfigError>(())
+```
+
+The `groups` claim must be the string `operators` or a flat array of strings
+containing that exact value. Applications that read configuration can parse
+`groups=operators` directly as a `ClaimPolicy`. To require only a verified
+email, use `ClaimPolicy::default().require_verified_email()`.
 
 ```rust,ignore
-let policy = ClaimPolicy {
-    required_claim: Some("groups=operators".parse()?),
-    require_verified_email: true,
-};
 let verified = oidc
     .verify_id_token_with_policy(id_token.expose_secret(), &attempt, &policy)
     .await?;
