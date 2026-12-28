@@ -3,13 +3,13 @@ use std::env::VarError;
 use std::io;
 use std::path::{Path, PathBuf};
 
-mod credential_value;
 mod env_lookup;
 mod location;
+mod value;
 
-pub use credential_value::CredentialValue;
 pub use env_lookup::EnvLookupError;
 pub use location::Location;
+pub use value::CredentialValue;
 
 /// A setting that cannot be used as written.
 #[derive(Debug, thiserror::Error)]
