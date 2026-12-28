@@ -17,7 +17,7 @@ impl NatsUrl {
     /// Parses a NATS server URL, accepting the same schemes and bare addresses
     /// as async-nats' [`ServerAddr`].
     pub fn parse(raw: &str) -> Result<Self, io::Error> {
-        raw.parse::<ServerAddr>().map(Self::from)
+        Self::try_from(raw)
     }
 
     pub fn as_str(&self) -> &str {
@@ -41,6 +41,20 @@ impl fmt::Debug for NatsUrl {
 impl From<ServerAddr> for NatsUrl {
     fn from(value: ServerAddr) -> Self {
         Self(value)
+    }
+}
+
+impl AsRef<str> for NatsUrl {
+    fn as_ref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl TryFrom<&str> for NatsUrl {
+    type Error = io::Error;
+
+    fn try_from(raw: &str) -> Result<Self, Self::Error> {
+        raw.parse::<ServerAddr>().map(Self::from)
     }
 }
 

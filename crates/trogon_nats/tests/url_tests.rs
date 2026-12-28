@@ -13,3 +13,11 @@ fn nats_url_debug_redacts_userinfo() {
     assert!(debug.contains("<redacted>"));
     assert!(!debug.contains("secret"));
 }
+
+#[test]
+fn nats_url_supports_standard_conversion_traits() {
+    let url = NatsUrl::try_from("nats://host:4222").unwrap();
+
+    assert_eq!(url.as_ref(), "nats://host:4222");
+    assert_eq!("nats://host:4222".parse::<NatsUrl>().unwrap(), url);
+}
