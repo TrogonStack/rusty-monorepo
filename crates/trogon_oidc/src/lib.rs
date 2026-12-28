@@ -1,5 +1,6 @@
 #![doc = include_str!("../README.md")]
 
+mod claim_policy;
 mod client_authentication;
 mod constants;
 mod jwks;
@@ -25,9 +26,10 @@ use serde_json::value::RawValue;
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 use trogon_claims::ingest::jwt_payload_from_json;
-pub use trogon_claims::RequiredClaim;
+pub use trogon_claims::{ClaimMatcher, ClaimType, WellKnownClaim};
 use trogon_claims::{IngestError, RawClaims};
 
+pub use crate::claim_policy::ClaimPolicy;
 pub use crate::client_authentication::{ClientAuthentication, ClientSecret};
 use crate::constants::{MAX_DISCOVERY_BYTES, MAX_TOKEN_BYTES, MAX_TOKEN_RESPONSE_BYTES, REQUEST_TIMEOUT};
 use crate::jwks::JwksSource;
@@ -167,6 +169,9 @@ pub enum AuthConfigError {
     /// The OAuth client identifier is empty.
     #[error("OIDC client identifier is invalid")]
     InvalidClientId,
+    /// An ID-token claim rule has an invalid name or value.
+    #[error(transparent)]
+    InvalidClaim(#[from] trogon_claims::ClaimMatcherError),
     /// Direct OIDC scopes must be non-empty and include `openid`.
     #[error("direct OIDC scopes are invalid")]
     InvalidScopes,
@@ -1186,15 +1191,6 @@ pub struct ProviderMetadata {
     pub token_endpoint_auth_methods_supported: Vec<String>,
 }
 
-/// Optional checks on the signed ID token, in addition to OIDC verification.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ClaimPolicy {
-    /// Require exact text or membership in a flat string array.
-    pub required_claim: Option<RequiredClaim>,
-    /// Require a nonblank email and the issuer's boolean verification assertion.
-    pub require_verified_email: bool,
-}
-
 /// Immutable views of the same verified ID token. Only the OIDC verifier
 /// constructs this value, after checking the authorization attempt.
 pub struct VerifiedIdToken {
@@ -1551,12 +1547,7 @@ impl OidcClient {
             }
             result => result,
         }?;
-        if policy
-            .required_claim
-            .as_ref()
-            .is_some_and(|claim| !claim.matches(&verified.raw))
-            || (policy.require_verified_email && verified.raw.verified_email().is_none())
-        {
+        if !policy.accepts(&verified.raw) {
             return Err(OidcError::InvalidIdToken);
         }
         Ok(verified)

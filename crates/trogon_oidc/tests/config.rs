@@ -1,8 +1,39 @@
 use reqwest::Url;
 use trogon_oidc::{
-    AuthConfig, AuthConfigError, BrowserAuth, ClientId, DirectOidcConfig, Issuer, JwtConfig, RedirectUri, ScopeSet,
-    TokenHeader,
+    AuthConfig, AuthConfigError, BrowserAuth, ClaimMatcher, ClaimPolicy, ClaimType, ClientId, DirectOidcConfig, Issuer,
+    JwtConfig, RedirectUri, ScopeSet, TokenHeader, WellKnownClaim,
 };
+
+#[test]
+fn claim_policy_accepts_an_existing_matcher() {
+    let operators = ClaimMatcher::new(WellKnownClaim::Groups, "operators");
+    let groups = ClaimPolicy::default().require(operators);
+    assert_eq!(groups, "groups=operators".parse().expect("configured policy"));
+    assert!(!groups.requires_verified_email());
+    let both = groups.require_verified_email();
+    assert!(both.requires_verified_email());
+    assert_ne!(both, ClaimPolicy::default().require_verified_email());
+
+    let name = ClaimType::try_new("team name").expect("custom claim");
+    let team = ClaimMatcher::new(name, "team A=B");
+    let custom = ClaimPolicy::default().require(team);
+    assert_eq!(custom, "team name=team A=B".parse().expect("configured policy"));
+}
+
+#[test]
+fn invalid_claim_rules_never_fall_back_to_the_default_policy() {
+    for input in [
+        "",
+        "groups",
+        "=operators",
+        "groups=",
+        "groups =operators",
+        "groups= operators",
+        "groups=operators ",
+    ] {
+        assert!(input.parse::<ClaimPolicy>().is_err(), "{input:?}");
+    }
+}
 
 #[test]
 fn each_sign_in_method_constructs_with_validated_value_objects() {

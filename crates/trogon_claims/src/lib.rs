@@ -233,6 +233,8 @@ mod check_request;
 mod civil;
 mod claim;
 mod claim_lookup_error;
+#[cfg(feature = "json")]
+mod claim_matcher;
 mod claim_property_key;
 mod claim_set;
 mod claim_text;
@@ -306,8 +308,6 @@ mod relation_name;
 pub mod request;
 #[cfg(feature = "request")]
 mod request_extensions;
-#[cfg(feature = "json")]
-mod required_claim;
 mod role_claim_type;
 mod role_name;
 mod scope;
@@ -369,6 +369,8 @@ pub use check_outcome::{CheckOutcome, LookupOutcome};
 pub use check_request::CheckRequest;
 pub use claim::{Claim, ClaimBuilder};
 pub use claim_lookup_error::ClaimLookupError;
+#[cfg(feature = "json")]
+pub use claim_matcher::{ClaimMatcher, ClaimMatcherError};
 pub use claim_property_key::ClaimPropertyKey;
 pub use claim_set::{ClaimSet, HasRoles};
 #[cfg(feature = "spicedb")]
@@ -424,8 +426,6 @@ pub use refinement::{
 };
 #[cfg(feature = "spicedb")]
 pub use relation_name::RelationName;
-#[cfg(feature = "json")]
-pub use required_claim::{RequiredClaim, RequiredClaimError};
 pub use role_claim_type::RoleClaimType;
 pub use role_name::RoleName;
 pub use scope::{ScopeName, ScopeNameError, ScopeSet};
