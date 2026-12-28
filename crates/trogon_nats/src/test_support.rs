@@ -139,7 +139,16 @@ impl NatsTestServer {
         match Self::shared() {
             Ok(server) => Some(server),
             Err(StartError::NoBackend) if skip_requested() => {
-                eprintln!("skipping NATS integration tests: no backend is available ({SKIP_ENV}=1)");
+                #[cfg_attr(
+                    dylint_lib = "trogon_dylint_lints",
+                    allow(
+                        debug_remnants,
+                        reason = "The skip notice must remain visible when no tracing subscriber is installed."
+                    )
+                )]
+                {
+                    eprintln!("skipping NATS integration tests: no backend is available ({SKIP_ENV}=1)");
+                }
                 tracing::warn!(skip_env = SKIP_ENV, "skipping: no NATS backend is available");
                 None
             }

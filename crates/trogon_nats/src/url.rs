@@ -121,7 +121,8 @@ fn hex(digit: u8) -> Option<u8> {
 pub(crate) fn strip_userinfo(servers: Vec<String>) -> (Vec<String>, Result<Option<String>, ConflictingUrlCredentials>) {
     let split: Vec<(String, Option<&str>)> = servers.iter().map(|server| split_userinfo(server)).collect();
     let mut seen: Vec<(String, &str)> = Vec::new();
-    for userinfo in split.iter().filter_map(|(_, userinfo)| *userinfo) {
+    let userinfos = split.iter().filter_map(|(_, userinfo)| *userinfo);
+    for userinfo in userinfos {
         let decoded = decode_userinfo(userinfo);
         if !seen.iter().any(|(known, _)| known == &decoded) {
             seen.push((decoded, userinfo));

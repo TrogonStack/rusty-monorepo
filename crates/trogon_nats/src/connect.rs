@@ -15,7 +15,9 @@ use tracing::{info, instrument, warn};
 use trogon_std::env::{ReadEnv, SystemEnv};
 
 #[cfg(any(feature = "aws-lc-rs", feature = "ring"))]
-use rustls::pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer};
+use rustls::pki_types::pem::PemObject;
+#[cfg(any(feature = "aws-lc-rs", feature = "ring"))]
+use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 
 mod signed;
 
