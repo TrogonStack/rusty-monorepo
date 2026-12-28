@@ -24,6 +24,12 @@ use opentelemetry::Context;
 #[cfg(feature = "tracing-opentelemetry")]
 use tracing_opentelemetry::OpenTelemetrySpanExt;
 
+mod extractor;
+mod injector;
+
+pub use extractor::HeaderExtractor;
+pub use injector::HeaderInjector;
+
 /// Writes the propagator's headers for `cx` into `headers`, replacing any value already there.
 pub fn inject(headers: &mut HeaderMap, cx: &Context) {
     opentelemetry::global::get_text_map_propagator(|propagator| {
@@ -57,57 +63,6 @@ pub fn inject_current(headers: &mut HeaderMap) {
 #[cfg(feature = "tracing-opentelemetry")]
 pub fn inject_current(headers: &mut HeaderMap) {
     inject(headers, &tracing::Span::current().context());
-}
-
-/// Adapts a mutable [`HeaderMap`] to the [`Injector`] a propagator writes to.
-pub struct HeaderInjector<'a>(pub &'a mut HeaderMap);
-
-impl Injector for HeaderInjector<'_> {
-    fn set(&mut self, key: &str, value: String) {
-        let mut retained = HeaderMap::new();
-        for (name, values) in self.0.iter() {
-            if !name_matches(name, key) {
-                for value in values {
-                    retained.append(name.clone(), value.as_str());
-                }
-            }
-        }
-        *self.0 = retained;
-        let Some(name) = HeaderName::try_from(key).ok() else {
-            return;
-        };
-        self.0.insert(name, value.as_str());
-    }
-}
-
-/// Adapts a [`HeaderMap`] to the [`Extractor`] a propagator reads from.
-pub struct HeaderExtractor<'a>(pub &'a HeaderMap);
-
-impl Extractor for HeaderExtractor<'_> {
-    fn get(&self, key: &str) -> Option<&str> {
-        if let Some(value) = self.0.get(key) {
-            return Some(value.as_str());
-        }
-        self.0
-            .iter()
-            .find(|(name, values)| name_matches(name, key) && !values.is_empty())
-            .and_then(|(_, values)| values.first())
-            .map(|value| value.as_str())
-    }
-
-    fn keys(&self) -> Vec<&str> {
-        self.0.iter().map(|(name, _)| AsRef::<str>::as_ref(name)).collect()
-    }
-
-    fn get_all(&self, key: &str) -> Option<Vec<&str>> {
-        let values: Vec<&str> = self
-            .0
-            .iter()
-            .filter(|(name, _)| name_matches(name, key))
-            .flat_map(|(_, values)| values.iter().map(|value| value.as_str()))
-            .collect();
-        (!values.is_empty()).then_some(values)
-    }
 }
 
 fn name_matches(name: &HeaderName, key: &str) -> bool {
