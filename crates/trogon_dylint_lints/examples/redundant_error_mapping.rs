@@ -293,4 +293,72 @@ fn optional_from() -> Result<(), OptionalError> {
     Ok(())
 }
 
+// `?` already makes this `From` call: fires.
+fn repeated_path() -> Result<(), LoadError> {
+    owned().map_err(LoadError::from)?;
+    owned().map_err(<LoadError as From<FromUtf8Error>>::from)?;
+    Ok(())
+}
+
+fn repeated_into() -> Result<(), LoadError> {
+    owned().map_err(Into::<LoadError>::into)?;
+    Ok(())
+}
+
+fn repeated_closure() -> Result<(), LoadError> {
+    owned().map_err(|error| LoadError::from(error))?;
+    owned().map_err(|error| -> LoadError { error.into() })?;
+    owned().map_err(|error| Into::<LoadError>::into(error))?;
+    Ok(())
+}
+
+// The source already is the target type: fires.
+fn identity() -> Result<(), io::Error> {
+    read().map_err(io::Error::from)?;
+    Ok(())
+}
+
+// Neither a local enum nor thiserror is needed: fires.
+fn repeated_boxing() -> Result<(), Box<dyn std::error::Error>> {
+    read().map_err(Box::<dyn std::error::Error>::from)?;
+    Ok(())
+}
+
+// `?` boxes after the mapping, so there are two conversions: no warning.
+fn two_hops() -> Result<(), Box<LoadError>> {
+    owned().map_err(LoadError::from)?;
+    Ok(())
+}
+
+// The mapper converts into another type than `?` does: no warning.
+fn other_type() -> Result<(), OuterError> {
+    owned().map_err(LoadError::from)?;
+    Ok(())
+}
+
+struct Message;
+
+impl From<&str> for Message {
+    fn from(_: &str) -> Self {
+        Self
+    }
+}
+
+impl From<&String> for Message {
+    fn from(_: &String) -> Self {
+        Self
+    }
+}
+
+// The closure coerces to reach another `From` impl than `?` would: no warning.
+fn coerced(text: &String) -> Result<(), Message> {
+    Err(text).map_err(|error| <Message as From<&str>>::from(error))?;
+    Ok(())
+}
+
+// No `?`: no warning.
+fn repeated_tail() -> Result<(), LoadError> {
+    owned().map_err(LoadError::from)
+}
+
 fn main() {}

@@ -30,15 +30,29 @@ pub(crate) fn check_expr<'tcx>(cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
     let Some(target) = propagated_into(cx, arms) else {
         return;
     };
-    let Some(variant_id) = wrapped_variant(cx, mapper) else {
-        return;
-    };
-
     // Generic arguments count: `?` may convert `E<A>` into `E<B>` through a
     // hand written `From` that picks another variant.
     if result_error(cx, cx.typeck_results().expr_ty(operand)) != Some(target) {
         return;
     }
+    let span = operand.span.with_lo(receiver.span.hi());
+
+    if repeats_conversion(cx, mapper, source, target) {
+        span_lint_and_then(
+            cx,
+            REDUNDANT_ERROR_MAPPING,
+            span,
+            "`map_err` repeats the `From` conversion that `?` already makes",
+            |diag| {
+                diag.help("drop the `map_err` and keep the `?`");
+            },
+        );
+        return;
+    }
+
+    let Some(variant_id) = wrapped_variant(cx, mapper) else {
+        return;
+    };
     let ty::Adt(adt, args) = target.kind() else {
         return;
     };
@@ -89,7 +103,7 @@ pub(crate) fn check_expr<'tcx>(cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
     span_lint_and_then(
         cx,
         REDUNDANT_ERROR_MAPPING,
-        operand.span.with_lo(receiver.span.hi()),
+        span,
         format!("`map_err` only wraps the error into `{name}`, which `?` can do on its own"),
         |diag| {
             if derived {
@@ -131,31 +145,107 @@ fn peel_drop_temps<'tcx>(mut expr: &'tcx Expr<'tcx>) -> &'tcx Expr<'tcx> {
     expr
 }
 
-/// The variant `mapper` builds out of its argument and nothing else.
-fn wrapped_variant<'tcx>(cx: &LateContext<'tcx>, mapper: &'tcx Expr<'tcx>) -> Option<DefId> {
+/// Whether `mapper` is the `From::from` call `?` makes from `source` into
+/// `target`, spelled as `from` or `into`.
+fn repeats_conversion<'tcx>(
+    cx: &LateContext<'tcx>,
+    mapper: &'tcx Expr<'tcx>,
+    source: Ty<'tcx>,
+    target: Ty<'tcx>,
+) -> bool {
     match mapper.kind {
-        ExprKind::Path(qpath) => tuple_variant(cx, &qpath, mapper.hir_id),
-        ExprKind::Closure(closure) => {
-            let body = cx.tcx.hir_body(closure.body);
-            let [param] = body.params else {
-                return None;
+        ExprKind::Path(qpath) => converts_between(cx, &qpath, mapper.hir_id, source, target),
+        ExprKind::Closure(_) => {
+            let Some((parameter, body)) = closure_body(cx, mapper) else {
+                return false;
             };
-            let PatKind::Binding(BindingMode::NONE, parameter, _, None) = param.pat.kind else {
-                return None;
-            };
-            wrapping_expression(cx, body.value, parameter)
+
+            match body.kind {
+                ExprKind::Call(callee, [argument]) if is_parameter(cx, argument, parameter) => {
+                    let ExprKind::Path(qpath) = callee.kind else {
+                        return false;
+                    };
+                    converts_between(cx, &qpath, callee.hir_id, source, target)
+                }
+                ExprKind::MethodCall(_, argument, [], _) if is_parameter(cx, argument, parameter) => cx
+                    .typeck_results()
+                    .type_dependent_def_id(body.hir_id)
+                    .is_some_and(|method| is_conversion(cx, method, body.hir_id, source, target)),
+                _ => false,
+            }
         }
-        _ => None,
+        _ => false,
     }
 }
 
-fn wrapping_expression<'tcx>(cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>, parameter: HirId) -> Option<DefId> {
-    if expr.span.from_expansion() {
+fn converts_between<'tcx>(
+    cx: &LateContext<'tcx>,
+    qpath: &QPath<'_>,
+    hir_id: HirId,
+    source: Ty<'tcx>,
+    target: Ty<'tcx>,
+) -> bool {
+    matches!(
+        cx.qpath_res(qpath, hir_id),
+        Res::Def(DefKind::AssocFn, method) if is_conversion(cx, method, hir_id, source, target)
+    )
+}
+
+/// The trait arguments are compared, not the argument expression's type, so a
+/// call that reaches another `From` impl through a coercion does not count.
+fn is_conversion<'tcx>(
+    cx: &LateContext<'tcx>,
+    method: DefId,
+    hir_id: HirId,
+    source: Ty<'tcx>,
+    target: Ty<'tcx>,
+) -> bool {
+    let Some(trait_id) = cx.tcx.trait_of_assoc(method) else {
+        return false;
+    };
+    let (self_ty, parameter) = if cx.tcx.is_diagnostic_item(sym::From, trait_id) {
+        (target, source)
+    } else if cx.tcx.is_diagnostic_item(sym::Into, trait_id) {
+        (source, target)
+    } else {
+        return false;
+    };
+    let args = cx.typeck_results().node_args(hir_id);
+
+    args.type_at(0) == self_ty && args.type_at(1) == parameter
+}
+
+/// The parameter and body of a closure that takes its one argument by value.
+fn closure_body<'tcx>(cx: &LateContext<'tcx>, mapper: &'tcx Expr<'tcx>) -> Option<(HirId, &'tcx Expr<'tcx>)> {
+    let ExprKind::Closure(closure) = mapper.kind else {
         return None;
+    };
+    let body = cx.tcx.hir_body(closure.body);
+    let [param] = body.params else {
+        return None;
+    };
+    let PatKind::Binding(BindingMode::NONE, parameter, _, None) = param.pat.kind else {
+        return None;
+    };
+
+    let mut value = body.value;
+    while let ExprKind::Block(block, _) = value.kind
+        && block.stmts.is_empty()
+    {
+        value = block.expr?;
     }
 
-    match expr.kind {
-        ExprKind::Block(block, _) if block.stmts.is_empty() => wrapping_expression(cx, block.expr?, parameter),
+    (!value.span.from_expansion()).then_some((parameter, value))
+}
+
+/// The variant `mapper` builds out of its argument and nothing else.
+fn wrapped_variant<'tcx>(cx: &LateContext<'tcx>, mapper: &'tcx Expr<'tcx>) -> Option<DefId> {
+    if let ExprKind::Path(qpath) = mapper.kind {
+        return tuple_variant(cx, &qpath, mapper.hir_id);
+    }
+    let (parameter, body) = closure_body(cx, mapper)?;
+
+    match body.kind {
         ExprKind::Call(callee, [argument]) if is_parameter(cx, argument, parameter) => {
             let ExprKind::Path(qpath) = callee.kind else {
                 return None;
@@ -163,7 +253,7 @@ fn wrapping_expression<'tcx>(cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>, par
             tuple_variant(cx, &qpath, callee.hir_id)
         }
         ExprKind::Struct(qpath, [field], StructTailExpr::None) if is_parameter(cx, field.expr, parameter) => {
-            match cx.qpath_res(qpath, expr.hir_id) {
+            match cx.qpath_res(qpath, body.hir_id) {
                 Res::Def(DefKind::Variant, variant) => Some(variant),
                 _ => None,
             }

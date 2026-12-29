@@ -949,8 +949,16 @@ rustc_session::declare_lint! {
 rustc_session::declare_lint! {
     /// ### What it does
     ///
-    /// Detects `.map_err(..)?` whose mapper only wraps the error in a variant of
-    /// the enum `?` converts into: `.map_err(Error::Variant)?`,
+    /// Detects `.map_err(..)?` that `?` can do on its own.
+    ///
+    /// The first case is a mapper that repeats the `From` conversion `?` makes:
+    /// `.map_err(Error::from)?`, `.map_err(Into::into)?`,
+    /// `.map_err(|e| Error::from(e))?`, or `.map_err(|e| e.into())?`, when the
+    /// mapper's result type is exactly the type `?` converts into. It applies to
+    /// any type, since dropping the `map_err` does not change behavior.
+    ///
+    /// The second is a mapper that only wraps the error in a variant of the enum
+    /// `?` converts into: `.map_err(Error::Variant)?`,
     /// `.map_err(|e| Error::Variant(e))?`, or
     /// `.map_err(|source| Error::Variant { source })?`. It fires when the enum is
     /// local and derives `thiserror::Error`, the variant has exactly one field of the
@@ -965,13 +973,16 @@ rustc_session::declare_lint! {
     ///
     /// ### Out of scope
     ///
-    /// A source type that another variant also holds, in any field and possibly
+    /// A `map_err` without `?` is left alone, as is macro code. So is a two step
+    /// conversion, such as mapping into an error that `?` then boxes.
+    ///
+    /// For the variant case, a source type that another variant also holds, in any field and possibly
     /// inside an `Option`, is ambiguous: `map_err` picks the meaning. Variants
     /// with more fields, mappers that add context or convert the error, enums
     /// with type or const parameters, enums from other crates, enums whose
     /// `Error` impl is not derived by thiserror, enums with a hand written `From`
-    /// for the source type, a `?` that converts into other generic arguments, and
-    /// `map_err` without `?` are left alone, as is macro code.
+    /// for the source type, and a `?` that converts into other generic arguments
+    /// are left alone.
     ///
     /// ### Example
     ///
@@ -998,7 +1009,7 @@ rustc_session::declare_lint! {
     /// ```
     pub REDUNDANT_ERROR_MAPPING,
     Warn,
-    "derive `From` with `#[from]` instead of mapping an unambiguous error by hand",
+    "let `?` convert an error instead of mapping it by hand",
 }
 
 rustc_session::declare_lint! {
