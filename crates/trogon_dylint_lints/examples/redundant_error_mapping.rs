@@ -159,7 +159,7 @@ enum OuterError {
 }
 
 fn other_target() -> Result<(), OuterError> {
-    Err(LoadError::Io(io::Error::other("x")))?;
+    read().map_err(LoadError::Io)?;
     Ok(())
 }
 
