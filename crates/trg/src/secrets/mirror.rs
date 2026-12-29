@@ -717,7 +717,7 @@ pub enum MirrorError {
     TransitNeedsOpenbao { backend: String, kind: &'static str },
 
     #[error("the Transit key's public key could not be read: {0}")]
-    TransitKey(#[source] TransitKeyError),
+    TransitKey(#[from] TransitKeyError),
 
     #[error(
         "the Transit key holds a `{held}` key but the source is `{wanted}`, and a Transit key cannot change type; mirror into a new `transit_key` or delete this one"
@@ -734,7 +734,7 @@ pub enum MirrorError {
     },
 
     #[error("the key could not be wrapped for Transit: {0}")]
-    Wrap(#[source] WrapError),
+    Wrap(#[from] WrapError),
 }
 
 fn exposure(exportable: bool, allow_plaintext_backup: bool) -> &'static str {

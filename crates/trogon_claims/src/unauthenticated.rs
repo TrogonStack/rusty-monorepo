@@ -36,7 +36,7 @@ pub enum UnauthenticatedError {
         error: BindingError,
     },
     #[error("the principal does not satisfy the required refinement")]
-    Forbidden(#[source] RefinementError),
+    Forbidden(#[from] RefinementError),
 }
 
 impl UnauthenticatedError {

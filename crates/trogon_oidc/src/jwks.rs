@@ -108,7 +108,7 @@ impl JwksSource {
 
     async fn fetch(&self, on_demand: bool) -> Result<JwksSnapshot, OidcError> {
         let requested_at = Instant::now();
-        let response = self.http.get(&self.uri).send().await.map_err(OidcError::Http)?;
+        let response = self.http.get(&self.uri).send().await?;
         let response = successful_response(response)?;
         let bytes = bounded_body(response, MAX_JWKS_BYTES).await?;
         let document: Value = serde_json::from_slice(&bytes).map_err(OidcError::Jwks)?;

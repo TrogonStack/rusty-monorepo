@@ -44,7 +44,7 @@ fn actor(raw: &RawJson, depth: usize) -> Result<(), ClaimValueError> {
     if raw.kind() != RawKind::Object {
         return Err(ClaimValueError::WrongType { expected: "object" });
     }
-    let claims = RawClaims::from_object(raw).map_err(ClaimValueError::Nested)?;
+    let claims = RawClaims::from_object(raw)?;
     identity_members(&claims).map_err(|(_, error)| error)?;
     for name in [WellKnownClaim::Act, WellKnownClaim::MayAct] {
         if let Some(nested) = claims.get_named(name.as_str()) {
