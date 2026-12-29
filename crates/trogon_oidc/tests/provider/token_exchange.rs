@@ -1,8 +1,8 @@
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
-use secrecy::ExposeSecret;
+use secrecy::{ExposeSecret, SecretString};
 use serde_json::json;
-use trogon_oidc::{AuthorizationAttempt, ClientAuthentication, ClientSecret, OidcError};
+use trogon_oidc::{AuthorizationAttempt, ClientAuthentication, ClientId, ClientSecret, OidcError};
 
 use crate::support::{attempt, Provider, Request};
 
@@ -142,4 +142,131 @@ async fn attempt_from_another_provider_is_rejected_before_credentials_are_sent()
         client.verify_id_token("token", &attempt).await,
         Err(OidcError::AttemptIssuerMismatch)
     ));
+}
+
+#[tokio::test]
+async fn refresh_uses_the_registered_client_authentication_and_accepts_rotation() {
+    let provider = Provider::new().await;
+    let client = provider.client().await;
+    let id = ClientId::try_new("console").expect("client ID");
+    let original = SecretString::from("opaque+/=&");
+    provider.reply(
+        TOKEN_PATH,
+        200,
+        &json!({
+            "access_token": "renewed", "token_type": "Bearer", "expires_in": 300,
+            "refresh_token": "rotated"
+        }),
+    );
+    for authentication in [
+        ClientAuthentication::Public,
+        ClientAuthentication::ClientSecretBasic(secret()),
+        ClientAuthentication::ClientSecretPost(secret()),
+    ] {
+        let tokens = client
+            .refresh_token(&id, &original, &authentication)
+            .await
+            .expect("refresh");
+        assert!(tokens.access_token.expose_secret() == "renewed");
+        assert!(tokens.refresh_token.expect("rotated token").expose_secret() == "rotated");
+        assert_eq!(tokens.expires_in, Some(300));
+        assert!(tokens.id_token.is_none());
+        let request = provider.requests(TOKEN_PATH).pop().expect("token request");
+        let grant = "grant_type=refresh_token&refresh_token=opaque%2B%2F%3D%26";
+        match authentication {
+            ClientAuthentication::Public => {
+                assert!(request.authorization.is_none());
+                assert!(request.body == format!("{grant}&client_id=console"));
+            }
+            ClientAuthentication::ClientSecretBasic(_) => {
+                let expected = STANDARD.encode("console:s3cret%3A%2F%2B+value");
+                assert!(request.authorization == Some(format!("Basic {expected}")));
+                assert!(request.body == grant);
+            }
+            ClientAuthentication::ClientSecretPost(_) => {
+                assert!(request.authorization.is_none());
+                assert!(request.body == format!("{grant}&client_id=console&client_secret=s3cret%3A%2F%2B+value"));
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn refresh_can_omit_the_rotated_token() {
+    let provider = Provider::new().await;
+    provider.reply(
+        TOKEN_PATH,
+        200,
+        &json!({"access_token":"renewed", "token_type":"Bearer"}),
+    );
+    let client = provider.client().await;
+    let id = ClientId::try_new("console").expect("client ID");
+    let original = SecretString::from("original");
+    let tokens = client
+        .refresh_token(&id, &original, &ClientAuthentication::Public)
+        .await
+        .expect("refresh");
+    assert!(tokens.refresh_token.is_none());
+}
+
+#[tokio::test]
+async fn refresh_rejects_a_blank_replacement_token() {
+    let provider = Provider::new().await;
+    let client = provider.client().await;
+    let id = ClientId::try_new("console").expect("client ID");
+    let original = SecretString::from("original");
+    for blank in ["", "  "] {
+        provider.reply(
+            TOKEN_PATH,
+            200,
+            &json!({"access_token":"renewed", "token_type":"Bearer", "refresh_token":blank}),
+        );
+        let result = client
+            .refresh_token(&id, &original, &ClientAuthentication::Public)
+            .await;
+        assert!(matches!(result, Err(OidcError::MissingRefreshToken)));
+    }
+}
+
+#[tokio::test]
+async fn blank_refresh_token_is_rejected_before_sending_credentials() {
+    let provider = Provider::new().await;
+    let client = provider.client().await;
+    let id = ClientId::try_new("console").expect("client ID");
+    for blank in ["", "  "] {
+        let result = client
+            .refresh_token(
+                &id,
+                &SecretString::from(blank),
+                &ClientAuthentication::ClientSecretBasic(secret()),
+            )
+            .await;
+        assert!(matches!(result, Err(OidcError::MissingRefreshToken)));
+    }
+    assert!(provider.requests(TOKEN_PATH).is_empty());
+}
+
+#[tokio::test]
+async fn refresh_rejects_failed_malformed_and_oversized_responses() {
+    let provider = Provider::new().await;
+    let client = provider.client().await;
+    let id = ClientId::try_new("console").expect("client ID");
+    let original = SecretString::from("original");
+    let refresh = || client.refresh_token(&id, &original, &ClientAuthentication::Public);
+    provider.reply(
+        TOKEN_PATH,
+        400,
+        &json!({"error":"invalid_grant", "error_description":"private"}),
+    );
+    let error = refresh().await.expect_err("rejected grant");
+    assert!(matches!(error, OidcError::HttpStatus(reqwest::StatusCode::BAD_REQUEST)));
+    assert!(!format!("{error:?}").contains("private"));
+    provider.reply(TOKEN_PATH, 200, &json!({"token_type":"Bearer"}));
+    assert!(matches!(refresh().await, Err(OidcError::TokenResponse(_))));
+    provider.reply(
+        TOKEN_PATH,
+        200,
+        &json!({"access_token":"a".repeat(1024 * 1024), "token_type":"Bearer"}),
+    );
+    assert!(matches!(refresh().await, Err(OidcError::ResponseTooLarge)));
 }
