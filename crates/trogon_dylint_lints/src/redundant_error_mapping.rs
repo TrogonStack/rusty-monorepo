@@ -1,0 +1,224 @@
+use clippy_utils::diagnostics::span_lint_and_then;
+use clippy_utils::res::MaybeDef;
+use clippy_utils::sym;
+use clippy_utils::ty::implements_trait;
+use rustc_hir::def::{CtorKind, CtorOf, DefKind, Res};
+use rustc_hir::def_id::DefId;
+use rustc_hir::{Arm, BindingMode, Expr, ExprKind, HirId, MatchSource, PatKind, QPath, StructTailExpr};
+use rustc_lint::LateContext;
+use rustc_middle::ty::{self, Ty, TypeVisitableExt};
+
+use crate::REDUNDANT_ERROR_MAPPING;
+
+pub(crate) fn check_expr<'tcx>(cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
+    let ExprKind::Match(scrutinee, arms, MatchSource::TryDesugar(_)) = expr.kind else {
+        return;
+    };
+    let ExprKind::Call(_, [operand]) = scrutinee.kind else {
+        return;
+    };
+    let ExprKind::MethodCall(segment, receiver, [mapper], _) = operand.kind else {
+        return;
+    };
+    if segment.ident.name.as_str() != "map_err" || operand.span.from_expansion() || mapper.span.from_expansion() {
+        return;
+    }
+
+    let Some(source) = result_error(cx, cx.typeck_results().expr_ty_adjusted(receiver)) else {
+        return;
+    };
+    let Some(target) = propagated_into(cx, arms) else {
+        return;
+    };
+    let Some(variant_id) = wrapped_variant(cx, mapper) else {
+        return;
+    };
+
+    let ty::Adt(adt, args) = target.kind() else {
+        return;
+    };
+    let enum_id = cx.tcx.parent(variant_id);
+    if adt.did() != enum_id || !enum_id.is_local() || !is_error(cx, target) {
+        return;
+    }
+
+    let variant = adt.variant_with_id(variant_id);
+    if cx.tcx.def_span(variant_id).from_expansion() {
+        return;
+    }
+    let mut fields = variant.fields.iter();
+    let (Some(field), None) = (fields.next(), fields.next()) else {
+        return;
+    };
+    // `From<T>` for an enum generic over `T` overlaps core's `From<T> for T`.
+    if cx.tcx.type_of(field.did).instantiate_identity().has_param() {
+        return;
+    }
+    let field_ty = normalize(cx, field.ty(cx.tcx, args));
+    if field_ty != normalize(cx, source) || !can_be_source(cx, field_ty) {
+        return;
+    }
+
+    let ambiguous = adt
+        .variants()
+        .iter()
+        .filter(|other| other.def_id != variant_id)
+        .flat_map(|other| &other.fields)
+        .any(|candidate| normalize(cx, candidate.ty(cx.tcx, args)) == field_ty);
+    if ambiguous {
+        return;
+    }
+
+    // A hand written `From` impl may convert differently, and `#[from]` would
+    // conflict with it.
+    let converts = cx
+        .tcx
+        .get_diagnostic_item(sym::From)
+        .is_some_and(|from| implements_trait(cx, target, from, &[field_ty.into()]));
+    let derived = converts && has_derived_from(cx, target, field_ty);
+    if converts && !derived {
+        return;
+    }
+
+    let name = format!("{}::{}", cx.tcx.item_name(enum_id), variant.name);
+    span_lint_and_then(
+        cx,
+        REDUNDANT_ERROR_MAPPING,
+        operand.span.with_lo(receiver.span.hi()),
+        format!("`map_err` only wraps the error into `{name}`, which `?` can do on its own"),
+        |diag| {
+            if derived {
+                diag.help(format!("`{name}` already has `#[from]`, so drop the `map_err`"));
+            } else {
+                diag.help(format!("add `#[from]` to the field of `{name}` and drop the `map_err`"));
+            }
+        },
+    );
+}
+
+fn result_error<'tcx>(cx: &LateContext<'tcx>, ty: Ty<'tcx>) -> Option<Ty<'tcx>> {
+    if !ty.is_diag_item(cx, sym::Result) {
+        return None;
+    }
+    let ty::Adt(_, args) = ty.kind() else {
+        return None;
+    };
+
+    Some(args.type_at(1))
+}
+
+/// The error type `?` converts into. It is read from the `from_residual` call
+/// of the desugaring, so closures and async blocks resolve to their own return
+/// type rather than the enclosing function's.
+fn propagated_into<'tcx>(cx: &LateContext<'tcx>, arms: &'tcx [Arm<'tcx>]) -> Option<Ty<'tcx>> {
+    let converted = arms.iter().find_map(|arm| match peel_drop_temps(arm.body).kind {
+        ExprKind::Ret(Some(value)) | ExprKind::Break(_, Some(value)) => Some(value),
+        _ => None,
+    })?;
+
+    result_error(cx, cx.typeck_results().expr_ty(converted))
+}
+
+fn peel_drop_temps<'tcx>(mut expr: &'tcx Expr<'tcx>) -> &'tcx Expr<'tcx> {
+    while let ExprKind::DropTemps(inner) = expr.kind {
+        expr = inner;
+    }
+    expr
+}
+
+/// The variant `mapper` builds out of its argument and nothing else.
+fn wrapped_variant<'tcx>(cx: &LateContext<'tcx>, mapper: &'tcx Expr<'tcx>) -> Option<DefId> {
+    match mapper.kind {
+        ExprKind::Path(qpath) => tuple_variant(cx, &qpath, mapper.hir_id),
+        ExprKind::Closure(closure) => {
+            let body = cx.tcx.hir_body(closure.body);
+            let [param] = body.params else {
+                return None;
+            };
+            let PatKind::Binding(BindingMode::NONE, parameter, _, None) = param.pat.kind else {
+                return None;
+            };
+            wrapping_expression(cx, body.value, parameter)
+        }
+        _ => None,
+    }
+}
+
+fn wrapping_expression<'tcx>(cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>, parameter: HirId) -> Option<DefId> {
+    if expr.span.from_expansion() {
+        return None;
+    }
+
+    match expr.kind {
+        ExprKind::Block(block, _) if block.stmts.is_empty() => wrapping_expression(cx, block.expr?, parameter),
+        ExprKind::Call(callee, [argument]) if is_parameter(cx, argument, parameter) => {
+            let ExprKind::Path(qpath) = callee.kind else {
+                return None;
+            };
+            tuple_variant(cx, &qpath, callee.hir_id)
+        }
+        ExprKind::Struct(qpath, [field], StructTailExpr::None) if is_parameter(cx, field.expr, parameter) => {
+            match cx.qpath_res(qpath, expr.hir_id) {
+                Res::Def(DefKind::Variant, variant) => Some(variant),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+fn tuple_variant(cx: &LateContext<'_>, qpath: &QPath<'_>, hir_id: HirId) -> Option<DefId> {
+    match cx.qpath_res(qpath, hir_id) {
+        Res::Def(DefKind::Ctor(CtorOf::Variant, CtorKind::Fn), ctor) => Some(cx.tcx.parent(ctor)),
+        _ => None,
+    }
+}
+
+fn is_parameter(cx: &LateContext<'_>, expr: &Expr<'_>, parameter: HirId) -> bool {
+    let ExprKind::Path(qpath) = expr.kind else {
+        return false;
+    };
+
+    matches!(cx.qpath_res(&qpath, expr.hir_id), Res::Local(local) if local == parameter)
+}
+
+fn normalize<'tcx>(cx: &LateContext<'tcx>, ty: Ty<'tcx>) -> Ty<'tcx> {
+    cx.tcx.try_normalize_erasing_regions(cx.typing_env(), ty).unwrap_or(ty)
+}
+
+/// Mirrors what thiserror accepts as a source: an `Error`, or a boxed
+/// `dyn Error`, which does not implement the trait itself.
+fn can_be_source<'tcx>(cx: &LateContext<'tcx>, ty: Ty<'tcx>) -> bool {
+    if is_error(cx, ty) {
+        return true;
+    }
+    let Some(boxed) = ty.boxed_ty() else {
+        return false;
+    };
+    let ty::Dynamic(predicates, _) = boxed.kind() else {
+        return false;
+    };
+
+    predicates
+        .principal_def_id()
+        .is_some_and(|principal| cx.tcx.is_diagnostic_item(sym::Error, principal))
+}
+
+fn is_error<'tcx>(cx: &LateContext<'tcx>, ty: Ty<'tcx>) -> bool {
+    cx.tcx
+        .get_diagnostic_item(sym::Error)
+        .is_some_and(|error| implements_trait(cx, ty, error, &[]))
+}
+
+/// Whether the `From<source>` impl of `target` was generated by a derive, which
+/// is what `#[from]` produces.
+fn has_derived_from<'tcx>(cx: &LateContext<'tcx>, target: Ty<'tcx>, source: Ty<'tcx>) -> bool {
+    let Some(from) = cx.tcx.get_diagnostic_item(sym::From) else {
+        return false;
+    };
+
+    cx.tcx.non_blanket_impls_for_ty(from, target).any(|impl_id| {
+        let trait_ref = cx.tcx.impl_trait_ref(impl_id).instantiate_identity();
+        cx.tcx.is_automatically_derived(impl_id) && normalize(cx, trait_ref.args.type_at(1)) == source
+    })
+}

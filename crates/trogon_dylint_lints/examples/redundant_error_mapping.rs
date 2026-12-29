@@ -1,0 +1,222 @@
+#![allow(unknown_lints, unused, dead_code)]
+#![allow(multiple_types_per_file, reason = "the fixture needs one error enum per scenario")]
+
+use std::fmt;
+use std::io;
+use std::num::ParseIntError;
+use std::str::Utf8Error;
+use std::string::FromUtf8Error;
+
+#[derive(Debug, thiserror::Error)]
+enum LoadError {
+    #[error("io")]
+    Io(#[source] io::Error),
+    #[error("parse")]
+    Parse { source: ParseIntError },
+    #[error("utf8")]
+    Utf8 { error: Utf8Error },
+    #[error("string")]
+    Text(#[from] FromUtf8Error),
+    #[error("format")]
+    Format { source: fmt::Error, path: String },
+}
+
+fn read() -> Result<(), io::Error> {
+    Ok(())
+}
+
+fn parse() -> Result<(), ParseIntError> {
+    Ok(())
+}
+
+fn decode() -> Result<(), Utf8Error> {
+    Ok(())
+}
+
+fn owned() -> Result<(), FromUtf8Error> {
+    Ok(())
+}
+
+fn format() -> Result<(), fmt::Error> {
+    Ok(())
+}
+
+// Path form: fires.
+fn path_form() -> Result<(), LoadError> {
+    read().map_err(LoadError::Io)?;
+    Ok(())
+}
+
+// Closure around a tuple variant: fires.
+fn closure_tuple_form() -> Result<(), LoadError> {
+    read().map_err(|error| LoadError::Io(error))?;
+    read().map_err(|error| LoadError::Io(error))?;
+    Ok(())
+}
+
+// Closure around a struct variant, with and without shorthand: fires.
+fn closure_struct_form() -> Result<(), LoadError> {
+    parse().map_err(|source| LoadError::Parse { source })?;
+    decode().map_err(|error| LoadError::Utf8 { error: error })?;
+    Ok(())
+}
+
+// Already `#[from]`, so the `map_err` alone is redundant: fires.
+fn already_from() -> Result<(), LoadError> {
+    owned().map_err(LoadError::Text)?;
+    Ok(())
+}
+
+impl LoadError {
+    // `Self::Variant` is the same mapping: fires.
+    fn through_self() -> Result<(), Self> {
+        read().map_err(Self::Io)?;
+        Ok(())
+    }
+}
+
+// The target of `?` is the closure's or async block's own error type: fires.
+async fn nested_bodies() {
+    let closure = || -> Result<(), LoadError> {
+        read().map_err(LoadError::Io)?;
+        Ok(())
+    };
+    let block = async {
+        read().map_err(LoadError::Io)?;
+        Ok::<(), LoadError>(())
+    };
+}
+
+// A variant with more than one field: no warning.
+fn multi_field() -> Result<(), LoadError> {
+    format().map_err(|source| LoadError::Format {
+        source,
+        path: String::new(),
+    })?;
+    Ok(())
+}
+
+// The closure converts or adds context: no warning.
+fn adds_context() -> Result<(), LoadError> {
+    read().map_err(|error| LoadError::Io(io::Error::other(error)))?;
+    format().map_err(|source| LoadError::Format {
+        source,
+        path: "config".to_owned(),
+    })?;
+    read().map_err(|error| {
+        let kind = error.kind();
+        LoadError::Io(io::Error::from(kind))
+    })?;
+    Ok(())
+}
+
+// No `?`, so nothing converts: no warning.
+fn tail() -> Result<(), LoadError> {
+    read().map_err(LoadError::Io)
+}
+
+fn returned() -> Result<(), LoadError> {
+    return read().map_err(LoadError::Io);
+}
+
+#[derive(Debug, thiserror::Error)]
+enum MirrorError {
+    #[error("read")]
+    TargetRead(#[source] io::Error),
+    #[error("write")]
+    TargetWrite(#[source] io::Error),
+}
+
+// Two variants wrap `io::Error`, so `map_err` carries the meaning: no warning.
+fn ambiguous() -> Result<(), MirrorError> {
+    read().map_err(MirrorError::TargetRead)?;
+    Ok(())
+}
+
+#[derive(Debug, thiserror::Error)]
+enum ContextError {
+    #[error("plain")]
+    Plain(io::Error),
+    #[error("context")]
+    Context {
+        #[source]
+        cause: io::Error,
+        path: String,
+    },
+}
+
+// Another variant already names `io::Error` as its source: no warning.
+fn ambiguous_source_field() -> Result<(), ContextError> {
+    read().map_err(ContextError::Plain)?;
+    Ok(())
+}
+
+// The enum is not the error type `?` converts into: no warning.
+#[derive(Debug, thiserror::Error)]
+enum OuterError {
+    #[error(transparent)]
+    Load(#[from] LoadError),
+}
+
+fn other_target() -> Result<(), OuterError> {
+    Err(LoadError::Io(io::Error::other("x")))?;
+    Ok(())
+}
+
+fn boxed_target() -> Result<(), Box<dyn std::error::Error>> {
+    read().map_err(LoadError::Io)?;
+    Ok(())
+}
+
+// A foreign enum cannot take `#[from]`: no warning.
+fn foreign() -> Result<(), std::sync::TryLockError<()>> {
+    Err::<(), ()>(()).map_err(|()| std::sync::TryLockError::WouldBlock)?;
+    Err(std::sync::PoisonError::new(())).map_err(std::sync::TryLockError::Poisoned)?;
+    Ok(())
+}
+
+#[derive(Debug, thiserror::Error)]
+enum ManualError {
+    #[error("io")]
+    Io(#[source] io::Error),
+    #[error("other")]
+    Other,
+}
+
+impl From<io::Error> for ManualError {
+    fn from(_: io::Error) -> Self {
+        Self::Other
+    }
+}
+
+// A hand written `From` means something else than the variant: no warning.
+fn manual_from() -> Result<(), ManualError> {
+    read().map_err(ManualError::Io)?;
+    Ok(())
+}
+
+#[derive(Debug, thiserror::Error)]
+enum FieldError {
+    #[error("{0}")]
+    Message(String),
+}
+
+// The wrapped type is not an `Error`, so it cannot take `#[from]`: no warning.
+fn not_a_source() -> Result<(), FieldError> {
+    Err(String::new()).map_err(FieldError::Message)?;
+    Ok(())
+}
+
+macro_rules! mapped {
+    () => {
+        read().map_err(LoadError::Io)?
+    };
+}
+
+// Macro code: no warning.
+fn expanded() -> Result<(), LoadError> {
+    mapped!();
+    Ok(())
+}
+
+fn main() {}

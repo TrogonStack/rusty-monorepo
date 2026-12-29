@@ -1,0 +1,75 @@
+warning: `map_err` only wraps the error into `LoadError::Io`, which `?` can do on its own
+  --> $DIR/redundant_error_mapping.rs:46:11
+   |
+LL |     read().map_err(LoadError::Io)?;
+   |           ^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: add `#[from]` to the field of `LoadError::Io` and drop the `map_err`
+   = note: `#[warn(redundant_error_mapping)]` on by default
+
+warning: `map_err` only wraps the error into `LoadError::Io`, which `?` can do on its own
+  --> $DIR/redundant_error_mapping.rs:52:11
+   |
+LL |     read().map_err(|error| LoadError::Io(error))?;
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: add `#[from]` to the field of `LoadError::Io` and drop the `map_err`
+
+warning: `map_err` only wraps the error into `LoadError::Io`, which `?` can do on its own
+  --> $DIR/redundant_error_mapping.rs:53:11
+   |
+LL |     read().map_err(|error| LoadError::Io(error))?;
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: add `#[from]` to the field of `LoadError::Io` and drop the `map_err`
+
+warning: `map_err` only wraps the error into `LoadError::Parse`, which `?` can do on its own
+  --> $DIR/redundant_error_mapping.rs:59:12
+   |
+LL |     parse().map_err(|source| LoadError::Parse { source })?;
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: add `#[from]` to the field of `LoadError::Parse` and drop the `map_err`
+
+warning: `map_err` only wraps the error into `LoadError::Utf8`, which `?` can do on its own
+  --> $DIR/redundant_error_mapping.rs:60:13
+   |
+LL |     decode().map_err(|error| LoadError::Utf8 { error: error })?;
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: add `#[from]` to the field of `LoadError::Utf8` and drop the `map_err`
+
+warning: `map_err` only wraps the error into `LoadError::Text`, which `?` can do on its own
+  --> $DIR/redundant_error_mapping.rs:66:12
+   |
+LL |     owned().map_err(LoadError::Text)?;
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: `LoadError::Text` already has `#[from]`, so drop the `map_err`
+
+warning: `map_err` only wraps the error into `LoadError::Io`, which `?` can do on its own
+  --> $DIR/redundant_error_mapping.rs:73:15
+   |
+LL |         read().map_err(Self::Io)?;
+   |               ^^^^^^^^^^^^^^^^^^
+   |
+   = help: add `#[from]` to the field of `LoadError::Io` and drop the `map_err`
+
+warning: `map_err` only wraps the error into `LoadError::Io`, which `?` can do on its own
+  --> $DIR/redundant_error_mapping.rs:81:15
+   |
+LL |         read().map_err(LoadError::Io)?;
+   |               ^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: add `#[from]` to the field of `LoadError::Io` and drop the `map_err`
+
+warning: `map_err` only wraps the error into `LoadError::Io`, which `?` can do on its own
+  --> $DIR/redundant_error_mapping.rs:85:15
+   |
+LL |         read().map_err(LoadError::Io)?;
+   |               ^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: add `#[from]` to the field of `LoadError::Io` and drop the `map_err`
+
+warning: 9 warnings emitted
+
