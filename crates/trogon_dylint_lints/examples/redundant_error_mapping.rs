@@ -219,4 +219,78 @@ fn expanded() -> Result<(), LoadError> {
     Ok(())
 }
 
+#[derive(Debug, thiserror::Error)]
+enum TaggedError<T> {
+    #[error("io")]
+    Io(#[source] io::Error),
+    #[error("other")]
+    Other,
+    #[error("tag")]
+    Tag(std::marker::PhantomData<T>),
+}
+
+impl From<TaggedError<u8>> for TaggedError<u16> {
+    fn from(_: TaggedError<u8>) -> Self {
+        Self::Other
+    }
+}
+
+// `?` converts `TaggedError<u8>` through a hand written `From`: no warning.
+fn other_arguments() -> Result<(), TaggedError<u16>> {
+    read().map_err(TaggedError::<u8>::Io)?;
+    Ok(())
+}
+
+#[derive(Debug, thiserror::Error)]
+enum GenericError<T: std::error::Error + 'static> {
+    #[error("io")]
+    Io(#[source] io::Error),
+    #[error("other")]
+    Other(#[from] T),
+}
+
+// `#[from]` on `Io` would overlap `From<T>` when `T` is `io::Error`: no warning.
+fn generic_enum() -> Result<(), GenericError<fmt::Error>> {
+    read().map_err(GenericError::Io)?;
+    Ok(())
+}
+
+#[derive(Debug)]
+enum HandWrittenError {
+    Io(io::Error),
+}
+
+impl fmt::Display for HandWrittenError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("io")
+    }
+}
+
+#[allow(
+    unknown_lints,
+    manual_error_impl,
+    reason = "the case needs an `Error` without thiserror"
+)]
+impl std::error::Error for HandWrittenError {}
+
+// Without the thiserror derive there is no `#[from]` to add: no warning.
+fn hand_written_error() -> Result<(), HandWrittenError> {
+    read().map_err(HandWrittenError::Io)?;
+    Ok(())
+}
+
+#[derive(Debug, thiserror::Error)]
+enum OptionalError {
+    #[error("raw")]
+    Raw(#[source] io::Error),
+    #[error("optional")]
+    Optional(#[from] Option<io::Error>),
+}
+
+// `?` alone would build `Optional(Some(..))`, not `Raw`: no warning.
+fn optional_from() -> Result<(), OptionalError> {
+    read().map_err(OptionalError::Raw)?;
+    Ok(())
+}
+
 fn main() {}

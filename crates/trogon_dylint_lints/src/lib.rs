@@ -953,7 +953,7 @@ rustc_session::declare_lint! {
     /// the enum `?` converts into: `.map_err(Error::Variant)?`,
     /// `.map_err(|e| Error::Variant(e))?`, or
     /// `.map_err(|source| Error::Variant { source })?`. It fires when the enum is
-    /// local and implements `Error`, the variant has exactly one field of the
+    /// local and derives `thiserror::Error`, the variant has exactly one field of the
     /// mapped error type, and no other variant wraps that same type.
     ///
     /// ### Why is this bad?
@@ -965,11 +965,13 @@ rustc_session::declare_lint! {
     ///
     /// ### Out of scope
     ///
-    /// A source type that another variant also holds, in any field, is
-    /// ambiguous: `map_err` picks the meaning. Variants
-    /// with more fields, mappers that add context or convert the error, generic
-    /// fields, enums from other crates, enums with a hand written `From` for the
-    /// source type, and `map_err` without `?` are left alone, as is macro code.
+    /// A source type that another variant also holds, in any field and possibly
+    /// inside an `Option`, is ambiguous: `map_err` picks the meaning. Variants
+    /// with more fields, mappers that add context or convert the error, enums
+    /// with type or const parameters, enums from other crates, enums whose
+    /// `Error` impl is not derived by thiserror, enums with a hand written `From`
+    /// for the source type, a `?` that converts into other generic arguments, and
+    /// `map_err` without `?` are left alone, as is macro code.
     ///
     /// ### Example
     ///
