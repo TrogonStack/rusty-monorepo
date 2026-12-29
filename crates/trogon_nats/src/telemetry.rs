@@ -7,7 +7,7 @@
 //! and [`extract`] returns an empty context.
 //!
 //! ```
-//! use trogon_nats::trace::{extract, inject};
+//! use trogon_nats::telemetry::{extract, inject};
 //!
 //! let mut headers = async_nats::HeaderMap::new();
 //! inject(&mut headers, &opentelemetry::Context::current());

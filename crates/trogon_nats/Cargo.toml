@@ -16,9 +16,9 @@ default = ["aws-lc-rs"]
 # TLS crypto backends. Enable exactly one when `default-features = false`.
 aws-lc-rs = ["async-nats/aws-lc-rs", "dep:rustls", "rustls/aws_lc_rs"]
 ring = ["async-nats/ring", "dep:rustls", "rustls/ring"]
-# W3C trace context propagation over message headers: `trogon_nats::trace`.
+# W3C trace context propagation over message headers: `trogon_nats::telemetry`.
 opentelemetry = ["dep:opentelemetry"]
-# Adds `trace::inject_current`, which injects the current `tracing` span.
+# Adds `trogon_nats::telemetry::inject_current`, which injects the current `tracing` span.
 tracing-opentelemetry = ["opentelemetry", "dep:tracing-opentelemetry"]
 # JetStream helpers: `trogon_nats::jetstream` (error classifiers, timeouts).
 jetstream = ["async-nats/jetstream", "async-nats/kv", "async-nats/object-store", "tokio/time"]

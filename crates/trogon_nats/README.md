@@ -125,8 +125,8 @@ and `HashMap<String, String>` works for tests.
 | `aws-lc-rs` | yes | TLS with the aws-lc-rs crypto backend. |
 | `ring` | no | TLS with the ring crypto backend. |
 | `jetstream` | no | `jetstream`: error classifiers, `with_timeout`. |
-| `opentelemetry` | no | `trace::inject` and `trace::extract`: W3C trace context over message headers. |
-| `tracing-opentelemetry` | no | `trace::inject_current` follows the current `tracing` span. |
+| `opentelemetry` | no | `trogon_nats::telemetry::{inject, extract}`: W3C trace context over message headers. |
+| `tracing-opentelemetry` | no | `trogon_nats::telemetry::inject_current` follows the current `tracing` span. |
 | `test-support` | no | `mocks` and `test_support`: client doubles and a real server fixture. |
 | `test-support-docker` | no | Lets the fixture start a `nats` container through Docker. |
 
@@ -148,11 +148,11 @@ needs and it runs against the real client or a test double.
 
 ## Trace context
 
-With `opentelemetry`, `trace::inject(&mut headers, &cx)` and
-`trace::extract(&headers)` use the globally installed text-map propagator, so
+With `opentelemetry`, `trogon_nats::telemetry::inject(&mut headers, &cx)` and
+`trogon_nats::telemetry::extract(&headers)` use the globally installed text-map propagator, so
 set one (for example `TraceContextPropagator`) at startup. Header names are
 matched case-insensitively when reading. With `tracing-opentelemetry`,
-`trace::inject_current` injects the current `tracing` span; without it, the
+`trogon_nats::telemetry::inject_current` injects the current `tracing` span; without it, the
 current OpenTelemetry context.
 
 ## Testing

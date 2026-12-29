@@ -37,12 +37,12 @@ pub mod jetstream;
 pub mod mocks;
 mod reconnect;
 pub mod settings;
+#[cfg(feature = "opentelemetry")]
+pub mod telemetry;
 #[cfg(feature = "test-support")]
 pub mod test_support;
 pub mod tls;
 mod token;
-#[cfg(feature = "opentelemetry")]
-pub mod trace;
 mod unsupported;
 mod url;
 
