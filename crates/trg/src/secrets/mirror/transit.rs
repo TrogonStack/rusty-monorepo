@@ -43,7 +43,7 @@ pub(super) async fn sync(
                     wanted: key.transit_type(),
                 });
             }
-            let current = transit_key::public_key(found).map_err(MirrorError::TransitKey)?;
+            let current = transit_key::public_key(found)?;
             // The same public key is not enough: OpenBao accepts a public
             // key alone, and such a version can verify but never sign. Only
             // the engine can say which it is (see `transit_signs`), and when
@@ -75,7 +75,7 @@ pub(super) async fn sync(
     }
 
     let wrapping = bao.transit_wrapping_key(mount).await.map_err(MirrorError::TargetRead)?;
-    let ciphertext = wrap_for_transit(&wrapping, key.pkcs8()).map_err(MirrorError::Wrap)?;
+    let ciphertext = wrap_for_transit(&wrapping, key.pkcs8())?;
     match outcome {
         MirrorOutcome::WouldCreate => bao
             .transit_import(mount, name, key.transit_type(), &ciphertext)

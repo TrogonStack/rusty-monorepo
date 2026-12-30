@@ -186,7 +186,7 @@ pub enum AuthConfigError {
     InvalidTokenHeader,
     /// A trusted-proxy network is not a CIDR network.
     #[error("trusted-proxy network is invalid")]
-    InvalidTrustedProxyNetwork(#[source] ipnet::AddrParseError),
+    InvalidTrustedProxyNetwork(#[from] ipnet::AddrParseError),
     /// The trusted-proxy network set is empty.
     #[error("at least one trusted-proxy network is required")]
     EmptyTrustedProxyNetworks,
@@ -537,8 +537,7 @@ impl TrustedProxyNetworks {
         let networks = networks
             .into_iter()
             .map(|network| IpNet::from_str(network.as_ref()))
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(AuthConfigError::InvalidTrustedProxyNetwork)?;
+            .collect::<Result<Vec<_>, _>>()?;
         Self::try_from(networks)
     }
 
@@ -1378,7 +1377,7 @@ impl OidcClient {
     pub async fn discover_with_client(http: Client, issuer: &str) -> Result<Self, OidcError> {
         let issuer_url = validate_issuer(issuer).map_err(OidcError::InvalidIssuer)?;
         let discovery_url = discovery_url(&issuer_url)?;
-        let response = http.get(discovery_url).send().await.map_err(OidcError::Http)?;
+        let response = http.get(discovery_url).send().await?;
         let response = successful_response(response)?;
         let bytes = bounded_body(response, MAX_DISCOVERY_BYTES).await?;
         let metadata: ProviderMetadata = serde_json::from_slice(&bytes).map_err(OidcError::Metadata)?;
@@ -1547,7 +1546,7 @@ impl OidcClient {
     ) -> Result<TokenResponse, OidcError> {
         let request = self.http.post(&self.metadata.token_endpoint);
         let request = client_authentication.apply(request, &mut form, client_id);
-        let response = request.form(&form).send().await.map_err(OidcError::Http)?;
+        let response = request.form(&form).send().await?;
         let response = successful_response(response)?;
         let bytes = bounded_body(response, MAX_TOKEN_RESPONSE_BYTES).await?;
         let tokens: TokenResponse = serde_json::from_slice(&bytes).map_err(OidcError::TokenResponse)?;
@@ -1723,7 +1722,7 @@ impl OidcClient {
 pub enum OidcError {
     /// HTTP transport or status failure.
     #[error("OIDC HTTP request failed")]
-    Http(#[source] reqwest::Error),
+    Http(#[from] reqwest::Error),
     /// The provider returned a redirect or another non-success status.
     #[error("OIDC provider returned HTTP status {0}")]
     HttpStatus(reqwest::StatusCode),
@@ -1765,7 +1764,7 @@ pub enum OidcError {
     InvalidScopes,
     /// Secure randomness was unavailable.
     #[error("secure randomness was unavailable")]
-    Randomness(#[source] getrandom::Error),
+    Randomness(#[from] getrandom::Error),
     /// Callback state did not match the authorization attempt.
     #[error("OIDC callback state did not match")]
     StateMismatch,
@@ -1795,7 +1794,7 @@ pub enum OidcError {
     IdTokenVerification(#[source] jsonwebtoken::errors::Error),
     /// ID token payload was ambiguous or had malformed registered claims.
     #[error("OIDC ID token payload was invalid")]
-    IdTokenPayload(#[source] IngestError),
+    IdTokenPayload(#[from] IngestError),
     /// ID token claims did not have the expected types.
     #[error("OIDC ID token claims were invalid")]
     IdTokenClaims(#[source] serde_json::Error),
@@ -1834,7 +1833,7 @@ async fn bounded_body(mut response: reqwest::Response, limit: usize) -> Result<V
         return Err(OidcError::ResponseTooLarge);
     }
     let mut body = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(OidcError::Http)? {
+    while let Some(chunk) = response.chunk().await? {
         if chunk.len() > limit.saturating_sub(body.len()) {
             return Err(OidcError::ResponseTooLarge);
         }
@@ -1903,7 +1902,7 @@ fn validate_redirect_uri(value: &str) -> Result<Url, UrlError> {
 
 fn random_value() -> Result<String, OidcError> {
     let mut bytes = [0_u8; 32];
-    getrandom::fill(&mut bytes).map_err(OidcError::Randomness)?;
+    getrandom::fill(&mut bytes)?;
     Ok(URL_SAFE_NO_PAD.encode(bytes))
 }
 
@@ -1935,7 +1934,7 @@ fn may_need_newer_keys(error: &OidcError, token: &str) -> bool {
 }
 
 fn parse_id_token_claims(payload: &RawValue) -> Result<(IdTokenClaims, RawClaims), OidcError> {
-    let raw = jwt_payload_from_json(payload).map_err(OidcError::IdTokenPayload)?;
+    let raw = jwt_payload_from_json(payload)?;
     let claims = serde_json::from_str(payload.get()).map_err(OidcError::IdTokenClaims)?;
     Ok((claims, raw))
 }

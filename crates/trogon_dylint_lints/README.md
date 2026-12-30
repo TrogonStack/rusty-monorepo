@@ -58,6 +58,7 @@ per-invocation flags.
 | `policy_lint_suppression_without_reason` | deny | shared-policy `allow` and `expect` attributes to state a nonblank technical reason |
 | `prefer_integration_tests` | warn | public API tests to live in the crate's `tests/` directory beside `src/`; tests that require private implementation access may stay with their owner |
 | `process_global_mutation_in_tests` | warn | tests to avoid mutating the shared environment and working directory |
+| `redundant_error_mapping` | warn | `?` to convert errors on its own, not a `map_err` that repeats its `From` call or wraps into a single unambiguous variant |
 | `redundant_field_getter` | warn | a getter that only returns a field, on a type callers can already build freely, to be replaced by a visible field |
 | `redundant_module_path` | deny | `#[path]` to be dropped when `mod foo;` already resolves to the same file |
 | `secret_exposure_in_diagnostics` | warn | direct `secrecy::ExposeSecret` values to stay out of diagnostic macros |

@@ -27,7 +27,7 @@ pub enum PublicKeyError {
     Shape,
 
     #[error("the key blob is not valid base64")]
-    Encoding(#[source] base64::DecodeError),
+    Encoding(#[from] base64::DecodeError),
 
     #[error("the key blob is not valid: {0}")]
     Blob(&'static str),
@@ -96,7 +96,7 @@ impl PublicKey {
         if declared != ED25519 && declared != RSA {
             return Err(PublicKeyError::Unsupported(declared.to_string()));
         }
-        let blob = BASE64.decode(encoded).map_err(PublicKeyError::Encoding)?;
+        let blob = BASE64.decode(encoded)?;
         let mut rest = blob.as_slice();
         let found = read_string(&mut rest).ok_or(PublicKeyError::Blob("truncated"))?;
         if found != declared.as_bytes() {

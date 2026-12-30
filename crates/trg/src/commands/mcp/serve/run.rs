@@ -30,7 +30,7 @@ pub(super) enum RunError {
     },
 
     #[error("HTTP client: {0}")]
-    Client(#[source] reqwest::Error),
+    Client(#[from] reqwest::Error),
 
     #[error("gateway stopped: {0}")]
     Serve(#[source] std::io::Error),
@@ -51,8 +51,7 @@ pub(super) async fn run(config_path: &Path, flag: Option<LoopbackAddr>) -> Resul
     let client = reqwest::Client::builder()
         .connect_timeout(CONNECT_TIMEOUT)
         .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(RunError::Client)?;
+        .build()?;
     let readiness = Readiness::new();
     let gateway = Arc::new(Gateway::new(
         token.as_ref().map(LocalToken::new),

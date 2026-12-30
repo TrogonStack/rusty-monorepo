@@ -35,6 +35,7 @@ mod policy_config;
 mod policy_lint_suppression_without_reason;
 mod prefer_integration_tests;
 mod process_global_mutation_in_tests;
+mod redundant_error_mapping;
 mod redundant_field_getter;
 mod redundant_module_path;
 mod secret_exposure_in_diagnostics;
@@ -114,6 +115,7 @@ static POLICY_LINTS: &[&rustc_session::lint::Lint] = &[
     POLICY_LINT_SUPPRESSION_WITHOUT_REASON,
     PREFER_INTEGRATION_TESTS,
     PROCESS_GLOBAL_MUTATION_IN_TESTS,
+    REDUNDANT_ERROR_MAPPING,
     REDUNDANT_FIELD_GETTER,
     REDUNDANT_MODULE_PATH,
     SECRET_EXPOSURE_IN_DIAGNOSTICS,
@@ -947,6 +949,76 @@ rustc_session::declare_lint! {
 rustc_session::declare_lint! {
     /// ### What it does
     ///
+    /// Detects `.map_err(..)?` that `?` can do on its own.
+    ///
+    /// The first case is a mapper that repeats the `From` conversion `?` makes:
+    /// `.map_err(Error::from)?`, `.map_err(Into::into)?`,
+    /// `.map_err(|e| Error::from(e))?`, or `.map_err(|e| e.into())?`, when the
+    /// mapper's result type is exactly the type `?` converts into. It applies to
+    /// any type, since dropping the `map_err` does not change behavior. A path
+    /// that spells out a type the bare `?` would lose, such as
+    /// `<Error as From<Source>>::from` or `Into::<Error>::into`,
+    /// is left alone, because it may be what fixes a generic source type.
+    ///
+    /// The second is a mapper that only wraps the error in a variant of the enum
+    /// `?` converts into: `.map_err(Error::Variant)?`,
+    /// `.map_err(|e| Error::Variant(e))?`, or
+    /// `.map_err(|source| Error::Variant { source })?`. It fires when the enum is
+    /// local and derives `thiserror::Error`, the variant has exactly one field of the
+    /// mapped error type, and no other variant wraps that same type.
+    ///
+    /// ### Why is this bad?
+    ///
+    /// The source type already names the variant, so the mapping decides
+    /// nothing. Repeating it at every call site is noise, and it hides the
+    /// sites where `map_err` does carry meaning. With `#[from]` on the variant,
+    /// `?` alone performs the conversion.
+    ///
+    /// ### Out of scope
+    ///
+    /// A `map_err` without `?` is left alone, as is macro code and a closure that
+    /// annotates its parameter. So is a two step
+    /// conversion, such as mapping into an error that `?` then boxes.
+    ///
+    /// For the variant case, a source type that another variant also holds, in any field and possibly
+    /// inside an `Option`, is ambiguous: `map_err` picks the meaning. Variants
+    /// with more fields, mappers that add context or convert the error, enums
+    /// with generic parameters, enums from other crates, enums whose
+    /// `Error` impl is not derived by thiserror, enums with a hand written `From`
+    /// for the source type, and a `?` that converts into other generic arguments
+    /// are left alone.
+    ///
+    /// ### Example
+    ///
+    /// ```rust,ignore
+    /// #[derive(Debug, thiserror::Error)]
+    /// enum ConfigError {
+    ///     #[error("failed to read the config")]
+    ///     Read(#[source] std::io::Error),
+    /// }
+    ///
+    /// let text = std::fs::read_to_string(path).map_err(ConfigError::Read)?;
+    /// ```
+    ///
+    /// Use instead:
+    ///
+    /// ```rust,ignore
+    /// #[derive(Debug, thiserror::Error)]
+    /// enum ConfigError {
+    ///     #[error("failed to read the config")]
+    ///     Read(#[from] std::io::Error),
+    /// }
+    ///
+    /// let text = std::fs::read_to_string(path)?;
+    /// ```
+    pub REDUNDANT_ERROR_MAPPING,
+    Warn,
+    "let `?` convert an error instead of mapping it by hand",
+}
+
+rustc_session::declare_lint! {
+    /// ### What it does
+    ///
     /// Detects an inherent `&self` getter whose whole body is `&self.field`, or
     /// `self.field` for a `Copy` field, returning exactly the field's type, on a
     /// struct the crate does not export, when a caller of the getter can already
@@ -1706,6 +1778,7 @@ impl<'tcx> LateLintPass<'tcx> for TrogonLints {
         iterator_chain_in_for_header::check_expr(cx, expr);
         literal_template_replace::check_expr(cx, expr);
         process_global_mutation_in_tests::check_expr(cx, expr);
+        redundant_error_mapping::check_expr(cx, expr);
         self.secret_exposure_in_diagnostics.check_expr(cx, expr);
         unbounded_channel::check_expr(cx, expr);
         self.acyclic_modules.check_expr(cx, expr);
@@ -1804,6 +1877,7 @@ rustc_session::impl_lint_pass!(TrogonLints => [
     PREFER_INTEGRATION_TESTS,
     SECRET_EXPOSURE_IN_DIAGNOSTICS,
     PROCESS_GLOBAL_MUTATION_IN_TESTS,
+    REDUNDANT_ERROR_MAPPING,
     REDUNDANT_FIELD_GETTER,
     SERDE_JSON_MACRO,
     STD_ENV_ACCESS,

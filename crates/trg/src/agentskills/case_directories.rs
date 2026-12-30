@@ -196,7 +196,7 @@ fn compile_case_from_directory(fs: &impl FileSystem, case_dir: &Path, case_id: &
     let case_json_path = case_dir.join(CASE_JSON_NAME);
     if fs.is_file(&case_json_path) {
         let content = fs.read_to_string(&case_json_path)?;
-        let parsed: serde_json::Value = serde_json::from_str(&content).map_err(EvalError::from)?;
+        let parsed: serde_json::Value = serde_json::from_str(&content)?;
         let object = parsed.as_object().cloned().ok_or_else(|| {
             EvalError::Validation(
                 ValidationError::for_field(
@@ -242,7 +242,7 @@ fn compile_case_from_directory(fs: &impl FileSystem, case_dir: &Path, case_id: &
         let mut graders = Vec::with_capacity(grader_paths.len());
         for grader_path in grader_paths {
             let content = fs.read_to_string(&grader_path)?;
-            let mut grader_value: serde_json::Value = serde_json::from_str(&content).map_err(EvalError::from)?;
+            let mut grader_value: serde_json::Value = serde_json::from_str(&content)?;
             if let Some(object) = grader_value.as_object_mut() {
                 if !object.contains_key("name") {
                     let stem = grader_path
