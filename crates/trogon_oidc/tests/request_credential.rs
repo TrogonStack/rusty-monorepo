@@ -70,7 +70,7 @@ fn api_tokens_can_be_added_to_either_browser_sign_in() {
     let bearer = headers(&[("authorization", "Bearer api.token")]);
     let forwarded = headers(&[("x-forwarded-access-token", "person.token")]);
     let both = headers(&[
-        ("authorization", "bearer api.token"),
+        ("authorization", "bearer  api.token"),
         ("x-forwarded-access-token", "person.token"),
     ]);
 
@@ -105,7 +105,6 @@ fn an_unusable_authorization_header_never_falls_back_to_another_method() {
         "",
         "Bearer",
         "Bearer ",
-        "Bearer  api.token",
         "Bearer api.token ",
         "Bearer api token",
         "Bearer api,token",
@@ -149,7 +148,12 @@ fn a_proxy_token_counts_only_from_a_trusted_proxy() {
             selected(&config, &request, peer(PROXY)).as_deref(),
             Ok("proxy person.token")
         );
-        for untrusted in [peer(OUTSIDE), None] {
+        assert_eq!(
+            selected(&config, &request, peer("::ffff:10.1.2.3")).as_deref(),
+            Ok("proxy person.token"),
+            "a dual-stack listener reports an IPv4 proxy as a mapped address"
+        );
+        for untrusted in [peer(OUTSIDE), peer("::ffff:192.0.2.1"), None] {
             assert_eq!(
                 selected(&config, &request, untrusted),
                 Err(RequestCredentialError::UntrustedPeer)

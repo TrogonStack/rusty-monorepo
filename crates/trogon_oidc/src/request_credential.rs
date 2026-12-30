@@ -94,6 +94,13 @@ pub fn bearer_token(headers: &HeaderMap) -> Result<Option<SecretString>, Request
     }
 }
 
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    expect(
+        discarded_error_source,
+        reason = "A header that is not text is refused like any other malformed one, and the source says nothing more."
+    )
+)]
 fn token_in(headers: &HeaderMap, header: TokenHeader) -> Result<SecretString, RequestCredentialError> {
     let name = match header {
         TokenHeader::Authorization => AUTHORIZATION,
@@ -109,7 +116,7 @@ fn token_in(headers: &HeaderMap, header: TokenHeader) -> Result<SecretString, Re
         TokenHeader::Authorization => value
             .split_once(' ')
             .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("Bearer"))
-            .map(|(_, token)| token)
+            .map(|(_, token)| token.trim_start_matches(' '))
             .ok_or(RequestCredentialError::Malformed)?,
         TokenHeader::XForwardedAccessToken => value,
     };

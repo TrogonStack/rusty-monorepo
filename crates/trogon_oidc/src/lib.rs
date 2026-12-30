@@ -544,8 +544,14 @@ impl TrustedProxyNetworks {
     }
 
     /// Return true when the address is inside one of the trusted networks.
+    ///
+    /// A dual-stack listener reports an IPv4 peer as an IPv4-mapped IPv6 address,
+    /// so both spellings of the same peer are checked.
     pub fn contains(&self, peer: IpAddr) -> bool {
-        self.0.iter().any(|network| network.contains(&peer))
+        let canonical = peer.to_canonical();
+        self.0
+            .iter()
+            .any(|network| network.contains(&peer) || network.contains(&canonical))
     }
 
     /// Return the parsed trusted networks.
