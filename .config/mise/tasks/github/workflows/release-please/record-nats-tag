@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+#MISE description = "Record the trogon_nats registry tag from the release manifest"
+set -euo pipefail
+cd "${MISE_PROJECT_ROOT:?}"
+# A monorepo release only reports the paths it released, so the tag is rebuilt from the manifest it just bumped.
+version=$(jq -er '."crates/trogon_nats"' .github/release-please-manifest.json)
+printf 'tag=trogon_nats@v%s\n' "$version" >> "${GITHUB_OUTPUT:?}"

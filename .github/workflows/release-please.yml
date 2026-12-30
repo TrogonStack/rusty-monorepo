@@ -5,6 +5,9 @@ on:
     branches:
       - main
 
+env:
+  MISE_TASK_RUN_AUTO_INSTALL: "false"
+
 permissions:
   contents: write
   issues: write
@@ -15,6 +18,8 @@ jobs:
   release-please:
     runs-on: ubuntu-latest
     environment: github-app-releaser
+    outputs:
+      nats_tag: ${{ steps.nats.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -47,3 +52,78 @@ jobs:
         uses: TrogonStack/github-actions/actions/release-please@ff564582a7aace69d2a6a6dea0cb91e2da158b28 # release-please@v0.5.1
         with:
           token: ${{ steps.releaser.outputs.token }}
+
+      - name: Install mise
+        if: contains(fromJSON(steps.release.outputs.paths_released || '[]'), 'crates/trogon_nats')
+        uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        with:
+          version: 2026.9.1
+          install: false
+          cache: false
+
+      - name: Registry release
+        id: nats
+        if: contains(fromJSON(steps.release.outputs.paths_released || '[]'), 'crates/trogon_nats')
+        run: mise run github:workflows:release-please:record-nats-tag
+
+  attach-crate:
+    needs: release-please
+    if: needs.release-please.outputs.nats_tag != ''
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/attach-crate.yml
+    with:
+      tag: ${{ needs.release-please.outputs.nats_tag }}
+
+  # Registering runs here, on main, because the releaser environment and its key only trust main;
+  # a workflow triggered by the release itself runs on the tag and could never read the key.
+  register-crate:
+    needs: [release-please, attach-crate]
+    runs-on: ubuntu-latest
+    environment: github-app-releaser
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      TAG: ${{ needs.release-please.outputs.nats_tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install mise
+        uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        with:
+          version: 2026.9.1
+          install: false
+          cache: false
+
+      - name: Google Cloud auth
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          project_id: ${{ secrets.RELEASER_PROJECT_ID }}
+          workload_identity_provider: ${{ secrets.RELEASER_WORKLOAD_IDENTITY_PROVIDER }}
+
+      - name: Releaser key
+        id: releaser_key
+        uses: google-github-actions/get-secretmanager-secrets@bc9c54b29fdffb8a47776820a7d26e77b379d262 # v3.0.0
+        with:
+          secrets: |-
+            private_key:${{ secrets.RELEASER_PRIVATE_KEY_SECRET }}
+
+      - name: Registry token
+        id: registry
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.RELEASER_APP_CLIENT_ID }}
+          private-key: ${{ steps.releaser_key.outputs.private_key }}
+          owner: TrogonStack
+          repositories: cargo-registry
+          permission-actions: write
+
+      - name: Publish to the registry
+        env:
+          GH_TOKEN: ${{ steps.registry.outputs.token }}
+        run: mise run github:workflows:release-please:publish-to-registry
