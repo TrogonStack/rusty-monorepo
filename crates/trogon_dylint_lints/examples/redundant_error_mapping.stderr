@@ -31,14 +31,6 @@ LL |     parse().map_err(|source| LoadError::Parse { source })?;
    |
    = help: add `#[from]` to the field of `LoadError::Parse` and drop the `map_err`
 
-warning: `map_err` only wraps the error into `LoadError::Utf8`, which `?` can do on its own
-  --> $DIR/redundant_error_mapping.rs:60:13
-   |
-LL |     decode().map_err(|error| LoadError::Utf8 { error: error })?;
-   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-   |
-   = help: add `#[from]` to the field of `LoadError::Utf8` and drop the `map_err`
-
 warning: `map_err` only wraps the error into `LoadError::Text`, which `?` can do on its own
   --> $DIR/redundant_error_mapping.rs:66:12
    |
@@ -127,5 +119,5 @@ LL |     read().map_err(Box::<dyn std::error::Error>::from)?;
    |
    = help: drop the `map_err` and keep the `?`
 
-warning: 16 warnings emitted
+warning: 15 warnings emitted
 

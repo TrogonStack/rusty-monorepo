@@ -74,9 +74,13 @@ pub fn register_lints(sess: &rustc_session::Session, lint_store: &mut LintStore)
         let gates = test_gates.clone();
         lint_store.register_pre_expansion_pass(move || Box::new(gates.clone()));
     }
+    let error_sources = redundant_error_mapping::ErrorSources::default();
+    let sources = error_sources.clone();
+    lint_store.register_early_pass(move || Box::new(sources.clone()));
     lint_store.register_late_pass(move |_| {
         Box::new(TrogonLints {
             policy: policy.clone(),
+            error_sources: error_sources.clone(),
             multiple_types_per_file: multiple_types_per_file::MultipleTypesPerFile::new(&test_gates),
             ..TrogonLints::default()
         })
@@ -960,33 +964,28 @@ rustc_session::declare_lint! {
     /// `<Error as From<Source>>::from` or `Into::<Error>::into`,
     /// is left alone, because it may be what fixes a generic source type.
     ///
-    /// The second is a mapper that only wraps the error in a variant of the enum
-    /// `?` converts into: `.map_err(Error::Variant)?`,
-    /// `.map_err(|e| Error::Variant(e))?`, or
-    /// `.map_err(|source| Error::Variant { source })?`. It fires when the enum is
-    /// local and derives `thiserror::Error`, the variant has exactly one field of the
-    /// mapped error type, and no other variant wraps that same type.
+    /// The second wraps an error in a local struct or enum variant that derives
+    /// `thiserror::Error`. Examples include `.map_err(ReadError)?`,
+    /// `.map_err(Error::Read)?` and `.map_err(|source| ReadError { source })?`.
+    /// The wrapper must have a single source field marked `#[source]` or
+    /// `#[from]`, or named `source`. No other variant may wrap the same type.
     ///
     /// ### Why is this bad?
     ///
-    /// The source type already names the variant, so the mapping decides
-    /// nothing. Repeating it at every call site is noise, and it hides the
-    /// sites where `map_err` does carry meaning. With `#[from]` on the variant,
-    /// `?` alone performs the conversion.
+    /// With `#[from]` on the source field, `?` performs the conversion.
+    /// Repeating it at every call site hides the mappings that add context
+    /// or choose between variants.
     ///
     /// ### Out of scope
     ///
-    /// A `map_err` without `?` is left alone, as is macro code and a closure that
-    /// annotates its parameter. So is a two step
-    /// conversion, such as mapping into an error that `?` then boxes.
+    /// The lint skips macro code, mappings without `?`, annotated closure
+    /// parameters and two-step conversions such as boxing the mapped error.
     ///
-    /// For the variant case, a source type that another variant also holds, in any field and possibly
-    /// inside an `Option`, is ambiguous: `map_err` picks the meaning. Variants
-    /// with more fields, mappers that add context or convert the error, enums
-    /// with generic parameters, enums from other crates, enums whose
-    /// `Error` impl is not derived by thiserror, enums with a hand written `From`
-    /// for the source type, and a `?` that converts into other generic arguments
-    /// are left alone.
+    /// It skips generic or foreign wrappers, handwritten conversions, extra
+    /// fields, and mappers that add context. It also skips display-only fields
+    /// because adding `#[from]` would change `Error::source()`. A second variant
+    /// holding the source type in any field, even inside `Option`, makes the
+    /// conversion ambiguous.
     ///
     /// ### Example
     ///
@@ -1746,6 +1745,7 @@ struct TrogonLints {
     acyclic_modules: acyclic_modules::AcyclicModules,
     debug_remnants: debug_remnants::DebugRemnants,
     doc_hidden_access: doc_hidden_access::DocHiddenAccess,
+    error_sources: redundant_error_mapping::ErrorSources,
     error_string_comparison: error_string_comparison::ErrorStringComparison,
     function_local_use: function_local_use::FunctionLocalUse,
     multiple_types_per_file: multiple_types_per_file::MultipleTypesPerFile,
@@ -1778,7 +1778,7 @@ impl<'tcx> LateLintPass<'tcx> for TrogonLints {
         iterator_chain_in_for_header::check_expr(cx, expr);
         literal_template_replace::check_expr(cx, expr);
         process_global_mutation_in_tests::check_expr(cx, expr);
-        redundant_error_mapping::check_expr(cx, expr);
+        redundant_error_mapping::check_expr(cx, expr, &self.error_sources);
         self.secret_exposure_in_diagnostics.check_expr(cx, expr);
         unbounded_channel::check_expr(cx, expr);
         self.acyclic_modules.check_expr(cx, expr);
