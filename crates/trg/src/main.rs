@@ -106,6 +106,7 @@ fn main() -> std::process::ExitCode {
 )]
 async fn run(cli: Cli, command_identity: trg::telemetry::CommandIdentity) -> ExitCode {
     let config_path = &cli.config_path();
+    let global_config = cli.global_config_location();
     let telemetry = trg::telemetry::init(command_identity);
     let root_span = telemetry.root_span();
 
@@ -114,7 +115,7 @@ async fn run(cli: Cli, command_identity: trg::telemetry::CommandIdentity) -> Exi
     let outcome = async {
         match cli.command {
             Commands::Ai { command } => match command {
-                AiCommands::Skills { command } => Outcome::Exit(command.handle(&fs)),
+                AiCommands::Skills { command } => Outcome::Exit(command.handle(&fs, &global_config)),
             },
             Commands::Mcp { command } => Outcome::Exit(match command.server_name().map(str::to_owned) {
                 Some(server_name) => match wire_mcp(config_path, &server_name, command.needs_endpoint()).await {

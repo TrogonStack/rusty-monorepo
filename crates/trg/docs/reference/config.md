@@ -52,8 +52,9 @@ secrets = "<backend-name>"         # optional
 <HeaderName> = "<value>"
 ```
 
-- The top level recognises `[mcp]` and `[secrets]`. Unknown top-level keys are
-  rejected.
+- The top level recognises `[mcp]`, `[secrets]` and `[skills]`. Unknown
+  top-level keys are rejected. `[skills]` is described in
+  [Skills settings](#skills-settings).
 - `[mcp.servers]` must contain at least one entry — an empty or missing
   servers table fails with `no [mcp.servers] section in config`.
 - Each `<name>` becomes the value passed to `trg mcp proxy --server <name>`.
@@ -897,6 +898,74 @@ be asked or has declined, never when it answered with a refusal.
 
 When a later address signs, `trg` writes a warning to stderr naming the signer,
 why each earlier address failed, and which address answered.
+
+## Skills settings
+
+The `[skills]` table holds the settings of `trg ai skills`. It is read from two
+optional files, and neither has to exist:
+
+- the global config described under [Location](#location)
+- the project file `.config/trg/config.toml` in the project root
+
+The project file overrides the global one, key by key. `exclude` lists are
+replaced as a whole, never merged. `--no-config` ignores both files.
+
+The project root is the nearest ancestor of the working directory that holds a
+`.config/trg/` directory, else the git top level, else the working directory.
+
+A project file may contain only `[skills]`. Any other top-level table, such as
+`[mcp]` or `[secrets]`, is an error that names the file and the table, because
+a checked-out repository must not be able to change how `trg` reaches
+credentials or servers.
+
+```toml trg-example=fragment
+[skills]
+mode = "auto"                 # "auto", "symlink" or "copy"
+lockfile = true
+gitignore = "auto"            # "auto", "always" or false
+full_depth = false
+include_internal = false
+exclude = ["draft-*"]         # skill names or glob patterns
+duplicates = "first"          # "first" or "error"
+symlinks = "follow"           # "follow" or "reject"
+
+[skills.agents]
+include = []
+exclude = []
+default = []
+
+[skills.well_known]
+max_index_size = "1MiB"       # bytes as an integer, or text such as "512KiB"
+```
+
+`scope` (`"project"` or `"global"`), `[skills.audit]` (`enabled`, `exclude`
+with `owner/repo` or `owner/repo@skill` entries) and `[skills.git]`
+(`submodules`, `"same-host"` or `"all"`) are global-only. In the project file
+they are ignored with a warning. Unknown keys and invalid values also warn and
+are ignored, so a bad setting never blocks a command.
+
+Both files are limited to 256 KiB, and a project file that is a symlink leaving
+the project directory is refused.
+
+### Changing settings
+
+`trg ai skills config` reads and edits these files and keeps their comments.
+Writes go to the project file unless `-g` selects the global one.
+
+```sh
+trg ai skills config
+trg ai skills config get mode
+trg ai skills config set mode copy
+trg ai skills config set --global scope global
+trg ai skills config set exclude draft-* wip-*
+trg ai skills config unset mode
+trg ai skills config init --local
+trg ai skills config init --global --force
+trg ai skills config edit --global
+trg ai skills config validate
+trg ai skills config path
+trg ai skills config --output-format json
+```
 
 ## Validation
 

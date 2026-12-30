@@ -1182,3 +1182,15 @@ endpoint = "https://h.example.com/sk-live-12345/mcp"
 fn listing_a_config_without_servers_is_empty() {
     assert!(listed("").is_empty());
 }
+
+#[test]
+fn a_skills_table_does_not_break_loading_the_other_tables() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    write_secure_config(
+        &path,
+        "[skills]\nmode = \"copy\"\n\n[skills.agents]\ninclude = [\"x\"]\n\n[secrets.backends.local]\nkind = \"keychain\"\n",
+    );
+
+    load_secrets_at(&path).expect("a skills table must not be rejected as an unknown table");
+}
