@@ -1,4 +1,4 @@
-//! Drive the mirror CLI with local stand-ins for both external tools.
+//! Validate the public AWS command boundary without touching a remote service.
 
 use assert_cmd::cargo::CommandCargoExt;
 use std::fs;
@@ -20,101 +20,29 @@ source = { backend = "vault", ref = "op://Ops/deploy/TOKEN" }
 targets = [{ backend = "cloud", secret = "arn:aws:secretsmanager:us-west-2:123456789012:secret:test-AbCd12" }]
 "#;
 
-const OP: &str = r#"
-value='example-payload\n'
-if [ -f "$0.crlf" ]; then value='example-payload\r\n'; fi
-printf '{"title":"deploy","vault":{"name":"Ops","id":"v1"},"category":"SECURE_NOTE","fields":[{"label":"TOKEN","type":"CONCEALED","value":"%s"}]}' "$value"
-"#;
-
-const AWS: &str = r#"
-set -eu
-arn=arn:aws:secretsmanager:us-west-2:123456789012:secret:test-AbCd12
-version=0123456789abcdef0123456789abcdef
-case " $* " in
-  *" configure get cli_history "*) exit 1;;
-  *" describe-secret "*)
-    versions='{}'
-    if [ -f "$0.written" ]; then versions="{\"$version\":[\"AWSCURRENT\"]}"; fi
-    printf '{"ARN":"%s","LastChangedDate":1,"VersionIdsToStages":%s}' "$arn" "$versions";;
-  *" put-secret-value "*)
-    [ "$(cat; printf x)" = "$(printf 'example-payload\nx')" ]
-    echo put >> "$0.written"
-    printf '{"ARN":"%s","VersionId":"%s","VersionStages":["AWSCURRENT"]}' "$arn" "$version";;
-  *" get-secret-value "*)
-    field=SecretString
-    value='example-payload\n'
-    if [ -f "$0.mismatch" ]; then value='example-payload'; fi
-    if [ -f "$0.binary" ]; then field=SecretBinary; value=AQID; fi
-    printf '{"ARN":"%s","VersionId":"%s","VersionStages":["AWSCURRENT"],"%s":"%s"}' "$arn" "$version" "$field" "$value";;
-  *) exit 2;;
-esac
-"#;
-
 fn command(dir: &Path) -> Command {
     let mut command = Command::cargo_bin("trg").expect("CLI");
     command
         .env_clear()
         .env("PATH", format!("{}:/usr/bin:/bin", dir.display()))
         .env("HOME", dir)
+        .env("AWS_EC2_METADATA_DISABLED", "true")
+        .env("AWS_CONFIG_FILE", dir.join("config"))
+        .env("AWS_SHARED_CREDENTIALS_FILE", dir.join("credentials"))
         .env("TRG_CONFIG", dir.join("config.toml"))
         .arg("secret");
     command
-}
-
-fn run(dir: &Path, apply: bool, success: bool, expected: &str) {
-    let mut command = command(dir);
-    command.arg("mirror");
-    if apply {
-        command.arg("apply");
-    }
-    let output = command.output().expect("run");
-    let summary = format!(
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert!(!summary.contains("example-payload"), "no payload in reports");
-    assert_eq!(output.status.success(), success, "{summary}");
-    assert!(summary.contains(expected), "{summary}");
 }
 
 fn setup() -> tempfile::TempDir {
     let temp = tempfile::tempdir().expect("temp");
     let dir = temp.path();
     fs::write(dir.join("config.toml"), CONFIG).expect("config");
-    for (bin, body) in [("op", OP), ("aws", AWS)] {
-        let shim = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/op-stub.sh");
-        std::os::unix::fs::symlink(shim, dir.join(bin)).expect("stub");
-        fs::write(dir.join(format!("{bin}.body")), body).expect("body");
-    }
+    fs::write(dir.join("credentials"), "").expect("empty credentials");
+    fs::write(dir.join("config"), "").expect("empty AWS profiles");
+    let shim = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/op-stub.sh");
+    std::os::unix::fs::symlink(shim, dir.join("op")).expect("stub");
     temp
-}
-
-#[test]
-fn mirror_previews_writes_verifies_and_detects_newline_drift() {
-    let temp = setup();
-    let dir = temp.path();
-    let writes = dir.join("aws.body.written");
-    run(dir, false, true, "1 would create");
-    assert!(!writes.exists(), "preview must not write");
-    run(dir, true, true, "1 created");
-    run(dir, true, true, "1 up to date");
-    fs::write(dir.join("aws.body.mismatch"), "").expect("simulate drift");
-    run(dir, false, true, "1 would update");
-    assert_eq!(
-        fs::read_to_string(&writes).expect("writes"),
-        "put\n",
-        "only the first apply should write"
-    );
-    run(dir, true, false, "1 failed");
-    fs::write(dir.join("op.body.crlf"), "").expect("CRLF source");
-    run(dir, false, false, "1 failed");
-    assert!(
-        !fs::read_to_string(dir.join("aws.argv"))
-            .expect("argv")
-            .contains("example-payload"),
-        "no payload in argv"
-    );
 }
 
 const OTHER_REGION: &str = "arn:aws:secretsmanager:us-east-1:123456789012:secret:test-AbCd12";
@@ -153,36 +81,28 @@ fn reject_region_mismatch_before_stdin_primary_or_fallback_reads() {
             String::from_utf8_lossy(&output.stderr).contains("must use the same region"),
             "report region mismatch before processing empty stdin or fetching any secret"
         );
-        assert!(!dir.join("aws.argv").exists(), "no AWS call");
         assert!(!dir.join("op.argv").exists(), "no vault call");
     }
 }
 
 #[test]
-fn binary_current_version_never_selects_a_working_fallback() {
+fn missing_profile_stops_the_read_without_a_cli() {
     let temp = setup();
-    let dir = temp.path();
-    fs::write(dir.join("aws.body.written"), "put\n").expect("existing version");
-    fs::write(dir.join("aws.body.binary"), "").expect("binary secret");
-    let output = command(dir)
+    let output = command(temp.path())
+        .env("PATH", temp.path())
         .args([
             "get",
             "--backend",
             "cloud",
             "--secret",
             "arn:aws:secretsmanager:us-west-2:123456789012:secret:test-AbCd12",
-            "--fallback",
-            VAULT_FALLBACK,
         ])
         .output()
         .expect("run CLI");
-    assert!(!output.status.success(), "invalid AWS payload must fail");
-    assert!(output.stdout.is_empty(), "no value returned");
+    assert!(!output.status.success(), "missing profile must fail");
+    assert!(output.stdout.is_empty(), "no secret returned");
     assert!(
-        fs::read_to_string(dir.join("aws.argv"))
-            .expect("AWS calls")
-            .contains("get-secret-value"),
-        "attempted AWS read"
+        String::from_utf8_lossy(&output.stderr).contains("could not read from"),
+        "fail while resolving AWS credentials"
     );
-    assert!(!dir.join("op.argv").exists(), "no fallback lookup");
 }

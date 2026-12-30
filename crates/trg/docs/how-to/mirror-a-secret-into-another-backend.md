@@ -115,12 +115,19 @@ fails every target of its mirror.
 Create the secret container and its access policy first. Copy its full ARN,
 including the six-character suffix. Only the commercial AWS partition
 (`arn:aws:secretsmanager:`) is supported. GovCloud and China ARNs are
-unsupported. Use AWS CLI v2 with an authenticated
-profile in the same region. Disable CLI history before reading secrets.
+unsupported.
+
+Set the AWS profile and region explicitly. The AWS SDK for Rust reads the
+named profile from your shared AWS configuration. For IAM Identity Center,
+sign in for that profile first. For example, `aws sso login --profile deployment`
+establishes the cached session. Repeat sign-in when the session expires.
+The mirror makes AWS requests directly through the SDK. It does not run
+the AWS CLI or an external `credential_process`. The 1Password source
+still uses `op`.
+
 Use a UTF-8 string of 1 to 65,536 bytes. A mirror rejects an empty source
-or a single line feed (`\n`). The CLI converts carriage returns
-to line feeds, so the backend rejects carriage returns before a write.
-Binary secrets and automatic rotation are outside this workflow.
+or a single line feed (`\n`). It preserves carriage returns and trailing
+line feeds. Binary secrets and automatic rotation are outside this workflow.
 
 ```toml trg-example=fragment
 [secrets.backends.delivery]

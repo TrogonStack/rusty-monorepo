@@ -517,7 +517,10 @@ error rather than a second spelling of the same address.
 
 ### `kind = "aws_secrets_manager"`
 
-Set `profile` and `region` explicitly. Use the full AWS Secrets Manager ARN
+Both `profile` and `region` are required. The native AWS SDK resolves
+credentials from the named profile, including IAM Identity Center sessions.
+A missing profile fails instead of selecting ambient credentials.
+Use the full AWS Secrets Manager ARN
 as `secret`. The ARN must match the configured region. Each secret holds
 one text value. See [Mirror a secret into AWS Secrets Manager](../how-to/mirror-a-secret-into-another-backend.md#mirror-a-secret-into-aws-secrets-manager).
 

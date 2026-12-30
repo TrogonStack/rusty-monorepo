@@ -171,7 +171,7 @@ pub async fn diagnose(name: &str, backend: &Backend) -> Report {
                         Ok(()) => Outcome::passed("STS confirmed the configured profile"),
                         Err(error) => Outcome::failed(
                             error.to_string(),
-                            "check the AWS CLI and sign in to the configured profile",
+                            "check the configured AWS profile and renew its session if needed",
                         ),
                     },
                 )],
