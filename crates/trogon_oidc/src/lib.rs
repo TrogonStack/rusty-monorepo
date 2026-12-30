@@ -4,6 +4,7 @@ mod claim_policy;
 mod client_authentication;
 mod constants;
 mod jwks;
+mod request_credential;
 #[cfg(test)]
 #[path = "lib_tests.rs"]
 mod tests;
@@ -33,6 +34,7 @@ pub use crate::claim_policy::ClaimPolicy;
 pub use crate::client_authentication::{ClientAuthentication, ClientSecret};
 use crate::constants::{MAX_DISCOVERY_BYTES, MAX_TOKEN_BYTES, MAX_TOKEN_RESPONSE_BYTES, REQUEST_TIMEOUT};
 use crate::jwks::JwksSource;
+pub use crate::request_credential::{bearer_token, RequestCredential, RequestCredentialError};
 
 /// The ways a deployment authenticates its callers.
 ///

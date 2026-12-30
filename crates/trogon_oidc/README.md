@@ -165,6 +165,24 @@ API clients send their token in `Authorization`. When `bearer` is combined with
 the configured proxy networks. Adding `bearer` lets API clients authenticate
 without passing through the proxy, so configure it only when that is intended.
 
+`AuthConfig::request_credential` picks the one credential a request is
+authenticated with, so every application combines the methods the same way:
+
+- With `bearer` configured, an `Authorization` header decides. A malformed one is
+  refused. It never falls back to the proxy token or the browser session.
+- Otherwise the browser sign-in decides: the proxy's token when it comes from a
+  trusted network, or the application's own session.
+- A method that is not configured is ignored.
+
+The credential is selected, not verified. When verification fails, answer 401
+and do not try another method. Give API tokens an audience of their own. If the
+bearer audience is the browser client's ID, that client's ID tokens also pass as
+API tokens.
+
+An application that forwards API tokens to the service that verifies them, such
+as opaque API keys, uses `bearer_token` for the first step of the same rule. It
+returns `None` only when the request has no `Authorization` header.
+
 ```rust,ignore
 let config = AuthConfig::direct_oidc(
     "https://issuer.example",

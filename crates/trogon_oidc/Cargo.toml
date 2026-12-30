@@ -10,6 +10,7 @@ description = "Reusable OpenID Connect discovery and authorization-code flow pri
 [dependencies]
 base64 = "0.23"
 getrandom = { version = "0.4", features = ["std"] }
+http = { workspace = true }
 jsonwebtoken = { version = "12.0", default-features = false, features = ["aws_lc_rs"] }
 reqwest = { workspace = true, features = ["form"] }
 secrecy = { workspace = true }
