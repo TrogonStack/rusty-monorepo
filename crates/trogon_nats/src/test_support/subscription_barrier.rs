@@ -19,9 +19,9 @@ const CONFIRM_TIMEOUT: Duration = Duration::from_secs(10);
 #[non_exhaustive]
 pub enum ConfirmSubscribedError {
     #[error("subscribing to the confirmation inbox failed")]
-    Subscribe(#[source] SubscribeError),
+    Subscribe(#[from] SubscribeError),
     #[error("publishing to the confirmation inbox failed")]
-    Publish(#[source] PublishError),
+    Publish(#[from] PublishError),
     #[error("the server did not answer the subscription confirmation within {CONFIRM_TIMEOUT:?}")]
     TimedOut,
     #[error("the confirmation subscription closed before the server answered")]
@@ -39,14 +39,8 @@ pub enum ConfirmSubscribedError {
 /// received on the same connection.
 pub async fn confirm_subscribed(client: &Client) -> Result<(), ConfirmSubscribedError> {
     let inbox = client.new_inbox();
-    let mut echoed = client
-        .subscribe(inbox.clone())
-        .await
-        .map_err(ConfirmSubscribedError::Subscribe)?;
-    client
-        .publish(inbox, Bytes::new())
-        .await
-        .map_err(ConfirmSubscribedError::Publish)?;
+    let mut echoed = client.subscribe(inbox.clone()).await?;
+    client.publish(inbox, Bytes::new()).await?;
     match tokio::time::timeout(CONFIRM_TIMEOUT, echoed.next()).await {
         Ok(Some(_)) => Ok(()),
         Ok(None) => Err(ConfirmSubscribedError::Closed),
