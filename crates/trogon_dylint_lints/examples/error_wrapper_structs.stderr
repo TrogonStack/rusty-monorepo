@@ -1,0 +1,27 @@
+warning: `map_err` only wraps the error into `ReadError`, which `?` can do on its own
+  --> $DIR/error_wrapper_structs.rs:21:10
+   |
+LL |     input.map_err(|source| ReadError { source })?;
+   |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: add `#[from]` to the field of `ReadError` and drop the `map_err`
+   = note: `#[warn(redundant_error_mapping)]` on by default
+
+warning: `map_err` only wraps the error into `WriteError`, which `?` can do on its own
+  --> $DIR/error_wrapper_structs.rs:26:10
+   |
+LL |     input.map_err(WriteError)?;
+   |          ^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: add `#[from]` to the field of `WriteError` and drop the `map_err`
+
+warning: `map_err` only wraps the error into `DecodeError`, which `?` can do on its own
+  --> $DIR/error_wrapper_structs.rs:31:10
+   |
+LL |     input.map_err(|err| DecodeError(err))?;
+   |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: `DecodeError` already has `#[from]`, so drop the `map_err`
+
+warning: 3 warnings emitted
+

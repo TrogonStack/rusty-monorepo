@@ -1,18 +1,56 @@
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
 use clippy_utils::diagnostics::span_lint_and_then;
 use clippy_utils::res::MaybeDef;
 use clippy_utils::sym;
 use clippy_utils::ty::implements_trait;
+use rustc_data_structures::sync::Lock;
 use rustc_hir::def::{CtorKind, CtorOf, DefKind, Res};
 use rustc_hir::def_id::DefId;
 use rustc_hir::{
     Arm, BindingMode, Expr, ExprKind, GenericArg, HirId, MatchSource, PatKind, QPath, StructTailExpr, TyKind,
 };
-use rustc_lint::LateContext;
+use rustc_lint::{EarlyContext, EarlyLintPass, LateContext};
 use rustc_middle::ty::{self, Ty};
+use rustc_span::BytePos;
 
 use crate::REDUNDANT_ERROR_MAPPING;
 
-pub(crate) fn check_expr<'tcx>(cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
+// The derive helper attribute is gone by the time we can resolve the mapper.
+// Remember explicit sources so adding #[from] never creates a new error chain.
+#[derive(Clone, Default)]
+pub(crate) struct ErrorSources(Arc<Lock<BTreeSet<BytePos>>>);
+
+rustc_session::impl_lint_pass!(ErrorSources => []);
+
+impl EarlyLintPass for ErrorSources {
+    fn check_item(&mut self, _: &EarlyContext<'_>, item: &rustc_ast::Item) {
+        if let rustc_ast::ItemKind::Struct(_, _, data) = &item.kind {
+            self.record(data);
+        }
+    }
+
+    fn check_variant(&mut self, _: &EarlyContext<'_>, variant: &rustc_ast::Variant) {
+        self.record(&variant.data);
+    }
+}
+
+impl ErrorSources {
+    fn record(&self, data: &rustc_ast::VariantData) {
+        if let [field] = data.fields()
+            && !field.span.from_expansion()
+            && field
+                .attrs
+                .iter()
+                .any(|attr| attr.name().is_some_and(|name| name.as_str() == "source"))
+        {
+            self.0.lock().insert(field.span.lo());
+        }
+    }
+}
+
+pub(crate) fn check_expr<'tcx>(cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>, sources: &ErrorSources) {
     let ExprKind::Match(scrutinee, arms, MatchSource::TryDesugar(_)) = expr.kind else {
         return;
     };
@@ -58,15 +96,17 @@ pub(crate) fn check_expr<'tcx>(cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
     let ty::Adt(adt, args) = target.kind() else {
         return;
     };
-    let enum_id = cx.tcx.parent(variant_id);
-    // A derived `From` on a generic enum can overlap another one, or core's
+    let item_id = adt.did();
+    // A derived `From` on a generic type can overlap another one, or core's
     // `From<T> for T`, for some argument, and thiserror rejects a borrowed
     // source. `#[from]` exists only with thiserror.
-    if adt.did() != enum_id || !enum_id.is_local() || is_generic(cx, enum_id) || !derives_thiserror(cx, target) {
+    if !item_id.is_local() || is_generic(cx, item_id) || !derives_thiserror(cx, target) {
         return;
     }
 
-    let variant = adt.variant_with_id(variant_id);
+    let Some(variant) = adt.variants().iter().find(|variant| variant.def_id == variant_id) else {
+        return;
+    };
     if cx.tcx.def_span(variant_id).from_expansion() {
         return;
     }
@@ -102,7 +142,15 @@ pub(crate) fn check_expr<'tcx>(cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
         return;
     }
 
-    let name = format!("{}::{}", cx.tcx.item_name(enum_id), variant.name);
+    if !derived && field.name.as_str() != "source" && !sources.0.lock().contains(&cx.tcx.def_span(field.did).lo()) {
+        return;
+    }
+
+    let name = if adt.is_enum() {
+        format!("{}::{}", cx.tcx.item_name(item_id), variant.name)
+    } else {
+        variant.name.to_string()
+    };
     span_lint_and_then(
         cx,
         REDUNDANT_ERROR_MAPPING,
@@ -273,7 +321,7 @@ fn closure_body<'tcx>(cx: &LateContext<'tcx>, mapper: &'tcx Expr<'tcx>) -> Optio
     (!value.span.from_expansion()).then_some((parameter, value))
 }
 
-/// The variant `mapper` builds out of its argument and nothing else.
+/// The struct or variant `mapper` builds out of its argument and nothing else.
 fn wrapped_variant<'tcx>(cx: &LateContext<'tcx>, mapper: &'tcx Expr<'tcx>) -> Option<DefId> {
     if let ExprKind::Path(qpath) = mapper.kind {
         return tuple_variant(cx, &qpath, mapper.hir_id);
@@ -289,7 +337,7 @@ fn wrapped_variant<'tcx>(cx: &LateContext<'tcx>, mapper: &'tcx Expr<'tcx>) -> Op
         }
         ExprKind::Struct(qpath, [field], StructTailExpr::None) if is_parameter(cx, field.expr, parameter) => {
             match cx.qpath_res(qpath, body.hir_id) {
-                Res::Def(DefKind::Variant, variant) => Some(variant),
+                Res::Def(DefKind::Variant | DefKind::Struct, variant) => Some(variant),
                 _ => None,
             }
         }
@@ -299,7 +347,7 @@ fn wrapped_variant<'tcx>(cx: &LateContext<'tcx>, mapper: &'tcx Expr<'tcx>) -> Op
 
 fn tuple_variant(cx: &LateContext<'_>, qpath: &QPath<'_>, hir_id: HirId) -> Option<DefId> {
     match cx.qpath_res(qpath, hir_id) {
-        Res::Def(DefKind::Ctor(CtorOf::Variant, CtorKind::Fn), ctor) => Some(cx.tcx.parent(ctor)),
+        Res::Def(DefKind::Ctor(CtorOf::Variant | CtorOf::Struct, CtorKind::Fn), ctor) => Some(cx.tcx.parent(ctor)),
         _ => None,
     }
 }
@@ -361,17 +409,20 @@ fn derives_thiserror<'tcx>(cx: &LateContext<'tcx>, target: Ty<'tcx>) -> bool {
         return false;
     };
 
-    cx.tcx.non_blanket_impls_for_ty(error, target).any(|impl_id| {
-        cx.tcx
-            .expn_that_defined(impl_id)
-            .expn_data()
-            .macro_def_id
-            .is_some_and(|derive| cx.tcx.crate_name(derive.krate).as_str() == "thiserror_impl")
-    })
+    cx.tcx
+        .non_blanket_impls_for_ty(error, target)
+        .any(|id| is_thiserror_derive(cx, id))
 }
 
-/// Whether the `From<source>` impl of `target` was generated by a derive, which
-/// is what `#[from]` produces.
+fn is_thiserror_derive(cx: &LateContext<'_>, id: DefId) -> bool {
+    cx.tcx
+        .expn_that_defined(id)
+        .expn_data()
+        .macro_def_id
+        .is_some_and(|derive| cx.tcx.crate_name(derive.krate).as_str() == "thiserror_impl")
+}
+
+/// A different derive can implement `From` with its own conversion.
 fn has_derived_from<'tcx>(cx: &LateContext<'tcx>, target: Ty<'tcx>, source: Ty<'tcx>) -> bool {
     let Some(from) = cx.tcx.get_diagnostic_item(sym::From) else {
         return false;
@@ -379,6 +430,6 @@ fn has_derived_from<'tcx>(cx: &LateContext<'tcx>, target: Ty<'tcx>, source: Ty<'
 
     cx.tcx.non_blanket_impls_for_ty(from, target).any(|impl_id| {
         let trait_ref = cx.tcx.impl_trait_ref(impl_id).instantiate_identity();
-        cx.tcx.is_automatically_derived(impl_id) && normalize(cx, trait_ref.args.type_at(1)) == source
+        is_thiserror_derive(cx, impl_id) && normalize(cx, trait_ref.args.type_at(1)) == source
     })
 }

@@ -54,7 +54,7 @@ fn closure_tuple_form() -> Result<(), LoadError> {
     Ok(())
 }
 
-// Closure around a struct variant, with and without shorthand: fires.
+// Only the first mapping wraps a source. The other field is display-only.
 fn closure_struct_form() -> Result<(), LoadError> {
     parse().map_err(|source| LoadError::Parse { source })?;
     decode().map_err(|error| LoadError::Utf8 { error: error })?;
