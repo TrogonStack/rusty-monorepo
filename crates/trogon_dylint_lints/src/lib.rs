@@ -955,7 +955,10 @@ rustc_session::declare_lint! {
     /// `.map_err(Error::from)?`, `.map_err(Into::into)?`,
     /// `.map_err(|e| Error::from(e))?`, or `.map_err(|e| e.into())?`, when the
     /// mapper's result type is exactly the type `?` converts into. It applies to
-    /// any type, since dropping the `map_err` does not change behavior.
+    /// any type, since dropping the `map_err` does not change behavior. A path
+    /// that spells out a type the bare `?` would lose, such as
+    /// `<Error as From<Source>>::from` or `Into::<Error>::into`,
+    /// is left alone, because it may be what fixes a generic source type.
     ///
     /// The second is a mapper that only wraps the error in a variant of the enum
     /// `?` converts into: `.map_err(Error::Variant)?`,
@@ -973,13 +976,14 @@ rustc_session::declare_lint! {
     ///
     /// ### Out of scope
     ///
-    /// A `map_err` without `?` is left alone, as is macro code. So is a two step
+    /// A `map_err` without `?` is left alone, as is macro code and a closure that
+    /// annotates its parameter. So is a two step
     /// conversion, such as mapping into an error that `?` then boxes.
     ///
     /// For the variant case, a source type that another variant also holds, in any field and possibly
     /// inside an `Option`, is ambiguous: `map_err` picks the meaning. Variants
     /// with more fields, mappers that add context or convert the error, enums
-    /// with type or const parameters, enums from other crates, enums whose
+    /// with generic parameters, enums from other crates, enums whose
     /// `Error` impl is not derived by thiserror, enums with a hand written `From`
     /// for the source type, and a `?` that converts into other generic arguments
     /// are left alone.

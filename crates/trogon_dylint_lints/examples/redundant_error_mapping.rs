@@ -296,19 +296,20 @@ fn optional_from() -> Result<(), OptionalError> {
 // `?` already makes this `From` call: fires.
 fn repeated_path() -> Result<(), LoadError> {
     owned().map_err(LoadError::from)?;
-    owned().map_err(<LoadError as From<FromUtf8Error>>::from)?;
+    owned().map_err(<LoadError as From<_>>::from)?;
     Ok(())
 }
 
-fn repeated_into() -> Result<(), LoadError> {
-    owned().map_err(Into::<LoadError>::into)?;
+struct LoneError;
+
+fn repeated_into() -> Result<(), LoneError> {
+    Err(LoneError).map_err(Into::into)?;
     Ok(())
 }
 
 fn repeated_closure() -> Result<(), LoadError> {
     owned().map_err(|error| LoadError::from(error))?;
     owned().map_err(|error| -> LoadError { error.into() })?;
-    owned().map_err(|error| Into::<LoadError>::into(error))?;
     Ok(())
 }
 
@@ -359,6 +360,77 @@ fn coerced(text: &String) -> Result<(), Message> {
 // No `?`: no warning.
 fn repeated_tail() -> Result<(), LoadError> {
     owned().map_err(LoadError::from)
+}
+
+fn produce<E: Default>() -> Result<(), E> {
+    Err(E::default())
+}
+
+#[derive(Debug, Default, thiserror::Error)]
+#[error("default")]
+struct DefaultError;
+
+#[derive(Debug, thiserror::Error)]
+enum DefaultedError {
+    #[error("default")]
+    Default(#[from] DefaultError),
+}
+
+// The annotation is what fixes `produce`'s error type: no warning.
+fn annotated_repeat() -> Result<(), DefaultedError> {
+    produce().map_err(|error: DefaultError| DefaultedError::from(error))?;
+    Ok(())
+}
+
+fn annotated_variant() -> Result<(), DefaultedError> {
+    produce().map_err(|error: DefaultError| DefaultedError::Default(error))?;
+    Ok(())
+}
+
+struct IntoOnly;
+
+impl Into<LoadError> for IntoOnly {
+    fn into(self) -> LoadError {
+        LoadError::Io(io::Error::other("into"))
+    }
+}
+
+// `?` needs `LoadError: From<IntoOnly>`, which does not exist: no warning.
+fn into_without_from() -> Result<(), LoadError> {
+    Err(IntoOnly).map_err(Into::<LoadError>::into)?;
+    Err(IntoOnly).map_err(|error| -> LoadError { error.into() })?;
+    Ok(())
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("borrowed")]
+struct BorrowedCauseError<'a>(&'a str);
+
+#[derive(Debug, thiserror::Error)]
+enum BorrowedError<'a> {
+    #[error("cause")]
+    Cause(BorrowedCauseError<'a>),
+}
+
+// thiserror rejects `#[from]` on a borrowed source: no warning.
+fn borrowed<'a>(cause: BorrowedCauseError<'a>) -> Result<(), BorrowedError<'a>> {
+    Err(cause).map_err(BorrowedError::Cause)?;
+    Ok(())
+}
+
+// The path is what fixes `produce`'s error type: no warning.
+fn explicit_types() -> Result<(), DefaultedError> {
+    produce().map_err(<DefaultedError as From<DefaultError>>::from)?;
+    produce().map_err(<DefaultError as Into<DefaultedError>>::into)?;
+    produce().map_err(|error| <DefaultedError as From<DefaultError>>::from(error))?;
+    Ok(())
+}
+
+// Spelled out type arguments are left alone: no warning.
+fn explicit_arguments() -> Result<(), LoadError> {
+    owned().map_err(Into::<LoadError>::into)?;
+    owned().map_err(|error| Into::<LoadError>::into(error))?;
+    Ok(())
 }
 
 fn main() {}

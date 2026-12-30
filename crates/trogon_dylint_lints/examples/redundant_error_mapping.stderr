@@ -82,21 +82,21 @@ LL |     owned().map_err(LoadError::from)?;
 warning: `map_err` repeats the `From` conversion that `?` already makes
   --> $DIR/redundant_error_mapping.rs:299:12
    |
-LL |     owned().map_err(<LoadError as From<FromUtf8Error>>::from)?;
-   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+LL |     owned().map_err(<LoadError as From<_>>::from)?;
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    |
    = help: drop the `map_err` and keep the `?`
 
 warning: `map_err` repeats the `From` conversion that `?` already makes
-  --> $DIR/redundant_error_mapping.rs:304:12
+  --> $DIR/redundant_error_mapping.rs:306:19
    |
-LL |     owned().map_err(Into::<LoadError>::into)?;
-   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+LL |     Err(LoneError).map_err(Into::into)?;
+   |                   ^^^^^^^^^^^^^^^^^^^^
    |
    = help: drop the `map_err` and keep the `?`
 
 warning: `map_err` repeats the `From` conversion that `?` already makes
-  --> $DIR/redundant_error_mapping.rs:309:12
+  --> $DIR/redundant_error_mapping.rs:311:12
    |
 LL |     owned().map_err(|error| LoadError::from(error))?;
    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -104,7 +104,7 @@ LL |     owned().map_err(|error| LoadError::from(error))?;
    = help: drop the `map_err` and keep the `?`
 
 warning: `map_err` repeats the `From` conversion that `?` already makes
-  --> $DIR/redundant_error_mapping.rs:310:12
+  --> $DIR/redundant_error_mapping.rs:312:12
    |
 LL |     owned().map_err(|error| -> LoadError { error.into() })?;
    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -112,15 +112,7 @@ LL |     owned().map_err(|error| -> LoadError { error.into() })?;
    = help: drop the `map_err` and keep the `?`
 
 warning: `map_err` repeats the `From` conversion that `?` already makes
-  --> $DIR/redundant_error_mapping.rs:311:12
-   |
-LL |     owned().map_err(|error| Into::<LoadError>::into(error))?;
-   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-   |
-   = help: drop the `map_err` and keep the `?`
-
-warning: `map_err` repeats the `From` conversion that `?` already makes
-  --> $DIR/redundant_error_mapping.rs:317:11
+  --> $DIR/redundant_error_mapping.rs:318:11
    |
 LL |     read().map_err(io::Error::from)?;
    |           ^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -128,12 +120,12 @@ LL |     read().map_err(io::Error::from)?;
    = help: drop the `map_err` and keep the `?`
 
 warning: `map_err` repeats the `From` conversion that `?` already makes
-  --> $DIR/redundant_error_mapping.rs:323:11
+  --> $DIR/redundant_error_mapping.rs:324:11
    |
 LL |     read().map_err(Box::<dyn std::error::Error>::from)?;
    |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    |
    = help: drop the `map_err` and keep the `?`
 
-warning: 17 warnings emitted
+warning: 16 warnings emitted
 

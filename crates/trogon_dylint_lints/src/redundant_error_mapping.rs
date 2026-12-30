@@ -4,9 +4,11 @@ use clippy_utils::sym;
 use clippy_utils::ty::implements_trait;
 use rustc_hir::def::{CtorKind, CtorOf, DefKind, Res};
 use rustc_hir::def_id::DefId;
-use rustc_hir::{Arm, BindingMode, Expr, ExprKind, HirId, MatchSource, PatKind, QPath, StructTailExpr};
+use rustc_hir::{
+    Arm, BindingMode, Expr, ExprKind, GenericArg, HirId, MatchSource, PatKind, QPath, StructTailExpr, TyKind,
+};
 use rustc_lint::LateContext;
-use rustc_middle::ty::{self, GenericParamDefKind, Ty};
+use rustc_middle::ty::{self, Ty};
 
 use crate::REDUNDANT_ERROR_MAPPING;
 
@@ -58,7 +60,8 @@ pub(crate) fn check_expr<'tcx>(cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
     };
     let enum_id = cx.tcx.parent(variant_id);
     // A derived `From` on a generic enum can overlap another one, or core's
-    // `From<T> for T`, for some argument. `#[from]` exists only with thiserror.
+    // `From<T> for T`, for some argument, and thiserror rejects a borrowed
+    // source. `#[from]` exists only with thiserror.
     if adt.did() != enum_id || !enum_id.is_local() || is_generic(cx, enum_id) || !derives_thiserror(cx, target) {
         return;
     }
@@ -187,8 +190,30 @@ fn converts_between<'tcx>(
 ) -> bool {
     matches!(
         cx.qpath_res(qpath, hir_id),
-        Res::Def(DefKind::AssocFn, method) if is_conversion(cx, method, hir_id, source, target)
+        Res::Def(DefKind::AssocFn, method)
+            if !spells_out_types(cx, qpath, method) && is_conversion(cx, method, hir_id, source, target)
     )
+}
+
+/// Whether the path names a type the bare `?` would lose, which may be the only
+/// thing fixing a generic source type: a generic argument of the trait or
+/// method, or the `Self` of `into`, which is the source.
+fn spells_out_types(cx: &LateContext<'_>, qpath: &QPath<'_>, method: DefId) -> bool {
+    let segments = match qpath {
+        QPath::Resolved(_, path) => &path.segments[path.segments.len().saturating_sub(2)..],
+        QPath::TypeRelative(_, segment) => std::slice::from_ref(*segment),
+    };
+    let names_argument = segments
+        .iter()
+        .flat_map(|segment| segment.args().args)
+        .any(|arg| !matches!(arg, GenericArg::Infer(_)));
+    let names_source = !matches!(qpath, QPath::Resolved(None, _))
+        && cx
+            .tcx
+            .trait_of_assoc(method)
+            .is_some_and(|trait_id| cx.tcx.is_diagnostic_item(sym::Into, trait_id));
+
+    names_argument || names_source
 }
 
 /// The trait arguments are compared, not the argument expression's type, so a
@@ -206,6 +231,11 @@ fn is_conversion<'tcx>(
     let (self_ty, parameter) = if cx.tcx.is_diagnostic_item(sym::From, trait_id) {
         (target, source)
     } else if cx.tcx.is_diagnostic_item(sym::Into, trait_id) {
+        // `?` goes through `From`, which a hand written `Into` does not give.
+        let from = cx.tcx.get_diagnostic_item(sym::From);
+        if !from.is_some_and(|from| implements_trait(cx, target, from, &[source.into()])) {
+            return false;
+        }
         (source, target)
     } else {
         return false;
@@ -215,11 +245,16 @@ fn is_conversion<'tcx>(
     args.type_at(0) == self_ty && args.type_at(1) == parameter
 }
 
-/// The parameter and body of a closure that takes its one argument by value.
+/// The parameter and body of a closure that takes its one argument by value,
+/// without naming its type.
 fn closure_body<'tcx>(cx: &LateContext<'tcx>, mapper: &'tcx Expr<'tcx>) -> Option<(HirId, &'tcx Expr<'tcx>)> {
     let ExprKind::Closure(closure) = mapper.kind else {
         return None;
     };
+    // An annotated parameter may be what fixes a generic source type.
+    if !matches!(closure.fn_decl.inputs, [ty] if matches!(ty.kind, TyKind::Infer(()))) {
+        return None;
+    }
     let body = cx.tcx.hir_body(closure.body);
     let [param] = body.params else {
         return None;
@@ -306,11 +341,7 @@ fn is_error<'tcx>(cx: &LateContext<'tcx>, ty: Ty<'tcx>) -> bool {
 }
 
 fn is_generic(cx: &LateContext<'_>, item: DefId) -> bool {
-    cx.tcx
-        .generics_of(item)
-        .own_params
-        .iter()
-        .any(|param| !matches!(param.kind, GenericParamDefKind::Lifetime))
+    !cx.tcx.generics_of(item).own_params.is_empty()
 }
 
 fn option_payload<'tcx>(cx: &LateContext<'tcx>, ty: Ty<'tcx>) -> Option<Ty<'tcx>> {
