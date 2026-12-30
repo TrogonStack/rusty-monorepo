@@ -9,6 +9,9 @@ fn declaring(backends: &[(&str, &str)]) -> SecretsSection {
         if *kind == "onepassword" {
             text.push_str("account = \"my.1password.com\"\n");
         }
+        if *kind == "aws_secrets_manager" {
+            text.push_str("profile = \"testing\"\nregion = \"us-west-2\"\n");
+        }
         if *kind == "gcp_secret_manager" {
             text.push_str("project = \"my-project\"\naccount = \"deployer@my-project.iam.gserviceaccount.com\"\n");
         }
@@ -574,7 +577,7 @@ fn a_table_with_no_address_is_refused_at_parse_and_lists_the_spellings() {
     let err = parse_raw(r#"{ backend = "op" }"#).expect_err("an address is required");
     assert!(err.contains("no address"), "{err}");
     assert!(
-        err.contains("`path` and `key` (keychain, openbao), `ref` (onepassword) or `secret` (gcp_secret_manager)"),
+        err.contains("`path` and `key` (keychain, openbao), `ref` (onepassword) or `secret` (gcp_secret_manager, aws_secrets_manager)"),
         "{err}"
     );
 }
@@ -731,4 +734,16 @@ fn a_secret_id_that_is_not_one_is_refused_while_the_config_is_in_view() {
 #[test]
 fn a_secret_manager_secret_is_a_writable_kind() {
     assert!(BackendKind::GcpSecretManager.is_writable());
+}
+
+#[test]
+fn aws_declarations_round_trip_the_full_arn() {
+    let declaration =
+        r#"{ backend = "aws", secret = "arn:aws:secretsmanager:us-west-2:123456789012:secret:key-AbCd12" }"#;
+    let var = resolve(declaration, &[("aws", "aws_secrets_manager")]).expect("valid declaration");
+    assert_eq!(var.declaration(), declaration, "retain the entire ARN");
+    assert!(
+        var.put_command().expect("writable").contains("--secret "),
+        "offer a secret address"
+    );
 }

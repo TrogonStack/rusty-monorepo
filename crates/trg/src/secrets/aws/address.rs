@@ -96,6 +96,13 @@ pub struct AwsSecretArn {
 }
 
 impl AwsSecretArn {
+    #[cfg_attr(
+        dylint_lib = "trogon_dylint_lints",
+        expect(
+            discarded_error_source,
+            reason = "A malformed ARN may contain a pasted secret. Keep all untrusted address fragments out of errors."
+        )
+    )]
     pub fn parse(raw: &str) -> Result<Self, AwsSecretArnError> {
         let mut fields = raw
             .strip_prefix("arn:aws:secretsmanager:")

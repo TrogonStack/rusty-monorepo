@@ -51,6 +51,13 @@ impl AwsBackend {
         ))
     }
 
+    #[cfg_attr(
+        dylint_lib = "trogon_dylint_lints",
+        expect(
+            discarded_error_source,
+            reason = "Decoder diagnostics may contain the secret payload, so report a fixed message only."
+        )
+    )]
     pub(super) async fn request<T: DeserializeOwned>(
         &self,
         service: &'static str,
@@ -84,6 +91,13 @@ impl AwsBackend {
     }
 }
 
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    expect(
+        discarded_error_source,
+        reason = "Transport diagnostics must not disclose the CLI environment, stdin or program path."
+    )
+)]
 async fn invoke(
     mut command: Command,
     operation: &'static str,
