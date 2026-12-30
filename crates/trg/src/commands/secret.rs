@@ -24,7 +24,8 @@ use crate::secrets::mirror as secrets_mirror;
 use crate::secrets::onepassword::{OnePasswordReference, OpRead};
 use crate::secrets::telemetry::record_error;
 use crate::secrets::{
-    vars, Backend, BackendKind, GcpSecretId, Registry, SecretAddress, SecretKey, SecretMap, SecretName, SecretPath,
+    vars, Backend, BackendConfig, BackendKind, GcpSecretId, Registry, SecretAddress, SecretKey, SecretMap, SecretName,
+    SecretPath,
 };
 use crate::secrets::{Mirror, MirrorError, MirrorOutcome, TargetOutcomes};
 use crate::telemetry::semconv::trg::SECRETS_MIRROR_NAME;
@@ -338,7 +339,7 @@ async fn get(registry: &Registry, args: &GetArgs) -> Result<ExitCode, String> {
     let backend = registry.resolve(&raw.backend).map_err(|e| e.to_string())?;
     record_kind(&backend);
     let var =
-        SecretVar::resolve_at(kind_of(registry, &raw.backend)?, &raw, VarSite::Flags).map_err(|e| e.to_string())?;
+        SecretVar::resolve_at(declaration(registry, &raw.backend)?, &raw, VarSite::Flags).map_err(|e| e.to_string())?;
 
     let value = read(&backend, &var).await?;
 
@@ -365,12 +366,12 @@ async fn get(registry: &Registry, args: &GetArgs) -> Result<ExitCode, String> {
 )]
 async fn get_with_fallbacks(registry: &Registry, args: &GetArgs, raw: &RawSecretVar) -> Result<ExitCode, String> {
     let primary =
-        SecretVar::resolve_at(kind_of(registry, &raw.backend)?, raw, VarSite::Flags).map_err(|e| e.to_string())?;
+        SecretVar::resolve_at(declaration(registry, &raw.backend)?, raw, VarSite::Flags).map_err(|e| e.to_string())?;
     let mut addresses = vec![primary];
     for (i, fallback) in args.fallbacks.iter().enumerate() {
         addresses.push(
             SecretVar::resolve_at(
-                kind_of(registry, &fallback.backend)?,
+                declaration(registry, &fallback.backend)?,
                 fallback,
                 VarSite::fallback_flag(i + 1),
             )
@@ -455,14 +456,15 @@ async fn put(registry: &Registry, args: &PutArgs) -> Result<ExitCode, String> {
     // Checked before stdin is read, so a read-only backend is rejected without
     // first consuming a piped secret or prompting an interactive user for one
     // that was never going to be written.
-    let kind = kind_of(registry, &args.common.backend)?;
+    let config = declaration(registry, &args.common.backend)?;
+    let kind = config.kind();
     if !kind.is_writable() {
         return Err(read_only(&args.common.backend, kind));
     }
 
     // The address is checked as a declaration would be, for the same reasons
     // and with the same messages, and before stdin is read for the same one.
-    let var = SecretVar::resolve_at(kind, &args.raw()?, VarSite::Flags).map_err(|e| e.to_string())?;
+    let var = SecretVar::resolve_at(config, &args.raw()?, VarSite::Flags).map_err(|e| e.to_string())?;
     let name = var.backend();
 
     let value = read_value()?;
@@ -737,9 +739,8 @@ fn mirror_summary(results: &[Vec<TargetResult<'_>>], apply: bool) -> String {
     line
 }
 
-/// The declared kind of a backend that has already resolved.
-fn kind_of(registry: &Registry, name: &str) -> Result<BackendKind, String> {
-    registry.kind_of(name).ok_or_else(|| {
+fn declaration<'a>(registry: &'a Registry, name: &str) -> Result<&'a BackendConfig, String> {
+    registry.declaration(name).ok_or_else(|| {
         format!(
             "`{name}` is not a declared secrets backend; declared: {}",
             registry.names()

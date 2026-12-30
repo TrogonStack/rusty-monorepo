@@ -113,9 +113,12 @@ fails every target of its mirror.
 ## Mirror a secret into AWS Secrets Manager
 
 Create the secret container and its access policy first. Copy its full ARN,
-including the six-character suffix. Use AWS CLI v2 with an authenticated
+including the six-character suffix. Only the commercial AWS partition
+(`arn:aws:secretsmanager:`) is supported. GovCloud and China ARNs are
+unsupported. Use AWS CLI v2 with an authenticated
 profile in the same region. Disable CLI history before reading secrets.
-Use a UTF-8 string of 1 to 65,536 bytes. The CLI converts carriage returns
+Use a UTF-8 string of 1 to 65,536 bytes. A mirror rejects an empty source
+or a single line feed (`\n`). The CLI converts carriage returns
 to line feeds, so the backend rejects carriage returns before a write.
 Binary secrets and automatic rotation are outside this workflow.
 

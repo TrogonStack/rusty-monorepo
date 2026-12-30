@@ -87,8 +87,15 @@ esac"#
 async fn errors_never_disclose_cli_output_or_authorize_initialization() {
     let arn = AwsSecretArn::parse(ARN).expect("ARN");
     for body in [
-        "echo 'AccessDeniedException test-only' >&2; exit 1".to_string(),
-        "echo 'ResourceNotFoundException test-only' >&2; exit 1".to_string(),
+        "echo 'AccessDeniedException test-only' >&2; exit 1",
+        "echo 'ResourceNotFoundException test-only' >&2; exit 1",
+    ] {
+        let (_dir, aws) = backend(body);
+        let error = aws.get_latest(&arn).await.expect_err("read failed");
+        assert!(error.allows_fallback(), "unavailable sources allow fallback");
+        assert!(!format!("{error:?}{error}").contains("test-only"), "redact CLI output");
+    }
+    for body in [
         "echo 'test-only'".to_string(),
         format!(r#"echo '{{"ARN":"{ARN}","LastChangedDate":1,"VersionIdsToStages":{{"{VERSION}":["AWSPREVIOUS"]}}}}'"#),
         format!(r#"echo '{{"ARN":"{ARN}","LastChangedDate":1,"DeletedDate":2}}'"#),
@@ -97,6 +104,7 @@ async fn errors_never_disclose_cli_output_or_authorize_initialization() {
         let (_dir, aws) = backend(&body);
         let error = aws.get_latest(&arn).await.expect_err("fail closed");
         assert!(!format!("{error:?}{error}").contains("test-only"), "redact CLI output");
+        assert!(!error.allows_fallback(), "invalid replies must stop selection");
     }
 }
 
@@ -115,5 +123,22 @@ async fn mismatch_and_history_stop_before_access() {
     assert!(
         !fs::read_to_string(argv).expect("argv").contains("secretsmanager"),
         "no data call"
+    );
+}
+
+#[tokio::test]
+async fn superseded_version_stops_fallback() {
+    let arn = AwsSecretArn::parse(ARN).expect("ARN");
+    let (_dir, aws) = backend(&format!(
+        r#"case "$4" in
+describe-secret) printf '%s' '{{"ARN":"{ARN}","LastChangedDate":1,"VersionIdsToStages":{{"{VERSION}":["AWSCURRENT"]}}}}';;
+get-secret-value) echo '(InvalidRequestException)' >&2; exit 1;;
+*) exit 2;;
+esac"#
+    ));
+    let error = aws.get_latest(&arn).await.expect_err("current stage changed");
+    assert!(
+        !error.allows_fallback(),
+        "never switch sources after a version mismatch"
     );
 }

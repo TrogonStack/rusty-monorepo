@@ -440,7 +440,7 @@ impl SecretVar {
     /// are required, which is why this cannot happen while deserialising a
     /// single table.
     pub fn resolve(raw: &RawSecretVar, secrets: &SecretsSection, site: VarSite) -> Result<Self, SecretVarError> {
-        let Some(kind) = secrets.kind_of(&raw.backend) else {
+        let Some(config) = secrets.backends.get(&raw.backend) else {
             let declared = secrets.declared_names();
             return Err(if declared.is_empty() {
                 SecretVarError::NoBackendsDeclared {
@@ -456,25 +456,18 @@ impl SecretVar {
             });
         };
 
-        let var = Self::resolve_at(kind, raw, site.clone())?;
-        if let (SecretAddress::AwsSecretsManager(reference), Some(BackendConfig::AwsSecretsManager(config))) =
-            (var.address(), secrets.backends.get(var.backend()))
+        Self::resolve_at(config, raw, site)
+    }
+
+    /// Validate flags and declarations against the same backend settings before any read.
+    pub fn resolve_at(config: &BackendConfig, raw: &RawSecretVar, site: VarSite) -> Result<Self, SecretVarError> {
+        let address = parse_address(config.kind(), raw, &site)?;
+        if let (SecretAddress::AwsSecretsManager(reference), BackendConfig::AwsSecretsManager(aws)) = (&address, config)
         {
-            if reference.secret().region() != &config.region {
+            if reference.secret().region() != &aws.region {
                 return Err(SecretVarError::RegionMismatch { site });
             }
         }
-        Ok(var)
-    }
-
-    /// The same, against a kind the caller has already looked up.
-    ///
-    /// `trg secret` names a backend the registry resolved rather than a
-    /// `[secrets.backends]` table it can hand over, and the rule about which
-    /// vocabulary that backend speaks has to be the same one either way, or
-    /// a var that loads would be refused on the command line.
-    pub fn resolve_at(kind: BackendKind, raw: &RawSecretVar, site: VarSite) -> Result<Self, SecretVarError> {
-        let address = parse_address(kind, raw, &site)?;
         Ok(Self {
             backend: raw.backend.clone(),
             address,

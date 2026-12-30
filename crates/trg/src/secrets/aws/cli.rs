@@ -78,6 +78,20 @@ impl AwsBackend {
             if diagnostic.contains("(AccessDeniedException)") || diagnostic.contains("(AccessDenied)") {
                 return Err(SecretsError::PermissionDenied(format!("AWS denied {operation}")));
             }
+            // Describe already selected a current version. A rejected version/stage
+            // pair must stop the read even when the caller supplied a fallback.
+            if operation == "get-secret-value"
+                && [
+                    "(ResourceNotFoundException)",
+                    "(InvalidRequestException)",
+                    "(InvalidParameterException)",
+                    "(DecryptionFailure)",
+                ]
+                .iter()
+                .any(|code| diagnostic.contains(code))
+            {
+                return Err(invalid_response());
+            }
             if diagnostic.contains("(ResourceNotFoundException)") {
                 return Err(SecretsError::Unavailable(format!(
                     "AWS {operation}: secret or version not found, provision the container first"

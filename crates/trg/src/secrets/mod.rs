@@ -137,6 +137,9 @@ pub enum SecretsError {
     #[error("secrets backend unavailable: {0}")]
     Unavailable(String),
 
+    #[error("AWS returned an unexpected secret, version, or payload")]
+    InvalidAwsResponse,
+
     #[error("secrets backend transport: {0}")]
     Transport(String),
 
@@ -214,7 +217,7 @@ impl SecretsError {
             Self::Unauthenticated { .. } => "unauthenticated",
             Self::Unavailable(_) => "unavailable",
             Self::Transport(_) => "transport",
-            Self::Malformed { .. } => "malformed",
+            Self::Malformed { .. } | Self::InvalidAwsResponse => "malformed",
             Self::MalformedItem { .. } => "malformed_item",
             Self::AmbiguousField { .. } => "ambiguous_field",
             Self::PermissionDenied(_) => "permission_denied",
@@ -244,7 +247,8 @@ impl SecretsError {
             | Self::Transport(_)
             | Self::PermissionDenied(_)
             | Self::MissingContainer { .. } => true,
-            Self::Malformed { .. }
+            Self::InvalidAwsResponse
+            | Self::Malformed { .. }
             | Self::MalformedItem { .. }
             | Self::AmbiguousField { .. }
             | Self::Unsupported { .. } => false,

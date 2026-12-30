@@ -311,6 +311,10 @@ impl Registry {
         self.declared.is_empty()
     }
 
+    pub(crate) fn declaration(&self, name: &str) -> Option<&BackendConfig> {
+        self.declared.get(name)
+    }
+
     /// The `kind` a declared backend was given, whether or not it builds.
     pub fn kind_of(&self, name: &str) -> Option<BackendKind> {
         self.declared.get(name).map(BackendConfig::kind)

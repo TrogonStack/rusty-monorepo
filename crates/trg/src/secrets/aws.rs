@@ -63,7 +63,7 @@ impl VersionResponse {
 }
 
 fn invalid_response() -> SecretsError {
-    SecretsError::Unavailable("AWS returned an unexpected secret, version, or payload".into())
+    SecretsError::InvalidAwsResponse
 }
 
 impl AwsBackend {
