@@ -1,4 +1,4 @@
-use super::{ensure_regular_file, split_scheme, validate_seed, SettingError, SEED_PREFIXES};
+use super::{key_pair_from_seed, read_regular_file, split_scheme, SettingError, SEED_PREFIXES};
 use std::path::{Path, PathBuf};
 
 /// A filesystem location written as a bare path or as `file://path`.
@@ -33,9 +33,7 @@ impl Location {
     /// Errors never echo the path, because a mistyped inline seed is read as
     /// a path.
     pub async fn read_seed(&self) -> Result<String, SettingError> {
-        let path = self.path()?;
-        ensure_regular_file(path).await.map_err(SettingError::SeedFileRead)?;
-        let contents = tokio::fs::read_to_string(path)
+        let contents = read_regular_file(self.path()?)
             .await
             .map_err(SettingError::SeedFileRead)?;
         let seed = contents
@@ -43,7 +41,7 @@ impl Location {
             .map(str::trim)
             .find(|line| SEED_PREFIXES.iter().any(|prefix| line.starts_with(prefix)))
             .ok_or(SettingError::NoSeedFound)?;
-        validate_seed(seed)?;
+        key_pair_from_seed(seed)?;
         Ok(seed.to_owned())
     }
 }

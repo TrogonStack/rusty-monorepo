@@ -6,9 +6,9 @@ use crate::credential_value::{CredentialValue, Location};
 /// [`NatsSettings`](crate::settings::NatsSettings) for the precedence. A token
 /// is not an identity: it travels next to one in [`NatsAuth`].
 ///
-/// `Credentials`, `NKey`, and `Jwt` resolve from settings, but connecting with
-/// them fails with [`SettingError::SigningUnsupported`](crate::SettingError::SigningUnsupported)
-/// until NKey signing is supported.
+/// Files and references are read once, when the connection is set up. A
+/// reconnect signs with the same key and sends the same JWT, so a rotated
+/// credential needs a new connection.
 #[derive(Clone, Default)]
 pub enum NatsIdentity {
     /// A `.creds` file.

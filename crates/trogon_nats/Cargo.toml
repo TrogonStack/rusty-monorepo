@@ -37,12 +37,13 @@ test-support = [
 test-support-docker = ["test-support", "dep:testcontainers-modules"]
 
 [dependencies]
-async-nats = { version = "0.53", default-features = false }
+async-nats = { version = "0.53", default-features = false, features = ["nkeys"] }
 trogon-std = { workspace = true }
-# The three below are already dependencies of async-nats, so they add no new crates to the tree.
+# The four below are already dependencies of async-nats, so they add no new crates to the tree.
 bytes = "1"
 futures-core = "0.3"
 futures-util = { version = "0.3", default-features = false }
+nkeys = "0.4"
 opentelemetry = { version = "0.33", default-features = false, features = ["trace"], optional = true }
 rustls = { version = "0.23", default-features = false, features = ["std"], optional = true }
 secrecy = { workspace = true }
@@ -54,6 +55,7 @@ tracing = "0.1"
 tracing-opentelemetry = { version = "0.34", default-features = false, optional = true }
 
 [dev-dependencies]
+base64 = "0.22"
 opentelemetry = { version = "0.33", features = ["trace"] }
 opentelemetry_sdk = { version = "0.33", features = ["trace"] }
 serde_json = { workspace = true }
