@@ -6,7 +6,9 @@ use trogon_std::env::InMemoryEnv;
 use secrecy::ExposeSecret;
 use trogon_nats::{CredentialValue, Location, SettingError};
 
-const TEST_SEED: &str = "SUAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+fn user_seed() -> String {
+    nkeys::KeyPair::new_user().seed().unwrap()
+}
 
 fn env_with(pairs: &[(&str, &str)]) -> InMemoryEnv {
     let mut env = InMemoryEnv::new();
@@ -167,7 +169,7 @@ fn seed_file(contents: &str) -> (tempfile::NamedTempFile, Location) {
 
 #[tokio::test]
 async fn location_read_seed_accepts_plain_seed_file() {
-    let seed = TEST_SEED.to_owned();
+    let seed = user_seed();
     let (_file, location) = seed_file(&format!("\n {seed} \n"));
 
     assert_eq!(location.read_seed().await.unwrap(), seed);
@@ -175,7 +177,7 @@ async fn location_read_seed_accepts_plain_seed_file() {
 
 #[tokio::test]
 async fn location_read_seed_accepts_decorated_creds_file() {
-    let seed = TEST_SEED.to_owned();
+    let seed = user_seed();
     let (_file, location) = seed_file(&format!(
         "-----BEGIN NATS USER JWT-----\neyJ0eXAiOiJKV1QifQ.e30.sig\n------END NATS USER JWT------\n\n-----BEGIN USER NKEY SEED-----\n{seed}\n------END USER NKEY SEED------\n"
     ));
@@ -204,6 +206,20 @@ async fn location_read_seed_rejects_malformed_seed() {
     assert!(matches!(location.read_seed().await, Err(SettingError::InvalidSeed(_))));
 }
 
+#[tokio::test]
+async fn location_read_seed_rejects_a_mistyped_seed_without_echoing_it() {
+    let mut seed = user_seed();
+    let last = if seed.ends_with('A') { 'B' } else { 'A' };
+    seed.pop();
+    seed.push(last);
+    let (_file, location) = seed_file(&seed);
+
+    let err = location.read_seed().await.unwrap_err();
+
+    assert!(matches!(err, SettingError::InvalidSeed(_)));
+    assert!(!format!("{err} {err:?}").contains(&seed));
+}
+
 #[test]
 fn debug_redacts_literals_only() {
     let literal = format!("{:?}", CredentialValue::parse("super-secret").unwrap());
@@ -228,13 +244,5 @@ fn missing_companion_names_the_other_setting() {
     assert_eq!(
         SettingError::MissingCompanion("NATS_KEY").to_string(),
         "must be set together with NATS_KEY"
-    );
-}
-
-#[test]
-fn signing_unsupported_names_the_methods() {
-    assert_eq!(
-        SettingError::SigningUnsupported.to_string(),
-        "NKey signing (creds files, NKey seeds, JWT) is not supported yet"
     );
 }

@@ -146,22 +146,13 @@ async fn a_malformed_selected_identity_does_not_fall_back() {
 }
 
 #[tokio::test]
-async fn every_signed_identity_fails_explicitly() {
-    for (pairs, setting) in [
-        (&[("NATS_CREDS", "/c.creds")][..], "NATS_CREDS"),
-        (&[("NATS_NKEY", "/n.seed")][..], "NATS_NKEY"),
-        (&[("NATS_JWT", "jwt"), ("NATS_SEED", "seed")][..], "NATS_JWT"),
+async fn an_unusable_signed_identity_does_not_fall_back_to_the_token() {
+    for pairs in [
+        &[("NATS_CREDS", "/nonexistent/c.creds"), ("NATS_TOKEN", "tok")][..],
+        &[("NATS_NKEY", "/nonexistent/n.seed"), ("NATS_TOKEN", "tok")][..],
+        &[("NATS_JWT", "jwt"), ("NATS_SEED", "seed"), ("NATS_TOKEN", "tok")][..],
     ] {
-        let err = failure(pairs).await;
-
-        assert!(
-            matches!(
-                err,
-                ConnectError::InvalidSetting { setting: found, error: SettingError::SigningUnsupported }
-                    if found == setting
-            ),
-            "{setting}"
-        );
+        failure(pairs).await;
     }
 }
 

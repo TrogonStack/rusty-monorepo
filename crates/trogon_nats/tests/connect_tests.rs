@@ -72,7 +72,7 @@ fn reconnect_policy_accepts_setup_specific_defaults() {
 #[test]
 fn connect_error_display_invalid_credentials() {
     let err = ConnectError::InvalidCredentials(std::io::Error::new(std::io::ErrorKind::NotFound, "file not found"));
-    assert_eq!(err.to_string(), "Failed to load credentials file: file not found");
+    assert_eq!(err.to_string(), "Invalid NATS_CREDS: file not found");
     assert!(std::error::Error::source(&err).is_some());
 }
 
@@ -94,45 +94,12 @@ async fn options_accept_plain_auth_methods() {
 }
 
 #[tokio::test]
-async fn signed_auth_fails_instead_of_connecting_unauthenticated() {
-    let cases = [
-        (
-            NatsIdentity::Credentials(Location::Path("/c.creds".into())),
-            "NATS_CREDS",
-        ),
-        (NatsIdentity::NKey(Location::Path("/n.seed".into())), "NATS_NKEY"),
-        (
-            NatsIdentity::Jwt {
-                jwt: value("jwt"),
-                seed: Some(value("seed")),
-            },
-            "NATS_JWT",
-        ),
-        (
-            NatsIdentity::Jwt {
-                jwt: value("jwt"),
-                seed: None,
-            },
-            "NATS_JWT",
-        ),
-    ];
+async fn connect_reports_an_unreadable_creds_file_instead_of_dialing() {
+    let config = config_with(NatsIdentity::Credentials(Location::Path("/nonexistent/c.creds".into())));
 
-    for (identity, expected) in cases {
-        let config = config_with(identity);
-        let options = connect_options(&config, &InMemoryEnv::new()).await.unwrap_err();
-        let connecting = connect(&config, Duration::from_millis(100)).await.unwrap_err();
+    let err = connect(&config, Duration::from_millis(100)).await.unwrap_err();
 
-        for err in [options, connecting] {
-            assert!(
-                matches!(
-                    err,
-                    ConnectError::InvalidSetting { setting, error: SettingError::SigningUnsupported }
-                        if setting == expected
-                ),
-                "{expected}"
-            );
-        }
-    }
+    assert!(matches!(err, ConnectError::InvalidCredentials(_)));
 }
 
 #[tokio::test]

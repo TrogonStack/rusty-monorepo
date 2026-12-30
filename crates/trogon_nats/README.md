@@ -102,11 +102,11 @@ Errors name the variable and never its value.
 
 ### Partial support and extensions
 
-- Creds files, NKey seeds, and JWT with seed need NKey signing, which is not
-  supported until async-nats moves off nkeys 0.4, whose curve25519-dalek 4
-  dependency carries RUSTSEC-2026-0620. They resolve, and connecting with them
-  fails with `SettingError::SigningUnsupported` instead of connecting
-  unauthenticated. A bearer JWT without a seed fails the same way.
+- Credentials are read once, when the connection is set up. A reconnect sends
+  the same ones, so a rotated creds file, seed, or JWT needs a new connection.
+- Creds files, NKey seeds, and JWTs sign through `nkeys` 0.4, which depends on
+  curve25519-dalek 4. Lock that at 4.1.4 or later, the patched release for
+  RUSTSEC-2026-0620.
 - `NATS_CONTEXT` and `NATS_SOCKS_PROXY` are not implemented, and setting either
   fails explicitly.
 - Extension: TLS is required. `NATS_TLS_DISABLED` set to `true`, `1`, or `yes`

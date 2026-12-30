@@ -1,4 +1,5 @@
 use crate::constants::SEED_PREFIXES;
+use nkeys::KeyPair;
 use std::env::VarError;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -30,7 +31,7 @@ pub enum SettingError {
         source: EnvLookupError,
     },
     #[error("invalid NKey seed: {0}")]
-    InvalidSeed(String),
+    InvalidSeed(#[source] nkeys::error::Error),
     #[error("cannot read the NKey seed file: {0}")]
     SeedFileRead(#[source] io::Error),
     #[error("no NKey seed found in the NKey seed file")]
@@ -44,11 +45,6 @@ pub enum SettingError {
         value: String,
         accepted: &'static [&'static str],
     },
-    /// The setting asks for NKey signing (creds file, NKey seed, or JWT), which
-    /// this crate does not support yet. Connecting fails instead of proceeding
-    /// without the authentication that was asked for.
-    #[error("NKey signing (creds files, NKey seeds, JWT) is not supported yet")]
-    SigningUnsupported,
     #[error("the servers carry different credentials, so none can be chosen")]
     ConflictingUserinfo,
     /// A second token: the other one is already in use as a token.
@@ -80,44 +76,26 @@ fn split_scheme(raw: &str) -> Option<(&str, &str)> {
     Some((scheme, rest.strip_prefix("//").unwrap_or(rest)))
 }
 
-/// Checks that `seed` is shaped like an NKey seed: 58 base32 characters
-/// starting with one of [`SEED_PREFIXES`]. It cannot verify the checksum,
-/// which is acceptable because the crate never signs with the seed.
-pub(crate) fn validate_seed(seed: &str) -> Result<(), SettingError> {
-    const SEED_LENGTH: usize = 58;
-    let shaped = seed.len() == SEED_LENGTH
-        && SEED_PREFIXES.iter().any(|prefix| seed.starts_with(prefix))
-        && seed
-            .bytes()
-            .all(|b| b.is_ascii_uppercase() || (b'2'..=b'7').contains(&b));
-    if shaped {
-        Ok(())
-    } else {
-        Err(SettingError::InvalidSeed("not shaped like an NKey seed".to_owned()))
-    }
+/// Decodes `seed` and verifies its checksum, so a mistyped seed is reported here
+/// and not as an authentication failure once the server answers.
+pub(crate) fn key_pair_from_seed(seed: &str) -> Result<KeyPair, SettingError> {
+    KeyPair::from_seed(seed).map_err(SettingError::InvalidSeed)
 }
 
 async fn read_file(path: &Path) -> Result<String, SettingError> {
-    ensure_regular_file(path).await.map_err(|source| SettingError::Read {
+    read_regular_file(path).await.map_err(|source| SettingError::Read {
         path: path.to_path_buf(),
         source,
-    })?;
-    tokio::fs::read_to_string(path)
-        .await
-        .map_err(|source| SettingError::Read {
-            path: path.to_path_buf(),
-            source,
-        })
+    })
 }
 
-async fn ensure_regular_file(path: &Path) -> io::Result<()> {
+pub(crate) async fn read_regular_file(path: &Path) -> io::Result<String> {
     let metadata = tokio::fs::metadata(path).await?;
-    if metadata.is_file() {
-        Ok(())
-    } else {
-        Err(io::Error::new(
+    if !metadata.is_file() {
+        return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "credential path is not a regular file",
-        ))
+        ));
     }
+    tokio::fs::read_to_string(path).await
 }

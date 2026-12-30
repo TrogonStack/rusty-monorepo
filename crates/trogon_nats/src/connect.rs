@@ -1,8 +1,8 @@
 use crate::auth::{NatsAuth, NatsConfig};
 use crate::auth_misconfiguration::AuthMisconfiguration;
 use crate::constants::{
-    ENV_NATS_CA, ENV_NATS_CERT, ENV_NATS_JWT, ENV_NATS_KEY, ENV_NATS_PASSWORD, ENV_NATS_SEED, ENV_NATS_TLS_DISABLED,
-    ENV_NATS_TOKEN, ENV_NATS_URL, ENV_NATS_USER, TLS_DISABLED_VALUES,
+    ENV_NATS_CA, ENV_NATS_CERT, ENV_NATS_CREDS, ENV_NATS_JWT, ENV_NATS_KEY, ENV_NATS_PASSWORD, ENV_NATS_SEED,
+    ENV_NATS_TLS_DISABLED, ENV_NATS_TOKEN, ENV_NATS_URL, ENV_NATS_USER, TLS_DISABLED_VALUES,
 };
 use crate::credential_value::SettingError;
 use crate::crypto::ensure_default_provider;
@@ -25,7 +25,7 @@ mod signed;
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum ConnectError {
-    #[error("Failed to load credentials file: {0}")]
+    #[error("Invalid {ENV_NATS_CREDS}: {0}")]
     InvalidCredentials(#[source] std::io::Error),
     #[error("Invalid {setting}: {error}")]
     InvalidSetting {
@@ -77,9 +77,9 @@ async fn apply_auth(opts: ConnectOptions, auth: &NatsAuth, env: &impl ReadEnv) -
             opts.user_and_password(user.clone(), password)
         }
         NatsIdentity::None => opts,
-        NatsIdentity::Credentials(_) | NatsIdentity::NKey(_) | NatsIdentity::Jwt { .. } => {
-            signed::apply(opts, &auth.identity, env).await?
-        }
+        NatsIdentity::Credentials(location) => signed::creds_file(opts, location).await?,
+        NatsIdentity::NKey(location) => signed::nkey(opts, location).await?,
+        NatsIdentity::Jwt { jwt, seed } => signed::jwt(opts, jwt, seed.as_ref(), env).await?,
     };
     match &auth.token {
         Some(token) => {
