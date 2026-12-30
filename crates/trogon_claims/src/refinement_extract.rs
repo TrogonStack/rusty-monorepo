@@ -144,8 +144,8 @@ where
         principal: Start<C>,
         extensions: &Extensions,
     ) -> Result<AuthenticatedPrincipal<C, Self>, Unauthenticated> {
-        let principal = K::apply(principal).map_err(Unauthenticated::Forbidden)?;
-        let principal = D::apply(principal).map_err(Unauthenticated::Forbidden)?;
+        let principal = K::apply(principal)?;
+        let principal = D::apply(principal)?;
         B::apply_extensions(principal, extensions)
     }
 }

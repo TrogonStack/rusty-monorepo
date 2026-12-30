@@ -48,16 +48,16 @@ pub fn ensure_outputs_dir(workspace: &Path) -> io::Result<PathBuf> {
 }
 
 pub fn persist_final_markdown(workspace: &Path, text: &str) -> Result<PathBuf> {
-    let dir = ensure_outputs_dir(workspace).map_err(OutputError::from)?;
+    let dir = ensure_outputs_dir(workspace)?;
     let path = dir.join(FINAL_MD);
     write_file_contained(&dir, &path, text.as_bytes())?;
     Ok(path)
 }
 
 pub fn copy_final_from_runner_temp(workspace: &Path, temp_path: &Path) -> Result<PathBuf> {
-    let dir = ensure_outputs_dir(workspace).map_err(OutputError::from)?;
+    let dir = ensure_outputs_dir(workspace)?;
     let dest = dir.join(FINAL_MD);
-    let bytes = std::fs::read(temp_path).map_err(OutputError::from)?;
+    let bytes = std::fs::read(temp_path)?;
     write_file_contained(&dir, &dest, &bytes)?;
     Ok(dest)
 }
@@ -137,9 +137,9 @@ pub fn path_within_base(base: &Path, path: &Path) -> Result<PathBuf> {
 fn write_file_contained(base: &Path, path: &Path, bytes: &[u8]) -> Result<()> {
     path_within_base(base, path)?;
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(OutputError::from)?;
+        std::fs::create_dir_all(parent)?;
     }
-    std::fs::write(path, bytes).map_err(OutputError::from)?;
+    std::fs::write(path, bytes)?;
     Ok(())
 }
 
@@ -162,10 +162,10 @@ fn walk_output_files(
     report_dir: &Path,
     artifacts: &mut Vec<OutputArtifact>,
 ) -> Result<()> {
-    for entry in std::fs::read_dir(current).map_err(OutputError::from)? {
-        let entry = entry.map_err(OutputError::from)?;
+    for entry in std::fs::read_dir(current)? {
+        let entry = entry?;
         let path = entry.path();
-        let file_type = entry.file_type().map_err(OutputError::from)?;
+        let file_type = entry.file_type()?;
 
         if path_within_base(outputs_root, &path).is_err() {
             return Err(OutputError::PathEscape {
@@ -181,8 +181,8 @@ fn walk_output_files(
                 .strip_prefix(report_dir)
                 .map(|p| p.to_string_lossy().into_owned())
                 .unwrap_or_else(|_| path.display().to_string());
-            let metadata = std::fs::metadata(&path).map_err(OutputError::from)?;
-            let bytes = std::fs::read(&path).map_err(OutputError::from)?;
+            let metadata = std::fs::metadata(&path)?;
+            let bytes = std::fs::read(&path)?;
             artifacts.push(OutputArtifact {
                 path: relative,
                 size_bytes: metadata.len(),

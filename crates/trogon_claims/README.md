@@ -89,6 +89,13 @@ remain assertions to query, and a resource permission check remains a separate
 decision. Authentication refinements are immutable Rust types passed explicitly
 to the caller, rather than ambient security-context state.
 
+With the `json` feature, parse `groups=operators` as a `ClaimMatcher` and
+call `matches(&raw_claims)` to check an exact top-level string or membership
+in a flat array of strings. A missing claim or a mixed array fails the
+check. `RawClaims::verified_email()` returns a nonblank email only when the
+same payload contains the boolean `email_verified: true`. Use these queries
+on a payload from a trusted verifier.
+
 ## Identity construction and trust
 
 An authentication key is the issuer plus subject. A principal name is a selected

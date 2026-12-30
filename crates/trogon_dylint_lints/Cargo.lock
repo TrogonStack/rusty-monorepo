@@ -1128,7 +1128,7 @@ dependencies = [
 
 [[package]]
 name = "trogon_dylint_lints"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "clippy_utils",
  "dylint_linting",
@@ -1137,6 +1137,7 @@ dependencies = [
  "secrecy",
  "serde",
  "serde_json",
+ "thiserror 2.0.18",
  "tokio",
  "tracing",
 ]

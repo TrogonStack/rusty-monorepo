@@ -1,5 +1,6 @@
 #![doc = include_str!("../README.md")]
 
+mod claim_policy;
 mod client_authentication;
 mod constants;
 mod jwks;
@@ -7,7 +8,7 @@ mod jwks;
 #[path = "lib_tests.rs"]
 mod tests;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::net::IpAddr;
 use std::str::FromStr;
@@ -25,8 +26,10 @@ use serde_json::value::RawValue;
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 use trogon_claims::ingest::jwt_payload_from_json;
-use trogon_claims::IngestError;
+pub use trogon_claims::{ClaimMatcher, ClaimType, WellKnownClaim};
+use trogon_claims::{IngestError, RawClaims};
 
+pub use crate::claim_policy::ClaimPolicy;
 pub use crate::client_authentication::{ClientAuthentication, ClientSecret};
 use crate::constants::{MAX_DISCOVERY_BYTES, MAX_TOKEN_BYTES, MAX_TOKEN_RESPONSE_BYTES, REQUEST_TIMEOUT};
 use crate::jwks::JwksSource;
@@ -166,6 +169,9 @@ pub enum AuthConfigError {
     /// The OAuth client identifier is empty.
     #[error("OIDC client identifier is invalid")]
     InvalidClientId,
+    /// An ID-token claim rule has an invalid name or value.
+    #[error(transparent)]
+    InvalidClaim(#[from] trogon_claims::ClaimMatcherError),
     /// Direct OIDC scopes must be non-empty and include `openid`.
     #[error("direct OIDC scopes are invalid")]
     InvalidScopes,
@@ -180,7 +186,7 @@ pub enum AuthConfigError {
     InvalidTokenHeader,
     /// A trusted-proxy network is not a CIDR network.
     #[error("trusted-proxy network is invalid")]
-    InvalidTrustedProxyNetwork(#[source] ipnet::AddrParseError),
+    InvalidTrustedProxyNetwork(#[from] ipnet::AddrParseError),
     /// The trusted-proxy network set is empty.
     #[error("at least one trusted-proxy network is required")]
     EmptyTrustedProxyNetworks,
@@ -531,8 +537,7 @@ impl TrustedProxyNetworks {
         let networks = networks
             .into_iter()
             .map(|network| IpNet::from_str(network.as_ref()))
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(AuthConfigError::InvalidTrustedProxyNetwork)?;
+            .collect::<Result<Vec<_>, _>>()?;
         Self::try_from(networks)
     }
 
@@ -1185,7 +1190,27 @@ pub struct ProviderMetadata {
     pub token_endpoint_auth_methods_supported: Vec<String>,
 }
 
-/// An OIDC ID token after signature and claim validation.
+/// Immutable views of the same verified ID token. Only the OIDC verifier
+/// constructs this value, after checking the authorization attempt.
+pub struct VerifiedIdToken {
+    client_id: String,
+    claims: IdTokenClaims,
+    raw: RawClaims,
+}
+
+impl VerifiedIdToken {
+    /// OIDC fields bound to the authorization attempt.
+    pub fn claims(&self) -> &IdTokenClaims {
+        &self.claims
+    }
+
+    /// The original, duplicate-checked payload for typed claim queries and identity ingestion.
+    pub fn raw_claims(&self) -> &RawClaims {
+        &self.raw
+    }
+}
+
+/// OIDC fields and additional claims. Deserialization alone does not verify a token.
 #[derive(Clone, Debug, Deserialize)]
 pub struct IdTokenClaims {
     /// The issuer claim.
@@ -1237,12 +1262,23 @@ impl Audience {
         }
     }
 
+    fn values(&self) -> &[String] {
+        match self {
+            Self::Single(value) => std::slice::from_ref(value),
+            Self::Multiple(values) => values,
+        }
+    }
+
+    fn same_recipients(&self, other: &Self) -> bool {
+        self.values().iter().collect::<BTreeSet<_>>() == other.values().iter().collect::<BTreeSet<_>>()
+    }
+
     fn has_multiple(&self) -> bool {
         matches!(self, Self::Multiple(values) if values.len() > 1)
     }
 }
 
-/// The token response returned by the authorization-code exchange.
+/// The token response returned by a code exchange or refresh grant.
 #[derive(Clone, Debug, Deserialize)]
 pub struct TokenResponse {
     /// The access token returned by the provider.
@@ -1341,7 +1377,7 @@ impl OidcClient {
     pub async fn discover_with_client(http: Client, issuer: &str) -> Result<Self, OidcError> {
         let issuer_url = validate_issuer(issuer).map_err(OidcError::InvalidIssuer)?;
         let discovery_url = discovery_url(&issuer_url)?;
-        let response = http.get(discovery_url).send().await.map_err(OidcError::Http)?;
+        let response = http.get(discovery_url).send().await?;
         let response = successful_response(response)?;
         let bytes = bounded_body(response, MAX_DISCOVERY_BYTES).await?;
         let metadata: ProviderMetadata = serde_json::from_slice(&bytes).map_err(OidcError::Metadata)?;
@@ -1472,18 +1508,56 @@ impl OidcClient {
         if code.trim().is_empty() {
             return Err(OidcError::MissingCode);
         }
-        let mut form = vec![
+        let form = vec![
             ("grant_type", "authorization_code"),
             ("code", code),
             ("redirect_uri", attempt.redirect_uri.as_str()),
             ("code_verifier", attempt.code_verifier.expose_secret()),
         ];
+        self.request_tokens(&attempt.client_id, form, client_authentication)
+            .await
+    }
+
+    /// Exchange a refresh token for new tokens under the original grant (RFC 6749 §6).
+    ///
+    /// Use the issuer, client ID and authentication method of the original exchange.
+    /// Replace the stored refresh token when the response supplies a new one.
+    /// If omitted, retain the original. Serialize refreshes for the same grant.
+    pub async fn refresh_token(
+        &self,
+        client_id: &ClientId,
+        refresh_token: &SecretString,
+        client_authentication: &ClientAuthentication,
+    ) -> Result<TokenResponse, OidcError> {
+        let token = refresh_token.expose_secret();
+        if token.trim().is_empty() {
+            return Err(OidcError::MissingRefreshToken);
+        }
+        let form = vec![("grant_type", "refresh_token"), ("refresh_token", token)];
+        self.request_tokens(client_id.as_str(), form, client_authentication)
+            .await
+    }
+
+    async fn request_tokens<'a>(
+        &self,
+        client_id: &'a str,
+        mut form: Vec<(&'static str, &'a str)>,
+        client_authentication: &'a ClientAuthentication,
+    ) -> Result<TokenResponse, OidcError> {
         let request = self.http.post(&self.metadata.token_endpoint);
-        let request = client_authentication.apply(request, &mut form, &attempt.client_id);
-        let response = request.form(&form).send().await.map_err(OidcError::Http)?;
+        let request = client_authentication.apply(request, &mut form, client_id);
+        let response = request.form(&form).send().await?;
         let response = successful_response(response)?;
         let bytes = bounded_body(response, MAX_TOKEN_RESPONSE_BYTES).await?;
-        serde_json::from_slice(&bytes).map_err(OidcError::TokenResponse)
+        let tokens: TokenResponse = serde_json::from_slice(&bytes).map_err(OidcError::TokenResponse)?;
+        if tokens
+            .refresh_token
+            .as_ref()
+            .is_some_and(|value| value.expose_secret().trim().is_empty())
+        {
+            return Err(OidcError::MissingRefreshToken);
+        }
+        Ok(tokens)
     }
 
     /// Verify an ID token using the provider's cached JWKS and authorization attempt.
@@ -1492,20 +1566,68 @@ impl OidcClient {
         token: &str,
         attempt: &AuthorizationAttempt,
     ) -> Result<IdTokenClaims, OidcError> {
-        if token.is_empty()
-            || token.len() > MAX_TOKEN_BYTES
-            || attempt.client_id.trim().is_empty()
-            || attempt.nonce.is_empty()
+        self.verify_id_token_with_policy(token, attempt, &ClaimPolicy::default())
+            .await
+            .map(|verified| verified.claims)
+    }
+
+    /// Apply the claim policy to the verified ID token. A policy rejection
+    /// never triggers a signing key refresh.
+    pub async fn verify_id_token_with_policy(
+        &self,
+        token: &str,
+        attempt: &AuthorizationAttempt,
+        policy: &ClaimPolicy,
+    ) -> Result<VerifiedIdToken, OidcError> {
+        self.validate_attempt_issuer(attempt)?;
+        if attempt.client_id.trim().is_empty() || attempt.nonce.is_empty() {
+            return Err(OidcError::InvalidIdToken);
+        }
+        let verified = self.verify_signed_token(token, &attempt.client_id).await?;
+        if verified.claims.nonce.as_deref() != Some(&attempt.nonce) || !policy.accepts(&verified.raw) {
+            return Err(OidcError::InvalidIdToken);
+        }
+        Ok(verified)
+    }
+
+    /// Verify an ID token returned during refresh against the original sign-in
+    /// (OpenID Connect Core §12.2). Retain the result of
+    /// [Self::verify_id_token_with_policy] for the lifetime of the grant.
+    /// The issuer may omit the nonce. If present it must match the original.
+    pub async fn verify_refreshed_id_token(
+        &self,
+        token: &str,
+        original: &VerifiedIdToken,
+        policy: &ClaimPolicy,
+    ) -> Result<VerifiedIdToken, OidcError> {
+        let initial = &original.claims;
+        if initial.issuer != self.metadata.issuer || initial.nonce.is_none() {
+            return Err(OidcError::InvalidIdToken);
+        }
+        let verified = self.verify_signed_token(token, &original.client_id).await?;
+        let claims = &verified.claims;
+        if claims.subject != initial.subject
+            || !claims.audience.same_recipients(&initial.audience)
+            || claims.azp != initial.azp
+            || (verified.raw.get_named("nonce").is_some() && claims.nonce != initial.nonce)
+            || (verified.raw.get_named("auth_time").is_some() && claims.auth_time != initial.auth_time)
+            || !policy.accepts(&verified.raw)
         {
             return Err(OidcError::InvalidIdToken);
         }
-        self.validate_attempt_issuer(attempt)?;
+        Ok(verified)
+    }
+
+    async fn verify_signed_token(&self, token: &str, client_id: &str) -> Result<VerifiedIdToken, OidcError> {
+        if token.is_empty() || token.len() > MAX_TOKEN_BYTES {
+            return Err(OidcError::InvalidIdToken);
+        }
         let keys = self.jwks.current().await?;
-        match self.verify_id_token_with_jwks(token, &attempt.client_id, &attempt.nonce, keys.set()) {
+        match self.verify_id_token_with_jwks(token, client_id, keys.set()) {
             // The provider can start signing with a new key while the cache is fresh.
             Err(error) if may_need_newer_keys(&error, token) => {
                 let keys = self.jwks.newer_than(&keys).await?;
-                self.verify_id_token_with_jwks(token, &attempt.client_id, &attempt.nonce, keys.set())
+                self.verify_id_token_with_jwks(token, client_id, keys.set())
             }
             result => result,
         }
@@ -1523,9 +1645,8 @@ impl OidcClient {
         &self,
         token: &str,
         client_id: &str,
-        expected_nonce: &str,
         jwks: &jsonwebtoken::jwk::JwkSet,
-    ) -> Result<IdTokenClaims, OidcError> {
+    ) -> Result<VerifiedIdToken, OidcError> {
         let header = decode_header(token).map_err(OidcError::IdTokenVerification)?;
         if header
             .typ
@@ -1569,15 +1690,18 @@ impl OidcClient {
         validation.set_audience(&[client_id]);
         validation.set_required_spec_claims(&["iss", "sub", "aud", "exp", "iat"]);
         let decoded = decode::<Box<RawValue>>(token, &key, &validation).map_err(OidcError::IdTokenVerification)?;
-        let claims = parse_id_token_claims(&decoded.claims)?;
-        if claims.nonce.as_deref() != Some(expected_nonce)
-            || !claims.audience.contains(client_id)
+        let (claims, raw) = parse_id_token_claims(&decoded.claims)?;
+        if !claims.audience.contains(client_id)
             || claims.azp.as_deref().is_some_and(|value| value != client_id)
             || (claims.audience.has_multiple() && claims.azp.as_deref() != Some(client_id))
         {
             return Err(OidcError::InvalidIdToken);
         }
-        Ok(claims)
+        Ok(VerifiedIdToken {
+            client_id: client_id.to_owned(),
+            claims,
+            raw,
+        })
     }
 
     /// Fetch and cache the provider's JSON Web Key Set as JSON.
@@ -1598,7 +1722,7 @@ impl OidcClient {
 pub enum OidcError {
     /// HTTP transport or status failure.
     #[error("OIDC HTTP request failed")]
-    Http(#[source] reqwest::Error),
+    Http(#[from] reqwest::Error),
     /// The provider returned a redirect or another non-success status.
     #[error("OIDC provider returned HTTP status {0}")]
     HttpStatus(reqwest::StatusCode),
@@ -1640,7 +1764,7 @@ pub enum OidcError {
     InvalidScopes,
     /// Secure randomness was unavailable.
     #[error("secure randomness was unavailable")]
-    Randomness(#[source] getrandom::Error),
+    Randomness(#[from] getrandom::Error),
     /// Callback state did not match the authorization attempt.
     #[error("OIDC callback state did not match")]
     StateMismatch,
@@ -1650,6 +1774,9 @@ pub enum OidcError {
     /// Authorization code was empty.
     #[error("OIDC authorization code is required")]
     MissingCode,
+    /// Refresh token was empty.
+    #[error("OIDC refresh token is required")]
+    MissingRefreshToken,
     /// Client secret was empty when supplied.
     #[error("OIDC client secret cannot be empty")]
     InvalidClientSecret,
@@ -1667,7 +1794,7 @@ pub enum OidcError {
     IdTokenVerification(#[source] jsonwebtoken::errors::Error),
     /// ID token payload was ambiguous or had malformed registered claims.
     #[error("OIDC ID token payload was invalid")]
-    IdTokenPayload(#[source] IngestError),
+    IdTokenPayload(#[from] IngestError),
     /// ID token claims did not have the expected types.
     #[error("OIDC ID token claims were invalid")]
     IdTokenClaims(#[source] serde_json::Error),
@@ -1706,7 +1833,7 @@ async fn bounded_body(mut response: reqwest::Response, limit: usize) -> Result<V
         return Err(OidcError::ResponseTooLarge);
     }
     let mut body = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(OidcError::Http)? {
+    while let Some(chunk) = response.chunk().await? {
         if chunk.len() > limit.saturating_sub(body.len()) {
             return Err(OidcError::ResponseTooLarge);
         }
@@ -1775,7 +1902,7 @@ fn validate_redirect_uri(value: &str) -> Result<Url, UrlError> {
 
 fn random_value() -> Result<String, OidcError> {
     let mut bytes = [0_u8; 32];
-    getrandom::fill(&mut bytes).map_err(OidcError::Randomness)?;
+    getrandom::fill(&mut bytes)?;
     Ok(URL_SAFE_NO_PAD.encode(bytes))
 }
 
@@ -1806,7 +1933,8 @@ fn may_need_newer_keys(error: &OidcError, token: &str) -> bool {
     }
 }
 
-fn parse_id_token_claims(payload: &RawValue) -> Result<IdTokenClaims, OidcError> {
-    jwt_payload_from_json(payload).map_err(OidcError::IdTokenPayload)?;
-    serde_json::from_str(payload.get()).map_err(OidcError::IdTokenClaims)
+fn parse_id_token_claims(payload: &RawValue) -> Result<(IdTokenClaims, RawClaims), OidcError> {
+    let raw = jwt_payload_from_json(payload)?;
+    let claims = serde_json::from_str(payload.get()).map_err(OidcError::IdTokenClaims)?;
+    Ok((claims, raw))
 }

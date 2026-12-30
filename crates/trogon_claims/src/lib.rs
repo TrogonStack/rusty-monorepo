@@ -233,6 +233,8 @@ mod check_request;
 mod civil;
 mod claim;
 mod claim_lookup_error;
+#[cfg(feature = "json")]
+mod claim_matcher;
 mod claim_property_key;
 mod claim_set;
 mod claim_text;
@@ -367,6 +369,8 @@ pub use check_outcome::{CheckOutcome, LookupOutcome};
 pub use check_request::CheckRequest;
 pub use claim::{Claim, ClaimBuilder};
 pub use claim_lookup_error::ClaimLookupError;
+#[cfg(feature = "json")]
+pub use claim_matcher::{ClaimMatcher, ClaimMatcherError};
 pub use claim_property_key::ClaimPropertyKey;
 pub use claim_set::{ClaimSet, HasRoles};
 #[cfg(feature = "spicedb")]
