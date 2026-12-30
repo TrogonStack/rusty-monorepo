@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.1](https://github.com/TrogonStack/rusty-monorepo/compare/trogon_dylint_lints@v0.5.0...trogon_dylint_lints@v0.5.1) (2026-12-30)
+
+
+### Bug Fixes
+
+* **dylint:** Stop crashing on test helpers with array fields ([#486](https://github.com/TrogonStack/rusty-monorepo/issues/486)) ([5a18619](https://github.com/TrogonStack/rusty-monorepo/commit/5a186195a9cefcc5d2089f2b8d3a8fdec7adcc4e))
+
 ## [0.5.0](https://github.com/TrogonStack/rusty-monorepo/compare/trogon_dylint_lints@v0.4.0...trogon_dylint_lints@v0.5.0) (2026-12-30)
 
 
