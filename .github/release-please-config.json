@@ -31,6 +31,17 @@
       ],
       "initial-version": "0.1.0"
     },
+    "crates/trogon_nats": {
+      "component": "trogon_nats",
+      "extra-files": [
+        {
+          "type": "toml",
+          "path": "/Cargo.lock",
+          "jsonpath": "$.package[?(@.name.value==='trogon_nats')].version"
+        }
+      ],
+      "initial-version": "0.1.0"
+    },
     "crates/trogon_object_id": {
       "component": "trogon_object_id",
       "extra-files": [

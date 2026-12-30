@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+#MISE description = "Refuse a tag that is not the package's own name and version"
+set -euo pipefail
+cd "${MISE_PROJECT_ROOT:?}"
+tag=${TAG:?}
+name=${tag%@v*}
+if [ "$name" = "$tag" ] || [ -z "$name" ]; then
+  echo "::error::$tag is not a <crate>@v<version> release tag"
+  exit 1
+fi
+expected=$(cargo metadata --locked --no-deps --format-version 1 \
+  | jq -r --arg name "$name" '.packages[] | select(.name == $name) | "\(.name)@v\(.version)"')
+if [ -z "$expected" ]; then
+  echo "::error::$tag names $name, which is not a package in this workspace"
+  exit 1
+fi
+if [ "$expected" != "$tag" ]; then
+  echo "::error::$tag does not match the package, which is $expected"
+  exit 1
+fi

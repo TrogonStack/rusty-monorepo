@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+#MISE description = "Refuse a run whose checkout is not the tagged commit"
+set -euo pipefail
+cd "${MISE_PROJECT_ROOT:?}"
+# Provenance records this run's commit, so it must be the tagged one, or the registry rejects the crate.
+tagged=$(git rev-parse HEAD)
+if [ "$tagged" != "${GITHUB_SHA:?}" ]; then
+  echo "::error::${TAG:?} points to $tagged but this run is for $GITHUB_SHA; run: gh workflow run attach-crate.yml --ref $TAG"
+  exit 1
+fi

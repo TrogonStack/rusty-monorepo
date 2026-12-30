@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+#MISE description = "Ask the registry to publish the released crate"
+set -euo pipefail
+cd "${MISE_PROJECT_ROOT:?}"
+# The registry downloads the crate from the release, verifies its attestation and runs its own checks.
+gh workflow run publish.yml \
+  -R TrogonStack/cargo-registry \
+  -f repository="${GITHUB_REPOSITORY:?}" \
+  -f tag="${TAG:?}"
