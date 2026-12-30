@@ -20,9 +20,9 @@ const CLIENT_PORT: u16 = 4222;
 #[derive(Debug, thiserror::Error)]
 pub(super) enum DockerStartError {
     #[error("the container runtime failed: {0}")]
-    Container(#[source] TestcontainersError),
+    Container(#[from] TestcontainersError),
     #[error("failed to start the container lifeline: {0}")]
-    Lifeline(#[source] io::Error),
+    Lifeline(#[from] io::Error),
     #[error("the container start panicked: {message}")]
     Panicked { message: String },
 }
@@ -65,16 +65,11 @@ impl DockerServer {
     }
 
     fn start_blocking() -> Result<Self, DockerStartError> {
-        let container = Nats::default()
-            .with_cmd(["--jetstream"])
-            .start()
-            .map_err(DockerStartError::Container)?;
-        let port = container
-            .get_host_port_ipv4(CLIENT_PORT)
-            .map_err(DockerStartError::Container)?;
-        let host = container.get_host().map_err(DockerStartError::Container)?.to_string();
+        let container = Nats::default().with_cmd(["--jetstream"]).start()?;
+        let port = container.get_host_port_ipv4(CLIENT_PORT)?;
+        let host = container.get_host()?.to_string();
         #[cfg(unix)]
-        let lifeline = Lifeline::spawn(REMOVER, [container.id()]).map_err(DockerStartError::Lifeline)?;
+        let lifeline = Lifeline::spawn(REMOVER, [container.id()])?;
         Ok(Self {
             container: Some(container),
             port,
