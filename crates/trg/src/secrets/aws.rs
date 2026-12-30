@@ -1,6 +1,7 @@
 //! AWS Secrets Manager text values in existing, fully addressed containers.
 
 mod address;
+mod constants;
 mod sdk;
 #[cfg(test)]
 #[path = "aws_tests.rs"]
@@ -19,8 +20,6 @@ use aws_sdk_secretsmanager::operation::describe_secret::DescribeSecretOutput;
 use aws_sdk_secretsmanager::{Client, Config};
 use secrecy::{ExposeSecret, SecretString};
 use std::time::Duration;
-
-const CURRENT: &str = "AWSCURRENT";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AwsVersion(String);
@@ -160,7 +159,7 @@ impl AwsBackend {
         };
         let mut current = versions
             .iter()
-            .filter(|(_, stages)| stages.iter().any(|s| s == CURRENT));
+            .filter(|(_, stages)| stages.iter().any(|s| s == constants::CURRENT));
         let Some((id, _)) = current.next() else {
             return Err(SecretsError::InvalidAwsResponse);
         };
@@ -184,13 +183,16 @@ impl AwsBackend {
             .get_secret_value()
             .secret_id(secret.as_str())
             .version_id(version.as_str())
-            .version_stage(CURRENT)
+            .version_stage(constants::CURRENT)
             .send()
             .await
             .map_err(|err| failure("GetSecretValue", err))?;
         if response.arn() != Some(secret.as_str())
             || response.version_id() != Some(version.as_str())
-            || !response.version_stages().iter().any(|stage| stage == CURRENT)
+            || !response
+                .version_stages()
+                .iter()
+                .any(|stage| stage == constants::CURRENT)
             || response.secret_binary().is_some()
         {
             return Err(SecretsError::InvalidAwsResponse);
@@ -225,7 +227,12 @@ impl AwsBackend {
             .send()
             .await
             .map_err(|err| failure("PutSecretValue", err))?;
-        if response.arn() != Some(secret.as_str()) || !response.version_stages().iter().any(|stage| stage == CURRENT) {
+        if response.arn() != Some(secret.as_str())
+            || !response
+                .version_stages()
+                .iter()
+                .any(|stage| stage == constants::CURRENT)
+        {
             return Err(SecretsError::InvalidAwsResponse);
         }
         let id = response
