@@ -1,0 +1,11 @@
+warning: test `literal_length_can_move` appears to use only the public API
+  --> $DIR/array_lengths.rs:14:8
+   |
+LL |     fn literal_length_can_move() {
+   |        ^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: move this test to `tests/` using the existing public API. If that would require wider visibility, keep it here with a reasoned `#[expect]`
+   = note: `#[warn(prefer_integration_tests)]` on by default
+
+warning: 1 warning emitted
+
