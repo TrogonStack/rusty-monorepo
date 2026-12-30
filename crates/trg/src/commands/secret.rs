@@ -90,7 +90,7 @@ pub struct AddressArgs {
     )]
     pub reference: Option<String>,
 
-    /// The id of a Secret Manager secret, which holds one value and so has no
+    /// The Google secret ID or full AWS Secrets Manager ARN. One value, no
     /// `--key`
     #[arg(
         long,
@@ -204,7 +204,7 @@ pub struct PutArgs {
     #[arg(long, requires = "path", conflicts_with = "secret")]
     pub key: Option<String>,
 
-    /// The id of a Secret Manager secret, which holds one value and so has no
+    /// The Google secret ID or full AWS Secrets Manager ARN. One value, no
     /// `--key`
     #[arg(long, value_name = "SECRET_ID", conflicts_with_all = ["path", "key"])]
     pub secret: Option<String>,
@@ -467,6 +467,20 @@ async fn put(registry: &Registry, args: &PutArgs) -> Result<ExitCode, String> {
 
     let value = read_value()?;
     let (existed, written) = match var.address() {
+        SecretAddress::AwsSecretsManager(r) => {
+            backend
+                .aws()
+                .map_err(|error| error.to_string())?
+                .add_version(r.secret(), &value)
+                .await
+                .map_err(|error| format!("could not write to `{name}`: {error}"))?;
+            (
+                None,
+                PutAddress::Secret {
+                    secret: r.secret().as_str(),
+                },
+            )
+        }
         SecretAddress::GcpSecretManager(r) => (
             add_version(&backend, r.secret(), value, name).await?,
             PutAddress::Secret {
@@ -750,6 +764,13 @@ async fn read(backend: &Backend, var: &SecretVar) -> Result<SecretString, String
         SecretAddress::Keychain(r) => read_key(backend, r.path(), r.key(), var.backend()).await,
         SecretAddress::Openbao(r) => read_key(backend, r.path(), r.key(), var.backend()).await,
         SecretAddress::OnePassword(r) => read_field(backend, r, var.backend()).await,
+        SecretAddress::AwsSecretsManager(r) => backend
+            .aws()
+            .map_err(|error| error.to_string())?
+            .get_latest(r.secret())
+            .await
+            .map_err(|error| format!("could not read from `{}`: {error}", var.backend()))?
+            .ok_or_else(|| format!("no current version of `{}` in `{}`", r.secret(), var.backend())),
         SecretAddress::GcpSecretManager(r) => backend
             .get_secret(r.secret())
             .await

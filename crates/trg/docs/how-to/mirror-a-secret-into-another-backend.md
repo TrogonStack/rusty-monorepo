@@ -11,7 +11,7 @@ truth: `trg` only ever writes toward the target.
 ## Before you start
 
 You need two `[secrets.backends.<name>]` entries: a source `trg` can read, and
-a target of kind `keychain`, `openbao` or `gcp_secret_manager`. A `onepassword` backend can be a
+a target of kind `keychain`, `openbao`, `aws_secrets_manager` or `gcp_secret_manager`. A `onepassword` backend can be a
 source but never a target, because its items are managed in 1Password.
 
 ```toml
@@ -110,7 +110,48 @@ A target that fails does not stop the others, of its mirror or of the ones
 after it, and the exit code is nonzero if any did. A source that cannot be read
 fails every target of its mirror.
 
-## Mirror a secret into Secret Manager
+## Mirror a secret into AWS Secrets Manager
+
+Create the secret container and its access policy first. Copy its full ARN,
+including the six-character suffix. Use AWS CLI v2 with an authenticated
+profile in the same region. Disable CLI history before reading secrets.
+Use a UTF-8 string of 1 to 65,536 bytes. The CLI converts carriage returns
+to line feeds, so the backend rejects carriage returns before a write.
+Binary secrets and automatic rotation are outside this workflow.
+
+```toml trg-example=fragment
+[secrets.backends.delivery]
+kind = "aws_secrets_manager"
+profile = "deployment"
+region = "us-east-1"
+
+[secrets.mirrors.release-token]
+source = { backend = "personal", ref = "op://Engineering/release/token" }
+targets = [
+  { backend = "delivery", secret = "arn:aws:secretsmanager:us-east-1:123456789012:secret:release-AbCd12" },
+]
+```
+
+Grant the profile `secretsmanager:DescribeSecret` and
+`secretsmanager:GetSecretValue` on that ARN. Apply also needs
+`secretsmanager:PutSecretValue`. For a customer-managed KMS key, grant
+`kms:Decrypt` for reads and `kms:GenerateDataKey` for writes.
+
+```sh
+trg secret mirror --name release-token
+trg secret mirror apply --name release-token
+trg secret mirror --name release-token
+```
+
+Review the first dry run. An empty container should report `would create`.
+Stop if an unexpected version exists. Apply compares the complete UTF-8
+text with `AWSCURRENT`, including trailing newlines. It writes a new version
+only on change and verifies the result. Expect `up to date` on the final
+dry run. Serialize rotations because the comparison and write are separate
+requests. Use one source field for the entire value, including JSON. A
+write replaces the whole payload.
+
+## Mirror a secret into Google Cloud Secret Manager
 
 A `gcp_secret_manager` target is addressed by `secret`, which is the secret id,
 and takes no `path` or `key`:

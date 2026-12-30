@@ -21,6 +21,7 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
+use super::aws::{AwsBackend, AwsProfile, AwsRegion};
 use super::gcp::{GcpAccount, GcpBackend, GcpProject};
 use super::keychain::{KeychainBackend, DEFAULT_SERVICE};
 use super::mirror::{self, Mirror, MirrorConfig, MirrorConfigError, MirrorName};
@@ -125,6 +126,7 @@ pub enum BackendConfig {
     OnePassword(OnePasswordConfig),
     /// Google Cloud Secret Manager, spelled `kind = "gcp_secret_manager"`.
     GcpSecretManager(GcpSecretManagerConfig),
+    AwsSecretsManager(AwsSecretsManagerConfig),
 }
 
 #[derive(Debug, Deserialize, Clone)]
@@ -143,6 +145,13 @@ pub struct OnePasswordConfig {
     /// `op`'s own default is machine-local state rather than something this
     /// config says. See the module docs on [`super::onepassword`].
     pub account: OpAccount,
+}
+
+#[derive(Debug, Deserialize, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct AwsSecretsManagerConfig {
+    pub profile: AwsProfile,
+    pub region: AwsRegion,
 }
 
 #[derive(Debug, Deserialize, Clone)]
@@ -196,6 +205,7 @@ impl BackendConfig {
             Self::Openbao(_) => BackendKind::Openbao,
             Self::OnePassword(_) => BackendKind::OnePassword,
             Self::GcpSecretManager(_) => BackendKind::GcpSecretManager,
+            Self::AwsSecretsManager(_) => BackendKind::AwsSecretsManager,
         }
     }
 }
@@ -441,6 +451,9 @@ fn build(name: &str, config: &BackendConfig) -> Result<Backend, BackendError> {
         }
         BackendConfig::OnePassword(OnePasswordConfig { account }) => {
             Ok(Backend::OnePassword(OnePasswordBackend::new(account.clone())))
+        }
+        BackendConfig::AwsSecretsManager(AwsSecretsManagerConfig { profile, region }) => {
+            Ok(Backend::Aws(AwsBackend::new(profile.clone(), region.clone())))
         }
         BackendConfig::GcpSecretManager(GcpSecretManagerConfig { project, account }) => {
             Ok(Backend::Gcp(GcpBackend::new(project.clone(), account.clone())))

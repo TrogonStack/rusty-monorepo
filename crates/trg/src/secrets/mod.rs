@@ -19,6 +19,8 @@
 #[cfg_attr(dylint_lib = "trogon_dylint_lints", deny(acyclic_modules))]
 pub mod address;
 #[cfg_attr(dylint_lib = "trogon_dylint_lints", deny(acyclic_modules))]
+pub mod aws;
+#[cfg_attr(dylint_lib = "trogon_dylint_lints", deny(acyclic_modules))]
 pub mod config;
 #[cfg_attr(dylint_lib = "trogon_dylint_lints", deny(acyclic_modules))]
 pub mod gcp;
@@ -44,6 +46,7 @@ use std::fmt;
 use secrecy::{ExposeSecret, SecretString};
 
 pub use address::SecretAddress;
+pub use aws::{AwsBackend, AwsProfile, AwsReference, AwsRegion, AwsSecretArn, AwsSecretArnError};
 pub use config::{BackendConfig, BackendError, Registry, SecretsSection, ServerBackendError};
 pub use gcp::{
     GcloudAccount, GcpAccount, GcpAccountError, GcpBackend, GcpProject, GcpProjectError, GcpReference, GcpSecretId,
@@ -73,6 +76,7 @@ pub enum BackendKind {
     Openbao,
     OnePassword,
     GcpSecretManager,
+    AwsSecretsManager,
 }
 
 impl BackendKind {
@@ -83,6 +87,7 @@ impl BackendKind {
             Self::Openbao => "openbao",
             Self::OnePassword => "onepassword",
             Self::GcpSecretManager => "gcp_secret_manager",
+            Self::AwsSecretsManager => "aws_secrets_manager",
         }
     }
 
@@ -92,7 +97,7 @@ impl BackendKind {
     /// value there must not offer a `trg secret put` that would only fail.
     pub fn is_writable(self) -> bool {
         match self {
-            Self::Keychain | Self::Openbao | Self::GcpSecretManager => true,
+            Self::Keychain | Self::Openbao | Self::GcpSecretManager | Self::AwsSecretsManager => true,
             Self::OnePassword => false,
         }
     }
@@ -515,6 +520,7 @@ pub enum Backend {
     OpenBao(OpenBaoBackend),
     OnePassword(OnePasswordBackend),
     Gcp(GcpBackend),
+    Aws(AwsBackend),
     #[cfg(test)]
     Fake(fake::FakeBackend),
 }
@@ -526,6 +532,7 @@ impl Backend {
             Self::OpenBao(_) => "openbao",
             Self::OnePassword(_) => "onepassword",
             Self::Gcp(_) => "gcp_secret_manager",
+            Self::Aws(_) => "aws_secrets_manager",
             #[cfg(test)]
             Self::Fake(_) => "fake",
         }
@@ -544,6 +551,7 @@ impl Backend {
             Self::OpenBao(b) => b.describe(),
             Self::OnePassword(b) => b.describe(),
             Self::Gcp(b) => b.describe(),
+            Self::Aws(b) => b.describe(),
             #[cfg(test)]
             Self::Fake(_) => "an in-memory fake".to_string(),
         }
@@ -577,9 +585,9 @@ impl Backend {
             }),
             // The same: a bare server name is not a Secret Manager secret id,
             // and one secret holds one value where credentials are a map.
-            Self::Gcp(_) => Err(CredentialPathError::Name {
+            Self::Gcp(_) | Self::Aws(_) => Err(CredentialPathError::Name {
                 name: server.to_string(),
-                kind: "gcp_secret_manager",
+                kind: self.kind(),
                 reason: "a Secret Manager secret holds one value, and OAuth credentials are a map of them".to_string(),
             }),
             #[cfg(test)]
@@ -606,7 +614,7 @@ impl Backend {
                     None => None,
                 })
             }
-            Self::Keychain(_) | Self::OnePassword(_) | Self::Gcp(_) => Ok(None),
+            Self::Keychain(_) | Self::OnePassword(_) | Self::Gcp(_) | Self::Aws(_) => Ok(None),
             #[cfg(test)]
             Self::Fake(_) => Ok(None),
         }
@@ -623,7 +631,7 @@ impl Backend {
     pub fn removal_command(&self, path: &SecretPath) -> Option<String> {
         match self {
             Self::OpenBao(b) => Some(b.removal_command(path)),
-            Self::Keychain(_) | Self::OnePassword(_) | Self::Gcp(_) => None,
+            Self::Keychain(_) | Self::OnePassword(_) | Self::Gcp(_) | Self::Aws(_) => None,
             #[cfg(test)]
             Self::Fake(_) => None,
         }
@@ -658,6 +666,16 @@ impl Backend {
             other => Err(SecretsError::Unsupported {
                 kind: other.kind(),
                 op: "read",
+            }),
+        }
+    }
+
+    pub(crate) fn aws(&self) -> Result<&AwsBackend, SecretsError> {
+        match self {
+            Self::Aws(backend) => Ok(backend),
+            _ => Err(SecretsError::Unsupported {
+                kind: self.kind(),
+                op: "AWS secret",
             }),
         }
     }
@@ -756,8 +774,8 @@ impl Backend {
             Self::Keychain(b) => b.set(path, map).await,
             Self::OpenBao(b) => b.set(path, map).await,
             Self::OnePassword(b) => b.set(path, map).await,
-            Self::Gcp(_) => Err(SecretsError::Unsupported {
-                kind: "gcp_secret_manager",
+            Self::Gcp(_) | Self::Aws(_) => Err(SecretsError::Unsupported {
+                kind: self.kind(),
                 op: "put by path",
             }),
             #[cfg(test)]
@@ -770,8 +788,8 @@ impl Backend {
             Self::Keychain(b) => b.delete(path).await,
             Self::OpenBao(b) => b.delete(path).await,
             Self::OnePassword(b) => b.delete(path).await,
-            Self::Gcp(_) => Err(SecretsError::Unsupported {
-                kind: "gcp_secret_manager",
+            Self::Gcp(_) | Self::Aws(_) => Err(SecretsError::Unsupported {
+                kind: self.kind(),
                 op: "delete",
             }),
             #[cfg(test)]
@@ -784,8 +802,8 @@ impl Backend {
             Self::Keychain(b) => b.list(prefix).await,
             Self::OpenBao(b) => b.list(prefix).await,
             Self::OnePassword(b) => b.list(prefix).await,
-            Self::Gcp(_) => Err(SecretsError::Unsupported {
-                kind: "gcp_secret_manager",
+            Self::Gcp(_) | Self::Aws(_) => Err(SecretsError::Unsupported {
+                kind: self.kind(),
                 op: "list",
             }),
             #[cfg(test)]

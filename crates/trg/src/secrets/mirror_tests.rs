@@ -781,3 +781,65 @@ fn the_same_secret_id_in_another_project_is_another_target() {
         .resolve_mirrors()
         .expect("a different project is a different secret");
 }
+
+const AWS_SECTION: &str = r#"
+    [backends.source]
+    kind = "keychain"
+
+    [backends.first]
+    kind = "aws_secrets_manager"
+    profile = "first"
+    region = "us-east-1"
+
+    [backends.second]
+    kind = "aws_secrets_manager"
+    profile = "second"
+    region = "us-east-1"
+
+    [mirrors.copy]
+    source = { backend = "source", path = "deploy", key = "token" }
+    targets = [{ backend = "first", secret = "arn:aws:secretsmanager:us-east-1:123456789012:secret:test-AbCd12" }]
+"#;
+
+#[test]
+fn aws_mirror_addresses_require_a_full_arn_in_the_configured_region() {
+    let result = section(AWS_SECTION).resolve_mirrors().expect("valid ARN");
+    assert_eq!(result[0].targets()[0].backend(), "first", "backend is preserved");
+    assert!(
+        matches!(
+            resolve_err(&AWS_SECTION.replace("test-AbCd12", "test")),
+            MirrorConfigError::Var(SecretVarError::SecretArn { .. })
+        ),
+        "reject bare names"
+    );
+    assert!(
+        matches!(
+            resolve_err(&AWS_SECTION.replace("manager:us-east-1", "manager:us-west-2")),
+            MirrorConfigError::Var(SecretVarError::RegionMismatch { .. })
+        ),
+        "reject a mismatch between the ARN and profile region"
+    );
+}
+
+#[test]
+fn profiles_cannot_claim_the_same_aws_secret_twice() {
+    let duplicated = format!(
+        r#"{AWS_SECTION}
+        [mirrors.another]
+        source = {{ backend = "source", path = "deploy", key = "other" }}
+        targets = [{{ backend = "second", secret = "arn:aws:secretsmanager:us-east-1:123456789012:secret:test-AbCd12" }}]
+        "#
+    );
+    assert!(
+        matches!(resolve_err(&duplicated), MirrorConfigError::DuplicateTarget { .. }),
+        "two profiles target one container"
+    );
+    let self_copy = AWS_SECTION.replace(
+        r#"backend = "source", path = "deploy", key = "token""#,
+        r#"backend = "second", secret = "arn:aws:secretsmanager:us-east-1:123456789012:secret:test-AbCd12""#,
+    );
+    assert!(
+        matches!(resolve_err(&self_copy), MirrorConfigError::SameAddress { .. }),
+        "prevent self-copy through an alias"
+    );
+}
