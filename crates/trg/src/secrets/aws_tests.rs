@@ -6,13 +6,15 @@ use std::path::PathBuf;
 const ARN: &str = "arn:aws:secretsmanager:us-west-2:123456789012:secret:service/key-AbCd12";
 const VERSION: &str = "0123456789abcdef0123456789abcdef";
 
-fn backend(body: &str) -> (tempfile::TempDir, AwsBackend) {
-    let dir = tempfile::tempdir().expect("stub directory");
-    let bin = dir.path().join("aws");
-    let shim = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/op-stub.sh");
-    std::os::unix::fs::symlink(shim, &bin).expect("link stub");
-    let script = format!(
-        r#"set -eu
+async fn backend(body: &str) -> (tempfile::TempDir, AwsBackend) {
+    let body = body.to_owned();
+    tokio::task::spawn_blocking(move || {
+        let dir = tempfile::tempdir().expect("stub directory");
+        let bin = dir.path().join("aws");
+        let shim = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/op-stub.sh");
+        std::os::unix::fs::symlink(shim, &bin).expect("link stub");
+        let script = format!(
+            r#"set -eu
 [ "$AWS_CLI_HISTORY_FILE" = /dev/null ]
 [ "$AWS_IGNORE_CONFIGURED_ENDPOINT_URLS" = true ]
 [ "$1 $2 $3 $4" = "--profile testing --region us-west-2" ]
@@ -24,27 +26,37 @@ esac
 [ "$3" = secretsmanager ]
 [ "$5" = --secret-id ] && [ "$6" = "{ARN}" ]
 {body}"#
-    );
-    fs::write(bin.with_extension("body"), script).expect("write script");
-    let mut backend = AwsBackend::new(
-        AwsProfile::parse("testing").expect("profile"),
-        AwsRegion::parse("us-west-2").expect("region"),
-    );
-    backend.bin = bin;
-    (dir, backend)
+        );
+        fs::write(bin.with_extension("body"), script).expect("write script");
+        let mut backend = AwsBackend::new(
+            AwsProfile::parse("testing").expect("profile"),
+            AwsRegion::parse("us-west-2").expect("region"),
+        );
+        backend.bin = bin;
+        (dir, backend)
+    })
+    .await
+    .expect("prepare AWS fixture")
+}
+
+async fn recorded_args(path: PathBuf) -> String {
+    tokio::task::spawn_blocking(move || fs::read_to_string(path))
+        .await
+        .expect("read AWS arguments")
+        .expect("argv")
 }
 
 #[test]
 fn strict_aws_addresses() {
     for bad in [
-        "short-name".to_owned(),
-        ARN.replace("123456789012", "1234"),
-        ARN.replace("service/key-AbCd12", "service/key"),
-        ARN.replace("service/key", "service/../key"),
-        ARN.replace("us-west-2", "us-west-2.example"),
-        ARN.replace("secret:", "secret:other:"),
+        "short-name",
+        "arn:aws:secretsmanager:us-west-2:1234:secret:service/key-AbCd12",
+        "arn:aws:secretsmanager:us-west-2:123456789012:secret:service/key",
+        "arn:aws:secretsmanager:us-west-2:123456789012:secret:service/../key-AbCd12",
+        "arn:aws:secretsmanager:us-west-2.example:123456789012:secret:service/key-AbCd12",
+        "arn:aws:secretsmanager:us-west-2:123456789012:secret:other:service/key-AbCd12",
     ] {
-        assert!(AwsSecretArn::parse(&bad).is_err(), "invalid address {bad}");
+        assert!(AwsSecretArn::parse(bad).is_err(), "invalid address {bad}");
     }
     assert!(AwsProfile::parse("--debug").is_err(), "profile may not inject flags");
 }
@@ -63,7 +75,8 @@ get-secret-value)
   printf '%s' '{{"ARN":"{ARN}","VersionId":"{VERSION}","VersionStages":["AWSCURRENT"],"SecretString":"test-only\n"}}';;
 *) exit 2;;
 esac"#
-    ));
+    ))
+    .await;
     let arn = AwsSecretArn::parse(ARN).expect("ARN");
     assert!(
         aws.get_latest(&arn).await.expect("empty container").is_none(),
@@ -79,7 +92,7 @@ esac"#
     let version = aws.add_version(&arn, &text).await.expect("put").expect("version");
     let observed = aws.get_version(&arn, &version).await.expect("read").expect("current");
     assert!(observed.expose_secret() == text.expose_secret(), "preserve LF");
-    let argv = fs::read_to_string(dir.path().join("aws.argv")).expect("argv");
+    let argv = recorded_args(dir.path().join("aws.argv")).await;
     assert!(!argv.contains("test-only"), "no value in argv");
 }
 
@@ -90,7 +103,7 @@ async fn errors_never_disclose_cli_output_or_authorize_initialization() {
         "echo 'AccessDeniedException test-only' >&2; exit 1",
         "echo 'ResourceNotFoundException test-only' >&2; exit 1",
     ] {
-        let (_dir, aws) = backend(body);
+        let (_dir, aws) = backend(body).await;
         let error = aws.get_latest(&arn).await.expect_err("read failed");
         assert!(error.allows_fallback(), "unavailable sources allow fallback");
         assert!(!format!("{error:?}{error}").contains("test-only"), "redact CLI output");
@@ -101,7 +114,7 @@ async fn errors_never_disclose_cli_output_or_authorize_initialization() {
         format!(r#"echo '{{"ARN":"{ARN}","LastChangedDate":1,"DeletedDate":2}}'"#),
         format!(r#"echo '{{"ARN":"{ARN}XYZ","LastChangedDate":1}}'"#),
     ] {
-        let (_dir, aws) = backend(&body);
+        let (_dir, aws) = backend(&body).await;
         let error = aws.get_latest(&arn).await.expect_err("fail closed");
         assert!(!format!("{error:?}{error}").contains("test-only"), "redact CLI output");
         assert!(!error.allows_fallback(), "invalid replies must stop selection");
@@ -110,20 +123,24 @@ async fn errors_never_disclose_cli_output_or_authorize_initialization() {
 
 #[tokio::test]
 async fn mismatch_and_history_stop_before_access() {
-    let (dir, aws) = backend("exit 2");
-    let other = AwsSecretArn::parse(&ARN.replace("us-west-2", "us-west-1")).expect("region");
+    let (dir, aws) = backend("exit 2").await;
+    let other =
+        AwsSecretArn::parse("arn:aws:secretsmanager:us-west-1:123456789012:secret:service/key-AbCd12").expect("region");
     assert!(aws.get_latest(&other).await.is_err(), "wrong region");
     let argv = dir.path().join("aws.argv");
-    assert!(!argv.exists(), "reject before invocation");
-    fs::write(aws.bin.with_extension("body"), "echo enabled").expect("replace stub");
+    let body = aws.bin.with_extension("body");
+    let log = argv.clone();
+    tokio::task::spawn_blocking(move || {
+        assert!(!log.exists(), "reject before invocation");
+        fs::write(body, "echo enabled").expect("replace stub");
+    })
+    .await
+    .expect("enable history in fixture");
     assert!(
         aws.get_latest(&AwsSecretArn::parse(ARN).expect("arn")).await.is_err(),
         "history enabled"
     );
-    assert!(
-        !fs::read_to_string(argv).expect("argv").contains("secretsmanager"),
-        "no data call"
-    );
+    assert!(!recorded_args(argv).await.contains("secretsmanager"), "no data call");
 }
 
 #[tokio::test]
@@ -135,7 +152,7 @@ describe-secret) printf '%s' '{{"ARN":"{ARN}","LastChangedDate":1,"VersionIdsToS
 get-secret-value) echo '(InvalidRequestException)' >&2; exit 1;;
 *) exit 2;;
 esac"#
-    ));
+    )).await;
     let error = aws.get_latest(&arn).await.expect_err("current stage changed");
     assert!(
         !error.allows_fallback(),

@@ -782,7 +782,12 @@ fn the_same_secret_id_in_another_project_is_another_target() {
         .expect("a different project is a different secret");
 }
 
-const AWS_SECTION: &str = r#"
+const AWS_SOURCE: &str = r#"backend = "source", path = "deploy", key = "token""#;
+const AWS_TARGET: &str = "arn:aws:secretsmanager:us-east-1:123456789012:secret:test-AbCd12";
+
+fn aws_section(source: &str, target: &str) -> String {
+    format!(
+        r#"
     [backends.source]
     kind = "keychain"
 
@@ -797,24 +802,34 @@ const AWS_SECTION: &str = r#"
     region = "us-east-1"
 
     [mirrors.copy]
-    source = { backend = "source", path = "deploy", key = "token" }
-    targets = [{ backend = "first", secret = "arn:aws:secretsmanager:us-east-1:123456789012:secret:test-AbCd12" }]
-"#;
+    source = {{ {source} }}
+    targets = [{{ backend = "first", secret = "{target}" }}]
+"#
+    )
+}
 
 #[test]
 fn aws_mirror_addresses_require_a_full_arn_in_the_configured_region() {
-    let result = section(AWS_SECTION).resolve_mirrors().expect("valid ARN");
+    let result = section(&aws_section(AWS_SOURCE, AWS_TARGET))
+        .resolve_mirrors()
+        .expect("valid ARN");
     assert_eq!(result[0].targets()[0].backend(), "first", "backend is preserved");
     assert!(
         matches!(
-            resolve_err(&AWS_SECTION.replace("test-AbCd12", "test")),
+            resolve_err(&aws_section(
+                AWS_SOURCE,
+                "arn:aws:secretsmanager:us-east-1:123456789012:secret:test"
+            )),
             MirrorConfigError::Var(SecretVarError::SecretArn { .. })
         ),
         "reject bare names"
     );
     assert!(
         matches!(
-            resolve_err(&AWS_SECTION.replace("manager:us-east-1", "manager:us-west-2")),
+            resolve_err(&aws_section(
+                AWS_SOURCE,
+                "arn:aws:secretsmanager:us-west-2:123456789012:secret:test-AbCd12"
+            )),
             MirrorConfigError::Var(SecretVarError::RegionMismatch { .. })
         ),
         "reject a mismatch between the ARN and profile region"
@@ -823,21 +838,20 @@ fn aws_mirror_addresses_require_a_full_arn_in_the_configured_region() {
 
 #[test]
 fn profiles_cannot_claim_the_same_aws_secret_twice() {
+    let section = aws_section(AWS_SOURCE, AWS_TARGET);
     let duplicated = format!(
-        r#"{AWS_SECTION}
+        r#"{section}
         [mirrors.another]
         source = {{ backend = "source", path = "deploy", key = "other" }}
-        targets = [{{ backend = "second", secret = "arn:aws:secretsmanager:us-east-1:123456789012:secret:test-AbCd12" }}]
+        targets = [{{ backend = "second", secret = "{AWS_TARGET}" }}]
         "#
     );
     assert!(
         matches!(resolve_err(&duplicated), MirrorConfigError::DuplicateTarget { .. }),
         "two profiles target one container"
     );
-    let self_copy = AWS_SECTION.replace(
-        r#"backend = "source", path = "deploy", key = "token""#,
-        r#"backend = "second", secret = "arn:aws:secretsmanager:us-east-1:123456789012:secret:test-AbCd12""#,
-    );
+    let alias = format!(r#"backend = "second", secret = "{AWS_TARGET}""#);
+    let self_copy = aws_section(&alias, AWS_TARGET);
     assert!(
         matches!(resolve_err(&self_copy), MirrorConfigError::SameAddress { .. }),
         "prevent self-copy through an alias"

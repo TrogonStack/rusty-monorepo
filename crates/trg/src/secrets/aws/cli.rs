@@ -1,5 +1,6 @@
 use super::{invalid_response, AwsBackend};
-use crate::secrets::{telemetry::CliSpan, BackendKind, SecretsError};
+use crate::secrets::telemetry::CliSpan;
+use crate::secrets::{BackendKind, SecretsError};
 use secrecy::{ExposeSecret, SecretString};
 use serde::de::DeserializeOwned;
 use std::process::{Output, Stdio};

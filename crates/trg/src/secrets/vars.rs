@@ -348,13 +348,7 @@ where
                 span.record(SECRETS_BACKEND_KIND, backend.kind());
                 match secret {
                     VersionedSecret::Gcp(id) => backend.get_secret(id).await,
-                    VersionedSecret::Aws(arn) => {
-                        backend
-                            .aws()
-                            .map_err(|cause| read_error(representative, cause))?
-                            .get_latest(arn)
-                            .await
-                    }
+                    VersionedSecret::Aws(arn) => backend.get_aws_secret(arn).await,
                 }
                 .map_err(|cause| read_error(representative, cause))?
                 .ok_or_else(|| missing_entry(representative))

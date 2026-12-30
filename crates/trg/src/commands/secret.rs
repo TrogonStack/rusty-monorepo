@@ -766,9 +766,7 @@ async fn read(backend: &Backend, var: &SecretVar) -> Result<SecretString, String
         SecretAddress::Openbao(r) => read_key(backend, r.path(), r.key(), var.backend()).await,
         SecretAddress::OnePassword(r) => read_field(backend, r, var.backend()).await,
         SecretAddress::AwsSecretsManager(r) => backend
-            .aws()
-            .map_err(|error| error.to_string())?
-            .get_latest(r.secret())
+            .get_aws_secret(r.secret())
             .await
             .map_err(|error| format!("could not read from `{}`: {error}", var.backend()))?
             .ok_or_else(|| format!("no current version of `{}` in `{}`", r.secret(), var.backend())),

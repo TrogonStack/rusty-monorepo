@@ -944,7 +944,7 @@ where
     let held = match &target.secret {
         SecretIdentity::Aws(arn) => {
             AwsBackend::validate_value(value).map_err(MirrorError::TargetWrite)?;
-            backend.aws().map_err(MirrorError::TargetRead)?.get_latest(arn).await
+            backend.get_aws_secret(arn).await
         }
         SecretIdentity::Gcp(_, id) => backend.get_secret(id).await,
     }

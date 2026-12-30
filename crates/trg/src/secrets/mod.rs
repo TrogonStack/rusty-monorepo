@@ -674,6 +674,10 @@ impl Backend {
         }
     }
 
+    pub(crate) async fn get_aws_secret(&self, arn: &AwsSecretArn) -> Result<Option<SecretString>, SecretsError> {
+        self.aws()?.get_latest(arn).await
+    }
+
     pub(crate) fn aws(&self) -> Result<&AwsBackend, SecretsError> {
         match self {
             Self::Aws(backend) => Ok(backend),

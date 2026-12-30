@@ -21,7 +21,9 @@ targets = [{ backend = "cloud", secret = "arn:aws:secretsmanager:us-west-2:12345
 "#;
 
 const OP: &str = r#"
-printf '%s' '{"title":"deploy","vault":{"name":"Ops","id":"v1"},"category":"SECURE_NOTE","fields":[{"label":"TOKEN","type":"CONCEALED","value":"example-payload\n"}]}'
+value='example-payload\n'
+if [ -f "$0.crlf" ]; then value='example-payload\r\n'; fi
+printf '{"title":"deploy","vault":{"name":"Ops","id":"v1"},"category":"SECURE_NOTE","fields":[{"label":"TOKEN","type":"CONCEALED","value":"%s"}]}' "$value"
 "#;
 
 const AWS: &str = r#"
@@ -39,9 +41,11 @@ case " $* " in
     echo put >> "$0.written"
     printf '{"ARN":"%s","VersionId":"%s","VersionStages":["AWSCURRENT"]}' "$arn" "$version";;
   *" get-secret-value "*)
+    field=SecretString
     value='example-payload\n'
     if [ -f "$0.mismatch" ]; then value='example-payload'; fi
-    printf '{"ARN":"%s","VersionId":"%s","VersionStages":["AWSCURRENT"],"SecretString":"%s"}' "$arn" "$version" "$value";;
+    if [ -f "$0.binary" ]; then field=SecretBinary; value=AQID; fi
+    printf '{"ARN":"%s","VersionId":"%s","VersionStages":["AWSCURRENT"],"%s":"%s"}' "$arn" "$version" "$field" "$value";;
   *) exit 2;;
 esac
 "#;
@@ -103,7 +107,7 @@ fn mirror_previews_writes_verifies_and_detects_newline_drift() {
         "only the first apply should write"
     );
     run(dir, true, false, "1 failed");
-    fs::write(dir.join("op.body"), OP.replace("example-payload", r"example-payload\r")).expect("CRLF source");
+    fs::write(dir.join("op.body.crlf"), "").expect("CRLF source");
     run(dir, false, false, "1 failed");
     assert!(
         !fs::read_to_string(dir.join("aws.argv"))
@@ -159,12 +163,7 @@ fn binary_current_version_never_selects_a_working_fallback() {
     let temp = setup();
     let dir = temp.path();
     fs::write(dir.join("aws.body.written"), "put\n").expect("existing version");
-    fs::write(
-        dir.join("aws.body"),
-        AWS.replace(r#""SecretString":"%s""#, r#""SecretBinary":"%s""#)
-            .replace(r#"value='example-payload\n'"#, "value='AQID'"),
-    )
-    .expect("binary secret");
+    fs::write(dir.join("aws.body.binary"), "").expect("binary secret");
     let output = command(dir)
         .args([
             "get",
