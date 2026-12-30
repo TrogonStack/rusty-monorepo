@@ -9,8 +9,9 @@ use serde::Deserialize;
 
 use crate::secrets::onepassword::{OnePasswordReference, OpReferenceError};
 use crate::secrets::{
-    BackendKind, GcpReference, GcpSecretId, GcpSecretIdError, KeyError, KeychainReference, OpenbaoReference, PathError,
-    SecretAddress, SecretKey, SecretPath, SecretsSection,
+    AwsReference, AwsSecretArn, AwsSecretArnError, BackendConfig, BackendKind, GcpReference, GcpSecretId,
+    GcpSecretIdError, KeyError, KeychainReference, OpenbaoReference, PathError, SecretAddress, SecretKey, SecretPath,
+    SecretsSection,
 };
 
 /// How a declaration addresses its value, in the one vocabulary it chose.
@@ -27,7 +28,7 @@ pub enum RawAddress {
     PathKey { path: String, key: String },
     /// `ref`, the vocabulary of `onepassword`.
     Reference(String),
-    /// `secret`, the vocabulary of `gcp_secret_manager`, whose secrets hold
+    /// `secret`, the vocabulary of cloud secret managers, whose secrets hold
     /// one value each and so have an id and no fields.
     Secret(String),
 }
@@ -107,7 +108,7 @@ impl Vocabulary {
         match kind {
             BackendKind::Keychain | BackendKind::Openbao => Self::PathKey,
             BackendKind::OnePassword => Self::Reference,
-            BackendKind::GcpSecretManager => Self::Secret,
+            BackendKind::GcpSecretManager | BackendKind::AwsSecretsManager => Self::Secret,
         }
     }
 
@@ -154,7 +155,7 @@ pub enum AddressShapeError {
     },
 
     #[error(
-        "backend `{backend}`: no address; give `path` and `key` (keychain, openbao), `ref` (onepassword) or `secret` (gcp_secret_manager)"
+        "backend `{backend}`: no address; give `path` and `key` (keychain, openbao), `ref` (onepassword) or `secret` (gcp_secret_manager, aws_secrets_manager)"
     )]
     Empty { backend: String },
 
@@ -381,6 +382,16 @@ pub enum SecretVarError {
         cause: GcpSecretIdError,
     },
 
+    #[error("{site}: invalid `secret`: {cause}")]
+    SecretArn {
+        site: VarSite,
+        #[source]
+        cause: AwsSecretArnError,
+    },
+
+    #[error("{site}: the AWS secret ARN and backend must use the same region")]
+    RegionMismatch { site: VarSite },
+
     #[error("{site}: `fallbacks` must list at least one address")]
     EmptyFallbacks { site: VarSite },
 
@@ -429,7 +440,7 @@ impl SecretVar {
     /// are required, which is why this cannot happen while deserialising a
     /// single table.
     pub fn resolve(raw: &RawSecretVar, secrets: &SecretsSection, site: VarSite) -> Result<Self, SecretVarError> {
-        let Some(kind) = secrets.kind_of(&raw.backend) else {
+        let Some(config) = secrets.backends.get(&raw.backend) else {
             let declared = secrets.declared_names();
             return Err(if declared.is_empty() {
                 SecretVarError::NoBackendsDeclared {
@@ -445,17 +456,18 @@ impl SecretVar {
             });
         };
 
-        Self::resolve_at(kind, raw, site)
+        Self::resolve_at(config, raw, site)
     }
 
-    /// The same, against a kind the caller has already looked up.
-    ///
-    /// `trg secret` names a backend the registry resolved rather than a
-    /// `[secrets.backends]` table it can hand over, and the rule about which
-    /// vocabulary that backend speaks has to be the same one either way, or
-    /// a var that loads would be refused on the command line.
-    pub fn resolve_at(kind: BackendKind, raw: &RawSecretVar, site: VarSite) -> Result<Self, SecretVarError> {
-        let address = parse_address(kind, raw, &site)?;
+    /// Validate flags and declarations against the same backend settings before any read.
+    pub fn resolve_at(config: &BackendConfig, raw: &RawSecretVar, site: VarSite) -> Result<Self, SecretVarError> {
+        let address = parse_address(config.kind(), raw, &site)?;
+        if let (SecretAddress::AwsSecretsManager(reference), BackendConfig::AwsSecretsManager(aws)) = (&address, config)
+        {
+            if reference.secret().region() != &aws.region {
+                return Err(SecretVarError::RegionMismatch { site });
+            }
+        }
         Ok(Self {
             backend: raw.backend.clone(),
             address,
@@ -483,11 +495,11 @@ impl SecretVar {
         if !self.address.backend_kind().is_writable() {
             return None;
         }
-        if let SecretAddress::GcpSecretManager(r) = &self.address {
+        if let Some(secret) = self.address.secret_id() {
             return Some(format!(
                 "trg secret put --backend {} --secret {}",
                 crate::shell::quote_for_shell(&self.backend),
-                crate::shell::quote_for_shell(r.secret().as_str())
+                crate::shell::quote_for_shell(secret)
             ));
         }
         let (path, key) = self.address.path_key()?;
@@ -519,6 +531,7 @@ impl SecretVar {
                 path: r.path().as_str().to_string(),
                 key: r.key().as_str().to_string(),
             },
+            SecretAddress::AwsSecretsManager(r) => RawAddress::Secret(r.secret().as_str().to_string()),
             SecretAddress::GcpSecretManager(r) => RawAddress::Secret(r.secret().as_str().to_string()),
             SecretAddress::OnePassword(r) => RawAddress::Reference(r.to_string()),
         };
@@ -628,6 +641,12 @@ fn parse_address(kind: BackendKind, raw: &RawSecretVar, site: &VarSite) -> Resul
                 _ => SecretAddress::Openbao(OpenbaoReference::new(path, key)),
             })
         }
+        (RawAddress::Secret(arn), BackendKind::AwsSecretsManager) => AwsSecretArn::parse(arn)
+            .map(|arn| SecretAddress::AwsSecretsManager(Box::new(AwsReference::new(arn))))
+            .map_err(|cause| SecretVarError::SecretArn {
+                site: site.clone(),
+                cause,
+            }),
         (RawAddress::Secret(id), BackendKind::GcpSecretManager) => GcpSecretId::parse(id)
             .map(|id| SecretAddress::GcpSecretManager(GcpReference::new(id)))
             .map_err(|cause| SecretVarError::SecretId {

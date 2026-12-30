@@ -161,6 +161,21 @@ pub async fn diagnose(name: &str, backend: &Backend) -> Report {
             Backend::OpenBao(bao) => openbao(name, bao).await,
             Backend::Keychain(kc) => keychain(name, kc),
             Backend::OnePassword(op) => onepassword(name, op).await,
+            Backend::Aws(aws) => Report {
+                backend: name.to_string(),
+                kind: backend.kind(),
+                target: aws.describe(),
+                checks: vec![Check::new(
+                    "identity",
+                    match aws.probe().await {
+                        Ok(()) => Outcome::passed("STS confirmed the configured profile"),
+                        Err(error) => Outcome::failed(
+                            error.to_string(),
+                            "check the configured AWS profile and renew its session if needed",
+                        ),
+                    },
+                )],
+            },
             Backend::Gcp(gcp) => gcp_secret_manager(name, gcp).await,
             #[cfg(test)]
             Backend::Fake(_) => Report {

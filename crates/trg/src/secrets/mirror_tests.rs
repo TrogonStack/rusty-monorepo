@@ -781,3 +781,79 @@ fn the_same_secret_id_in_another_project_is_another_target() {
         .resolve_mirrors()
         .expect("a different project is a different secret");
 }
+
+const AWS_SOURCE: &str = r#"backend = "source", path = "deploy", key = "token""#;
+const AWS_TARGET: &str = "arn:aws:secretsmanager:us-east-1:123456789012:secret:test-AbCd12";
+
+fn aws_section(source: &str, target: &str) -> String {
+    format!(
+        r#"
+    [backends.source]
+    kind = "keychain"
+
+    [backends.first]
+    kind = "aws_secrets_manager"
+    profile = "first"
+    region = "us-east-1"
+
+    [backends.second]
+    kind = "aws_secrets_manager"
+    profile = "second"
+    region = "us-east-1"
+
+    [mirrors.copy]
+    source = {{ {source} }}
+    targets = [{{ backend = "first", secret = "{target}" }}]
+"#
+    )
+}
+
+#[test]
+fn aws_mirror_addresses_require_a_full_arn_in_the_configured_region() {
+    let result = section(&aws_section(AWS_SOURCE, AWS_TARGET))
+        .resolve_mirrors()
+        .expect("valid ARN");
+    assert_eq!(result[0].targets()[0].backend(), "first", "backend is preserved");
+    assert!(
+        matches!(
+            resolve_err(&aws_section(
+                AWS_SOURCE,
+                "arn:aws:secretsmanager:us-east-1:123456789012:secret:test"
+            )),
+            MirrorConfigError::Var(SecretVarError::SecretArn { .. })
+        ),
+        "reject bare names"
+    );
+    assert!(
+        matches!(
+            resolve_err(&aws_section(
+                AWS_SOURCE,
+                "arn:aws:secretsmanager:us-west-2:123456789012:secret:test-AbCd12"
+            )),
+            MirrorConfigError::Var(SecretVarError::RegionMismatch { .. })
+        ),
+        "reject a mismatch between the ARN and profile region"
+    );
+}
+
+#[test]
+fn profiles_cannot_claim_the_same_aws_secret_twice() {
+    let section = aws_section(AWS_SOURCE, AWS_TARGET);
+    let duplicated = format!(
+        r#"{section}
+        [mirrors.another]
+        source = {{ backend = "source", path = "deploy", key = "other" }}
+        targets = [{{ backend = "second", secret = "{AWS_TARGET}" }}]
+        "#
+    );
+    assert!(
+        matches!(resolve_err(&duplicated), MirrorConfigError::DuplicateTarget { .. }),
+        "two profiles target one container"
+    );
+    let alias = format!(r#"backend = "second", secret = "{AWS_TARGET}""#);
+    let self_copy = aws_section(&alias, AWS_TARGET);
+    assert!(
+        matches!(resolve_err(&self_copy), MirrorConfigError::SameAddress { .. }),
+        "prevent self-copy through an alias"
+    );
+}

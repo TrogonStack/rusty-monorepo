@@ -26,8 +26,8 @@ use tracing::Instrument;
 use super::telemetry::record_error;
 use super::vars::{self, VarFetchError};
 use super::{
-    Backend, BackendConfig, BackendError, BackendKind, GcpProject, GcpSecretId, SecretAddress, SecretKey, SecretPath,
-    SecretsError, SecretsSection,
+    AwsBackend, AwsSecretArn, Backend, BackendConfig, BackendError, BackendKind, GcpProject, GcpSecretId,
+    SecretAddress, SecretKey, SecretPath, SecretsError, SecretsSection,
 };
 use crate::config::signers::{TransitKeyName, TransitMount};
 use crate::config::{
@@ -245,11 +245,23 @@ pub struct ValueTarget {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SecretTarget {
     var: SecretVar,
-    /// The project the backend writes into. Two backends may name one
-    /// project under different accounts, so the backend name does not say
-    /// which secret is written; this does.
-    project: GcpProject,
-    secret: GcpSecretId,
+    secret: SecretIdentity,
+}
+
+// Profiles and accounts can be aliases for the same destination.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum SecretIdentity {
+    Gcp(GcpProject, GcpSecretId),
+    Aws(AwsSecretArn),
+}
+
+impl SecretIdentity {
+    fn id(&self) -> &str {
+        match self {
+            Self::Gcp(_, id) => id.as_str(),
+            Self::Aws(arn) => arn.as_str(),
+        }
+    }
 }
 
 /// An OpenBao Transit key a private SSH key is imported into.
@@ -302,7 +314,7 @@ impl MirrorTarget {
     pub fn describe(&self) -> String {
         match self {
             Self::Value(t) => format!("{}#{} ({})", t.path, t.key, t.var.backend()),
-            Self::Secret(t) => format!("{} ({})", t.secret, t.var.backend()),
+            Self::Secret(t) => format!("{} ({})", t.secret.id(), t.var.backend()),
             Self::Transit(t) => format!("{}/keys/{} ({})", t.mount.as_str(), t.key.as_str(), t.backend),
         }
     }
@@ -325,7 +337,7 @@ pub enum MirrorConfigError {
     NoTargets { name: MirrorName },
 
     #[error(
-        "`[secrets.mirrors.{name}]`: target backend `{backend}` is of kind `{kind}`, which `trg` only reads from; mirror into a `keychain`, `openbao` or `gcp_secret_manager` backend"
+        "`[secrets.mirrors.{name}]`: target backend `{backend}` is of kind `{kind}`, which `trg` only reads from; mirror into a `keychain`, `openbao`, `aws_secrets_manager` or `gcp_secret_manager` backend"
     )]
     TargetNotWritable {
         name: MirrorName,
@@ -409,6 +421,7 @@ impl Mirror {
             SecretAddress::OnePassword(r) => r.to_string(),
             SecretAddress::Keychain(r) => format!("{}:{}#{}", self.source.backend(), r.path(), r.key()),
             SecretAddress::Openbao(r) => format!("{}:{}#{}", self.source.backend(), r.path(), r.key()),
+            SecretAddress::AwsSecretsManager(r) => format!("{}:{}", self.source.backend(), r.secret()),
             SecretAddress::GcpSecretManager(r) => format!("{}:{}", self.source.backend(), r.secret()),
         }
     }
@@ -420,7 +433,7 @@ pub fn resolve_all(secrets: &SecretsSection) -> Result<Vec<Mirror>, MirrorConfig
     let mut out = Vec::with_capacity(secrets.mirrors.len());
     let mut claimed: HashMap<SecretVar, MirrorName> = HashMap::new();
     let mut claimed_transit: HashMap<(String, String, String), MirrorName> = HashMap::new();
-    let mut claimed_secrets: HashMap<(GcpProject, GcpSecretId), MirrorName> = HashMap::new();
+    let mut claimed_secrets: HashMap<SecretIdentity, MirrorName> = HashMap::new();
     let mut paths: HashMap<(String, SecretPath), (MirrorName, SecretVar)> = HashMap::new();
 
     for (name, config) in &secrets.mirrors {
@@ -429,7 +442,7 @@ pub fn resolve_all(secrets: &SecretsSection) -> Result<Vec<Mirror>, MirrorConfig
             let target = match target {
                 MirrorTarget::Value(target) => target,
                 MirrorTarget::Secret(target) => {
-                    let at = (target.project.clone(), target.secret.clone());
+                    let at = target.secret.clone();
                     match claimed_secrets.get(&at) {
                         Some(first) if first == name => {
                             return Err(MirrorConfigError::RepeatedTarget {
@@ -572,6 +585,18 @@ fn resolve_one(
                 address: source.to_string(),
             });
         }
+        if let SecretAddress::AwsSecretsManager(reference) = var.address() {
+            let arn = reference.secret();
+            if matches!(source.address(), SecretAddress::AwsSecretsManager(other) if other.secret() == arn) {
+                return Err(MirrorConfigError::SameAddress {
+                    name: name.clone(),
+                    address: source.to_string(),
+                });
+            }
+            let secret = SecretIdentity::Aws(arn.clone());
+            targets.push(MirrorTarget::Secret(SecretTarget { var, secret }));
+            continue;
+        }
         if let SecretAddress::GcpSecretManager(r) = var.address() {
             // A secret holds one value and records no origin beside it, so
             // there is no `source` key to reserve and no path to share.
@@ -579,8 +604,8 @@ fn resolve_one(
             let Some(BackendConfig::GcpSecretManager(gcp)) = secrets.backends.get(var.backend()) else {
                 unreachable!("a gcp address is only resolved against a gcp backend")
             };
-            let project = gcp.project.clone();
-            targets.push(MirrorTarget::Secret(SecretTarget { var, project, secret }));
+            let secret = SecretIdentity::Gcp(gcp.project.clone(), secret);
+            targets.push(MirrorTarget::Secret(SecretTarget { var, secret }));
             continue;
         }
         let Some((path, key)) = var.address().path_key() else {
@@ -916,29 +941,24 @@ where
         name: target.var.backend().to_string(),
         cause: Box::new(cause),
     })?;
-    let held = backend
-        .get_secret(&target.secret)
-        .await
-        .map_err(MirrorError::TargetRead)?;
+    let held = match &target.secret {
+        SecretIdentity::Aws(arn) => {
+            AwsBackend::validate_value(value).map_err(MirrorError::TargetWrite)?;
+            backend.get_aws_secret(arn).await
+        }
+        SecretIdentity::Gcp(_, id) => backend.get_secret(id).await,
+    }
+    .map_err(MirrorError::TargetRead)?;
     let outcome = match &held {
         Some(held) if Fingerprint::exact(held.expose_secret()) == *wanted => return Ok(MirrorOutcome::UpToDate),
         Some(_) => MirrorOutcome::WouldUpdate,
         None => {
-            // Nothing readable is either a secret with no version yet or no
-            // secret at all, and only the first is something to fill. Applying
-            // needs no answer: adding a version to a secret that is not there
-            // is itself refused as a missing container, and nothing is written.
-            // Asking first would need `secretmanager.secrets.get`, which neither
-            // `secretAccessor` nor `secretVersionAdder` carries, so only a dry
-            // run asks, since it would otherwise report a plan that applying
-            // cannot carry out.
-            if !apply
-                && !backend
-                    .secret_exists(&target.secret)
-                    .await
-                    .map_err(MirrorError::TargetRead)?
-            {
-                return Err(MirrorError::TargetRead(backend.missing_container(&target.secret)));
+            // AWS checks the container on every read. Google needs an extra
+            // permission to distinguish a missing secret from an empty one.
+            if let SecretIdentity::Gcp(_, id) = &target.secret {
+                if !apply && !backend.secret_exists(id).await.map_err(MirrorError::TargetRead)? {
+                    return Err(MirrorError::TargetRead(backend.missing_container(id)));
+                }
             }
             MirrorOutcome::WouldCreate
         }
@@ -947,23 +967,32 @@ where
         return Ok(outcome);
     }
 
-    let created = backend
-        .add_secret_version(&target.secret, value)
-        .await
-        .map_err(MirrorError::TargetWrite)?
-        .ok_or_else(|| {
-            MirrorError::TargetRead(SecretsError::Unavailable(
-                "gcloud did not say which version it added, so the write could not be read back".to_string(),
-            ))
-        })?;
-
-    // The version that was just created, never `latest`: reading a version by
-    // number right after adding it is strongly consistent, and the alias is
-    // not, so it can still answer with the previous value for a while.
-    let back = backend
-        .get_secret_version(&target.secret, &created)
-        .await
-        .map_err(MirrorError::TargetRead)?;
+    // Read back the exact new version. Google can lag on latest, while
+    // AWS can also require the new version to still be AWSCURRENT.
+    let back = match &target.secret {
+        SecretIdentity::Aws(arn) => {
+            let aws = backend.aws().map_err(MirrorError::TargetWrite)?;
+            let created = aws
+                .add_version(arn, value)
+                .await
+                .map_err(MirrorError::TargetWrite)?
+                .ok_or(MirrorError::ReadbackMismatch)?;
+            aws.get_version(arn, &created).await
+        }
+        SecretIdentity::Gcp(_, id) => {
+            let created = backend
+                .add_secret_version(id, value)
+                .await
+                .map_err(MirrorError::TargetWrite)?
+                .ok_or_else(|| {
+                    MirrorError::TargetRead(SecretsError::Unavailable(
+                        "gcloud did not say which version it added, so the write could not be read back".to_string(),
+                    ))
+                })?;
+            backend.get_secret_version(id, &created).await
+        }
+    }
+    .map_err(MirrorError::TargetRead)?;
     match back {
         Some(back) if Fingerprint::exact(back.expose_secret()) == *wanted => {}
         _ => return Err(MirrorError::ReadbackMismatch),

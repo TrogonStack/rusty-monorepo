@@ -17,6 +17,7 @@
 
 use std::fmt;
 
+use super::aws::AwsReference;
 use super::gcp::GcpReference;
 use super::keychain::KeychainReference;
 use super::onepassword::OnePasswordReference;
@@ -31,6 +32,7 @@ pub enum SecretAddress {
     /// The latest version of one Secret Manager secret. A secret holds one
     /// value, so there is no key, and no vocabulary of its own beyond the id.
     GcpSecretManager(GcpReference),
+    AwsSecretsManager(Box<AwsReference>),
     /// Boxed because a secret reference carries three or four owned segments
     /// against the other kinds' two, and this address travels by value inside
     /// every `SecretVar`, which in turn sits inside the error types every read
@@ -54,6 +56,15 @@ impl SecretAddress {
             Self::Openbao(_) => BackendKind::Openbao,
             Self::OnePassword(_) => BackendKind::OnePassword,
             Self::GcpSecretManager(_) => BackendKind::GcpSecretManager,
+            Self::AwsSecretsManager(_) => BackendKind::AwsSecretsManager,
+        }
+    }
+
+    pub(crate) fn secret_id(&self) -> Option<&str> {
+        match self {
+            Self::GcpSecretManager(reference) => Some(reference.secret().as_str()),
+            Self::AwsSecretsManager(reference) => Some(reference.secret().as_str()),
+            Self::Keychain(_) | Self::Openbao(_) | Self::OnePassword(_) => None,
         }
     }
 
@@ -65,7 +76,7 @@ impl SecretAddress {
         match self {
             Self::Keychain(r) => Some((r.path(), r.key())),
             Self::Openbao(r) => Some((r.path(), r.key())),
-            Self::OnePassword(_) | Self::GcpSecretManager(_) => None,
+            Self::OnePassword(_) | Self::GcpSecretManager(_) | Self::AwsSecretsManager(_) => None,
         }
     }
 }
@@ -76,6 +87,7 @@ impl fmt::Display for SecretAddress {
             Self::Keychain(r) => write!(f, "`{}` at `{}`", r.key(), r.path()),
             Self::Openbao(r) => write!(f, "`{}` at `{}`", r.key(), r.path()),
             Self::OnePassword(r) => write!(f, "`{r}`"),
+            Self::AwsSecretsManager(r) => write!(f, "secret `{}`", r.secret()),
             Self::GcpSecretManager(r) => write!(f, "secret `{}`", r.secret()),
         }
     }

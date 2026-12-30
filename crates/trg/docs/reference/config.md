@@ -29,7 +29,7 @@ read a different file from the one you named.
 
 ```toml trg-example=skip
 [secrets.backends.<backend-name>]
-kind = "keychain"                  # or "openbao", "onepassword", "gcp_secret_manager"
+kind = "keychain"                  # or "openbao", "onepassword", "gcp_secret_manager", "aws_secrets_manager"
 
 [secrets.vars.<secret-name>]
 backend = "..."                    # with path and key, or ref
@@ -100,6 +100,7 @@ Each entry is one of:
   | `keychain`           | `path` and `key`, both required        |
   | `openbao`            | `path` and `key`, both required        |
   | `onepassword`        | `ref`, a 1Password secret reference    |
+  | `aws_secrets_manager` | `secret`, the full secret ARN          |
   | `gcp_secret_manager` | `secret`, the secret id                |
 
   The three spellings are not interchangeable, and each is spelled differently
@@ -514,6 +515,15 @@ API_TOKEN = { backend = "personal", ref = "op://Ops/deploy-keys/api-token" }
 `{ backend = "...", path = "...", key = "..." }` naming this backend is a load
 error rather than a second spelling of the same address.
 
+### `kind = "aws_secrets_manager"`
+
+Both `profile` and `region` are required. The native AWS SDK resolves
+credentials from the named profile, including IAM Identity Center sessions.
+A missing profile fails instead of selecting ambient credentials.
+Use the full AWS Secrets Manager ARN
+as `secret`. The ARN must match the configured region. Each secret holds
+one text value. See [Mirror a secret into AWS Secrets Manager](../how-to/mirror-a-secret-into-another-backend.md#mirror-a-secret-into-aws-secrets-manager).
+
 ### `kind = "gcp_secret_manager"`
 
 Reads and writes Google Cloud Secret Manager through an already-authenticated
@@ -626,6 +636,7 @@ writes work without it. Any other failure of the listing still fails the check.
 | `keychain`    | Service = the backend's `service`, account = the server name.     |
 | `openbao`     | `<mount>/data/[<path_prefix>/]<owner>/mcp/[<machine_id>/]<server-name>` |
 | `onepassword` | Not usable for this — a bare server name carries no vault to address. |
+| `aws_secrets_manager` | One value per secret. Cannot supply a credential map. |
 | `gcp_secret_manager` | Not usable for this: a secret holds one value and credentials are a map. |
 
 Two segments are conditional and `<owner>` is not, so the full form is
@@ -701,7 +712,7 @@ fallbacks = [
 | `backend`   | string          | yes      | A declared `[secrets.backends.<name>]` entry.                         |
 | `path`, `key` | strings       | by kind  | For a `keychain` or `openbao` backend. Both are required together.   |
 | `ref`       | string          | by kind  | For a `onepassword` backend.                                          |
-| `secret`    | string          | by kind  | For a `gcp_secret_manager` backend.                                   |
+| `secret`    | string          | by kind  | For `gcp_secret_manager` or `aws_secrets_manager`.                                   |
 | `fallbacks` | array of tables | no       | At least one when present. Entries are plain secret tables and cannot carry `fallbacks`. |
 
 The name is what the table is declared under, limited to ASCII letters,
@@ -762,6 +773,7 @@ what the table is declared under, limited to ASCII letters, digits, `-` and
 
 - Each target's backend must be one `trg` can write to. A `onepassword` target
   is rejected.
+- An `aws_secrets_manager` target requires an existing secret ARN. Writes add a version and verify it.
 - A `gcp_secret_manager` target is addressed by `secret`, the secret id, and adds
   a version when the latest one differs, compared byte for byte. It records no
   `source` key, because a secret holds one value with nothing beside it, and a

@@ -24,7 +24,8 @@ use crate::secrets::mirror as secrets_mirror;
 use crate::secrets::onepassword::{OnePasswordReference, OpRead};
 use crate::secrets::telemetry::record_error;
 use crate::secrets::{
-    vars, Backend, BackendKind, GcpSecretId, Registry, SecretAddress, SecretKey, SecretMap, SecretName, SecretPath,
+    vars, Backend, BackendConfig, BackendKind, GcpSecretId, Registry, SecretAddress, SecretKey, SecretMap, SecretName,
+    SecretPath,
 };
 use crate::secrets::{Mirror, MirrorError, MirrorOutcome, TargetOutcomes};
 use crate::telemetry::semconv::trg::SECRETS_MIRROR_NAME;
@@ -90,7 +91,7 @@ pub struct AddressArgs {
     )]
     pub reference: Option<String>,
 
-    /// The id of a Secret Manager secret, which holds one value and so has no
+    /// The Google secret ID or full AWS Secrets Manager ARN. One value, no
     /// `--key`
     #[arg(
         long,
@@ -204,7 +205,7 @@ pub struct PutArgs {
     #[arg(long, requires = "path", conflicts_with = "secret")]
     pub key: Option<String>,
 
-    /// The id of a Secret Manager secret, which holds one value and so has no
+    /// The Google secret ID or full AWS Secrets Manager ARN. One value, no
     /// `--key`
     #[arg(long, value_name = "SECRET_ID", conflicts_with_all = ["path", "key"])]
     pub secret: Option<String>,
@@ -338,7 +339,7 @@ async fn get(registry: &Registry, args: &GetArgs) -> Result<ExitCode, String> {
     let backend = registry.resolve(&raw.backend).map_err(|e| e.to_string())?;
     record_kind(&backend);
     let var =
-        SecretVar::resolve_at(kind_of(registry, &raw.backend)?, &raw, VarSite::Flags).map_err(|e| e.to_string())?;
+        SecretVar::resolve_at(declaration(registry, &raw.backend)?, &raw, VarSite::Flags).map_err(|e| e.to_string())?;
 
     let value = read(&backend, &var).await?;
 
@@ -365,12 +366,12 @@ async fn get(registry: &Registry, args: &GetArgs) -> Result<ExitCode, String> {
 )]
 async fn get_with_fallbacks(registry: &Registry, args: &GetArgs, raw: &RawSecretVar) -> Result<ExitCode, String> {
     let primary =
-        SecretVar::resolve_at(kind_of(registry, &raw.backend)?, raw, VarSite::Flags).map_err(|e| e.to_string())?;
+        SecretVar::resolve_at(declaration(registry, &raw.backend)?, raw, VarSite::Flags).map_err(|e| e.to_string())?;
     let mut addresses = vec![primary];
     for (i, fallback) in args.fallbacks.iter().enumerate() {
         addresses.push(
             SecretVar::resolve_at(
-                kind_of(registry, &fallback.backend)?,
+                declaration(registry, &fallback.backend)?,
                 fallback,
                 VarSite::fallback_flag(i + 1),
             )
@@ -455,18 +456,33 @@ async fn put(registry: &Registry, args: &PutArgs) -> Result<ExitCode, String> {
     // Checked before stdin is read, so a read-only backend is rejected without
     // first consuming a piped secret or prompting an interactive user for one
     // that was never going to be written.
-    let kind = kind_of(registry, &args.common.backend)?;
+    let config = declaration(registry, &args.common.backend)?;
+    let kind = config.kind();
     if !kind.is_writable() {
         return Err(read_only(&args.common.backend, kind));
     }
 
     // The address is checked as a declaration would be, for the same reasons
     // and with the same messages, and before stdin is read for the same one.
-    let var = SecretVar::resolve_at(kind, &args.raw()?, VarSite::Flags).map_err(|e| e.to_string())?;
+    let var = SecretVar::resolve_at(config, &args.raw()?, VarSite::Flags).map_err(|e| e.to_string())?;
     let name = var.backend();
 
     let value = read_value()?;
     let (existed, written) = match var.address() {
+        SecretAddress::AwsSecretsManager(r) => {
+            backend
+                .aws()
+                .map_err(|error| error.to_string())?
+                .add_version(r.secret(), &value)
+                .await
+                .map_err(|error| format!("could not write to `{name}`: {error}"))?;
+            (
+                None,
+                PutAddress::Secret {
+                    secret: r.secret().as_str(),
+                },
+            )
+        }
         SecretAddress::GcpSecretManager(r) => (
             add_version(&backend, r.secret(), value, name).await?,
             PutAddress::Secret {
@@ -723,9 +739,8 @@ fn mirror_summary(results: &[Vec<TargetResult<'_>>], apply: bool) -> String {
     line
 }
 
-/// The declared kind of a backend that has already resolved.
-fn kind_of(registry: &Registry, name: &str) -> Result<BackendKind, String> {
-    registry.kind_of(name).ok_or_else(|| {
+fn declaration<'a>(registry: &'a Registry, name: &str) -> Result<&'a BackendConfig, String> {
+    registry.declaration(name).ok_or_else(|| {
         format!(
             "`{name}` is not a declared secrets backend; declared: {}",
             registry.names()
@@ -750,6 +765,11 @@ async fn read(backend: &Backend, var: &SecretVar) -> Result<SecretString, String
         SecretAddress::Keychain(r) => read_key(backend, r.path(), r.key(), var.backend()).await,
         SecretAddress::Openbao(r) => read_key(backend, r.path(), r.key(), var.backend()).await,
         SecretAddress::OnePassword(r) => read_field(backend, r, var.backend()).await,
+        SecretAddress::AwsSecretsManager(r) => backend
+            .get_aws_secret(r.secret())
+            .await
+            .map_err(|error| format!("could not read from `{}`: {error}", var.backend()))?
+            .ok_or_else(|| format!("no current version of `{}` in `{}`", r.secret(), var.backend())),
         SecretAddress::GcpSecretManager(r) => backend
             .get_secret(r.secret())
             .await

@@ -22,7 +22,9 @@ use crate::telemetry::semconv::trg::{
 };
 
 use super::onepassword::{OnePasswordItem, OnePasswordReference, OpRead};
-use super::{Backend, BackendError, GcpSecretId, Registry, SecretAddress, SecretKey, SecretPath, SecretsError};
+use super::{
+    AwsSecretArn, Backend, BackendError, GcpSecretId, Registry, SecretAddress, SecretKey, SecretPath, SecretsError,
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum VarFetchError {
@@ -217,11 +219,23 @@ where
     let mut at_path: BTreeMap<(&str, &SecretPath), Vec<(&SecretRead, &SecretKey)>> = BTreeMap::new();
     let mut in_item: BTreeMap<(&str, &OnePasswordItem), Vec<(&SecretRead, &OnePasswordReference)>> = BTreeMap::new();
     let mut derived: Vec<(&str, &SecretRead, &OnePasswordReference)> = Vec::new();
-    let mut of_secret: BTreeMap<(&str, &GcpSecretId), Vec<&SecretRead>> = BTreeMap::new();
+    #[derive(PartialEq, Eq, PartialOrd, Ord)]
+    enum VersionedSecret<'a> {
+        Aws(&'a AwsSecretArn),
+        Gcp(&'a GcpSecretId),
+    }
+    let mut of_secret: BTreeMap<(&str, VersionedSecret<'_>), Vec<&SecretRead>> = BTreeMap::new();
     for read in wanted {
         let var = read.primary();
         match var.address() {
-            SecretAddress::GcpSecretManager(r) => of_secret.entry((var.backend(), r.secret())).or_default().push(read),
+            SecretAddress::GcpSecretManager(r) => of_secret
+                .entry((var.backend(), VersionedSecret::Gcp(r.secret())))
+                .or_default()
+                .push(read),
+            SecretAddress::AwsSecretsManager(r) => of_secret
+                .entry((var.backend(), VersionedSecret::Aws(r.secret())))
+                .or_default()
+                .push(read),
             SecretAddress::OnePassword(r) if r.query().is_some() => derived.push((var.backend(), read, r.as_ref())),
             SecretAddress::Keychain(r) => at_path
                 .entry((var.backend(), r.path()))
@@ -332,11 +346,12 @@ where
             let answer = async {
                 let backend = build(resolve, built, backend_name, representative)?;
                 span.record(SECRETS_BACKEND_KIND, backend.kind());
-                backend
-                    .get_secret(secret)
-                    .await
-                    .map_err(|cause| read_error(representative, cause))?
-                    .ok_or_else(|| missing_entry(representative))
+                match secret {
+                    VersionedSecret::Gcp(id) => backend.get_secret(id).await,
+                    VersionedSecret::Aws(arn) => backend.get_aws_secret(arn).await,
+                }
+                .map_err(|cause| read_error(representative, cause))?
+                .ok_or_else(|| missing_entry(representative))
             }
             .await;
             let value = match answer {
