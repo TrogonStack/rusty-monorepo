@@ -19,9 +19,9 @@ serde_json = { workspace = true }
 gray_matter = { workspace = true }
 thiserror = { workspace = true }
 unicode-normalization = { workspace = true }
-aws-config = { version = "1", default-features = false, features = ["default-https-client", "rt-tokio", "sso"] }
-aws-sdk-secretsmanager = "1"
-aws-sdk-sts = "1"
+aws-config = { version = "1.15.1", default-features = false, features = ["default-https-client", "rt-tokio", "sso"] }
+aws-sdk-secretsmanager = "1.135.0"
+aws-sdk-sts = "1.136.0"
 aws-smithy-http-client = { version = "1", features = ["rustls-aws-lc"] }
 aws-smithy-runtime-api = { version = "1", features = ["client"] }
 aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"] }
