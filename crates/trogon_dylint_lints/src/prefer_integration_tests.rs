@@ -7,7 +7,7 @@ use rustc_hir::def_id::{DefId, LocalDefId};
 use rustc_hir::intravisit::{self, FnKind, Visitor};
 use rustc_hir::{AmbigArg, Body, Expr, ExprKind, HirId, Node, Pat, PatKind, Path, QPath, Ty, TyKind, find_attr};
 use rustc_lint::LateContext;
-use rustc_middle::ty::{self, TyCtxt};
+use rustc_middle::ty::{self, TyCtxt, TypeckResults};
 use rustc_session::config::CrateType;
 use rustc_span::Span;
 
@@ -138,6 +138,12 @@ impl<'tcx> Dependencies<'_, 'tcx> {
         }
     }
 
+    // An array length in a helper type is a body of its own, while the HIR owner
+    // is the type, which has no body to check.
+    fn typeck_results(&self, hir_id: HirId) -> &'tcx TypeckResults<'tcx> {
+        self.cx.tcx.typeck(self.cx.tcx.hir_enclosing_body_owner(hir_id))
+    }
+
     fn qpath(&mut self, qpath: &QPath<'tcx>, hir_id: HirId) {
         if let Res::Def(_, def_id) = self.cx.qpath_res(qpath, hir_id) {
             self.reference(def_id);
@@ -192,7 +198,7 @@ impl<'tcx> Visitor<'tcx> for Dependencies<'_, 'tcx> {
         if self.needs_private_access {
             return;
         }
-        let typeck = self.cx.tcx.typeck(expr.hir_id.owner.def_id);
+        let typeck = self.typeck_results(expr.hir_id);
         match expr.kind {
             ExprKind::Path(ref qpath) => self.qpath(qpath, expr.hir_id),
             ExprKind::MethodCall(..) => {
@@ -224,7 +230,7 @@ impl<'tcx> Visitor<'tcx> for Dependencies<'_, 'tcx> {
 
     fn visit_pat(&mut self, pat: &'tcx Pat<'tcx>) {
         self.macros(pat.span);
-        let typeck = self.cx.tcx.typeck(pat.hir_id.owner.def_id);
+        let typeck = self.typeck_results(pat.hir_id);
         match pat.kind {
             PatKind::Struct(ref qpath, fields, rest) => {
                 self.qpath(qpath, pat.hir_id);
