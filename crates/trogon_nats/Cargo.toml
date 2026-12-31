@@ -43,7 +43,7 @@ trogon-std = { workspace = true }
 bytes = "1"
 futures-core = "0.3"
 futures-util = { version = "0.3", default-features = false }
-nkeys = "0.4"
+nkeys = "0.6"
 opentelemetry = { version = "0.33", default-features = false, features = ["trace"], optional = true }
 rustls = { version = "0.23", default-features = false, features = ["std"], optional = true }
 secrecy = { workspace = true }
@@ -55,7 +55,7 @@ tracing = "0.1"
 tracing-opentelemetry = { version = "0.34", default-features = false, optional = true }
 
 [dev-dependencies]
-base64 = "0.22"
+base64 = "0.23"
 opentelemetry = { version = "0.33", features = ["trace"] }
 opentelemetry_sdk = { version = "0.33", features = ["trace"] }
 serde_json = { workspace = true }
