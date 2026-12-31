@@ -2,7 +2,7 @@
 task.run_auto_install = false
 
 [tools]
-rust = { version = "stable", components = ["rustfmt", "clippy"] }
+rust = { version = "1.100.1", components = ["rustfmt", "clippy"] }
 "cargo:cargo-audit" = { version = "0.22.2", locked = true }
 "cargo:cargo-tarpaulin" = { version = "0.37.2", locked = true }
 "cargo:cargo-dylint" = { version = "6.3.0", locked = true }
