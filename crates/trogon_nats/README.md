@@ -86,7 +86,8 @@ there is none. When `NATS_USER` is already a token, `NATS_TOKEN` is a second
 one and is an error. Userinfo in a `NATS_URL` server (`nats://user:pass@host`,
 `nats://token@host`) is the last resort, used only when none of the above is
 set; async-nats does not send it, so the crate strips it from each server
-address. Userinfo is percent-decoded; encode `/`, `?`, and `#` in a password.
+address. Userinfo is percent-decoded; encode `/`, `?`, `#`, and `,` anywhere in
+it, and `:` in a user or token, where a raw one starts the password.
 
 These are errors, reported when you connect and never by choosing another
 identity or transport:

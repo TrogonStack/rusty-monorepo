@@ -1,9 +1,10 @@
-use secrecy::SecretString;
+use secrecy::ExposeSecret;
 
 use crate::constants::{ENV_NATS_TOKEN, ENV_NATS_USER};
 use crate::credential_value::CredentialValue;
 use crate::identity::NatsIdentity;
 use crate::token::NatsToken;
+use crate::url::UrlUserinfo;
 
 mod config;
 
@@ -62,24 +63,24 @@ impl From<NatsIdentity> for NatsAuth {
 
 /// A user and password become [`NatsIdentity::UserPassword`]; a user alone is a
 /// token, as the `nats` CLI reads `NATS_USER`. An empty user or password counts
-/// as unset. Both are percent-decoded and kept as literals, never as references.
-fn auth_from_userinfo(userinfo: &str) -> Option<NatsAuth> {
-    let (user, password) = userinfo.split_once(':').unwrap_or((userinfo, ""));
-    if user.is_empty() {
+/// as unset. Both are kept as literals, never as references.
+fn auth_from_userinfo(userinfo: UrlUserinfo) -> Option<NatsAuth> {
+    let UrlUserinfo { user, password } = userinfo;
+    if user.expose_secret().is_empty() {
         return None;
     }
-    Some(if password.is_empty() {
+    Some(if password.expose_secret().is_empty() {
         NatsAuth {
             identity: NatsIdentity::None,
             token: Some(NatsToken {
-                value: CredentialValue::Literal(SecretString::from(user)),
+                value: CredentialValue::Literal(user),
                 setting: ENV_NATS_USER,
             }),
         }
     } else {
         NatsAuth::from(NatsIdentity::UserPassword {
-            user: user.to_owned(),
-            password: CredentialValue::Literal(SecretString::from(password)),
+            user: user.expose_secret().to_owned(),
+            password: CredentialValue::Literal(password),
         })
     })
 }

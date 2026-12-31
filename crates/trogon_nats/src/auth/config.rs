@@ -2,7 +2,7 @@ use super::{auth_from_userinfo, NatsAuth};
 use crate::auth_misconfiguration::AuthMisconfiguration;
 use crate::tls::{NatsTls, TlsMisconfiguration};
 use crate::unsupported::UnsupportedVariable;
-use crate::url::{strip_userinfo, ConflictingUrlCredentials, NatsUrl};
+use crate::url::{strip_userinfo, ConflictingUrlCredentials, NatsServer, NatsUrl};
 use crate::ReconnectPolicy;
 
 /// Everything needed to connect. `auth`, `tls`, `url_credentials_error` and
@@ -14,7 +14,7 @@ use crate::ReconnectPolicy;
 pub struct NatsConfig {
     /// Server addresses. Constructors strip `user:password@` userinfo from
     /// them, because async-nats would ignore it.
-    pub servers: Vec<String>,
+    pub servers: Vec<NatsServer>,
     pub auth: Result<NatsAuth, AuthMisconfiguration>,
     pub tls: Result<NatsTls, TlsMisconfiguration>,
     pub reconnect_policy: ReconnectPolicy,
@@ -39,7 +39,7 @@ impl NatsConfig {
         let (servers, from_url) = strip_userinfo(servers);
         let (auth, url_credentials_error) = match (auth, from_url) {
             (Ok(auth), Ok(Some(userinfo))) if auth.is_none() => {
-                (Ok(auth_from_userinfo(&userinfo).unwrap_or(auth)), None)
+                (Ok(auth_from_userinfo(userinfo).unwrap_or(auth)), None)
             }
             (Ok(auth), Err(conflict)) if auth.is_none() => (Ok(auth), Some(conflict)),
             (auth, _) => (auth, None),

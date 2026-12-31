@@ -9,8 +9,9 @@ use crate::crypto::ensure_default_provider;
 use crate::identity::NatsIdentity;
 use crate::tls::{NatsTls, TlsMisconfiguration};
 use crate::unsupported::UnsupportedVariable;
+use crate::url::NatsServer;
 use crate::ReconnectPolicy;
-use async_nats::{Client, ConnectOptions, Event};
+use async_nats::{Client, ConnectErrorKind, ConnectOptions, Event};
 use std::time::Duration;
 use tracing::{info, instrument, warn};
 use trogon_std::env::{ReadEnv, SystemEnv};
@@ -258,6 +259,7 @@ fn connected(config: &NatsConfig, result: Result<Client, async_nats::ConnectErro
             Ok(client)
         }
         Err(error) => {
+            let error = without_address(error);
             warn!(
                 error = %error,
                 servers = ?servers_for_logging(&config.servers),
@@ -265,15 +267,27 @@ fn connected(config: &NatsConfig, result: Result<Client, async_nats::ConnectErro
                 "Failed to connect to NATS"
             );
             Err(ConnectError::ConnectionFailed {
-                servers: servers_for_logging(&config.servers),
+                servers: servers_for_logging(&config.servers)
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect(),
                 error,
             })
         }
     }
 }
 
-fn servers_for_logging(servers: &[String]) -> Vec<String> {
-    servers.iter().map(|server| redact_server_userinfo(server)).collect()
+/// Drops the source of a parse error, because it can quote a piece of the
+/// address, and a malformed address may hold a credential.
+fn without_address(error: async_nats::ConnectError) -> async_nats::ConnectError {
+    match error.kind() {
+        kind @ ConnectErrorKind::ServerParse => async_nats::ConnectError::new(kind),
+        _ => error,
+    }
+}
+
+fn servers_for_logging(servers: &[NatsServer]) -> Vec<&str> {
+    servers.iter().map(NatsServer::loggable).collect()
 }
 
 /// `server` with the user name, password, or token it carries replaced by
