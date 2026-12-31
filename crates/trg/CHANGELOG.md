@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.22.0](https://github.com/TrogonStack/rusty-monorepo/compare/trg@v0.21.0...trg@v0.22.0) (2026-12-31)
+
+
+### Features
+
+* **dylint:** Detect redundant error mapping ([#473](https://github.com/TrogonStack/rusty-monorepo/issues/473)) ([c993779](https://github.com/TrogonStack/rusty-monorepo/commit/c993779d93e476a365b149bb89988ba536101163))
+* **trg:** Let MCP hosts sign in through the gateway ([#488](https://github.com/TrogonStack/rusty-monorepo/issues/488)) ([f683018](https://github.com/TrogonStack/rusty-monorepo/commit/f6830181546c2d17f07411c9c7a3ec02574ebb0d))
+
 ## [0.21.0](https://github.com/TrogonStack/rusty-monorepo/compare/trg@v0.20.0...trg@v0.21.0) (2026-12-21)
 
 
