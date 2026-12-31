@@ -49,7 +49,7 @@ fn strip_userinfo_accepts_equivalent_percent_encoding() {
     ]);
 
     assert_eq!(servers, vec!["nats://a:4222", "nats://b:4222"]);
-    assert_eq!(auth, Ok(Some("alice:p@ss".to_owned())));
+    assert_eq!(auth, Ok(Some(UrlUserinfo::parse("alice:p%40ss"))));
 }
 
 #[test]
@@ -57,5 +57,12 @@ fn strip_userinfo_lets_servers_without_userinfo_share_the_others() {
     let (servers, auth) = strip_userinfo(vec!["x@a:1".into(), "b:1".into()]);
 
     assert_eq!(servers, vec!["a:1", "b:1"]);
-    assert_eq!(auth, Ok(Some("x".to_owned())));
+    assert_eq!(auth, Ok(Some(UrlUserinfo::parse("x"))));
+}
+
+#[test]
+fn userinfo_debug_redacts_both_parts() {
+    let debug = format!("{:?}", UrlUserinfo::parse("alice:s3cret"));
+
+    assert_eq!(debug, "UrlUserinfo(<redacted>)");
 }

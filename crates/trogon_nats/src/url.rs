@@ -5,10 +5,12 @@
 mod conflicting_credentials;
 mod nats_url;
 mod nats_urls;
+mod userinfo;
 
 pub use conflicting_credentials::ConflictingUrlCredentials;
 pub use nats_url::NatsUrl;
 pub use nats_urls::NatsUrls;
+pub(crate) use userinfo::UrlUserinfo;
 
 pub(crate) fn redact_server_userinfo(server: &str) -> String {
     let authority_start = server.find("://").map_or(0, |scheme_end| scheme_end + 3);
@@ -67,23 +69,22 @@ fn hex(digit: u8) -> Option<u8> {
     char::from(digit).to_digit(16).map(|value| value as u8)
 }
 
-/// Strips userinfo from every server. The second value is the decoded userinfo
-/// the servers share: `Ok(None)` when no server carries any, and an error when
+/// Strips userinfo from every server. The second value is the userinfo the
+/// servers share: `Ok(None)` when no server carries any, and an error when
 /// servers carry different ones.
-pub(crate) fn strip_userinfo(servers: Vec<String>) -> (Vec<String>, Result<Option<String>, ConflictingUrlCredentials>) {
+pub(crate) fn strip_userinfo(
+    servers: Vec<String>,
+) -> (Vec<String>, Result<Option<UrlUserinfo>, ConflictingUrlCredentials>) {
     let split: Vec<(String, Option<&str>)> = servers.iter().map(|server| split_userinfo(server)).collect();
-    let mut seen: Vec<(String, &str)> = Vec::new();
-    let userinfos = split.iter().filter_map(|(_, userinfo)| *userinfo);
-    for userinfo in userinfos {
-        let decoded = decode_userinfo(userinfo);
-        if !seen.iter().any(|(known, _)| known == &decoded) {
-            seen.push((decoded, userinfo));
-        }
-    }
-    let auth = match seen.as_slice() {
-        [] => Ok(None),
-        [(decoded, _)] => Ok(Some(decoded.clone())),
-        _ => Err(ConflictingUrlCredentials),
+    let mut userinfos = split
+        .iter()
+        .filter_map(|(_, userinfo)| *userinfo)
+        .map(UrlUserinfo::parse);
+    let shared = userinfos.next();
+    let auth = if userinfos.all(|userinfo| Some(&userinfo) == shared.as_ref()) {
+        Ok(shared)
+    } else {
+        Err(ConflictingUrlCredentials)
     };
     (split.into_iter().map(|(server, _)| server).collect(), auth)
 }

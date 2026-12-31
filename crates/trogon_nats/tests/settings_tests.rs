@@ -482,6 +482,29 @@ fn url_userinfo_is_percent_decoded() {
 }
 
 #[test]
+fn url_token_may_hold_an_encoded_colon() {
+    let config = config(&[("NATS_URL", "nats://part%3Arest@host:4222")]);
+
+    assert_eq!(config.servers, vec!["nats://host:4222"]);
+    assert_eq!(token_text(&config), Some("part:rest"));
+}
+
+#[test]
+fn url_user_may_hold_an_encoded_colon() {
+    let config = config(&[("NATS_URL", "nats://tenant%3Aalice:s3cret@host:4222")]);
+
+    assert_eq!(user_password(&config), Some(("tenant:alice", "s3cret")));
+}
+
+#[test]
+fn a_token_and_a_user_password_that_decode_alike_are_a_conflict() {
+    let config = config(&[("NATS_URL", "nats://a%3Ab@h1:4222,nats://a:b@h2:4222")]);
+
+    assert!(auth(&config).is_none());
+    assert_eq!(config.url_credentials_error, Some(ConflictingUrlCredentials));
+}
+
+#[test]
 fn url_password_may_hold_a_raw_at_sign_and_colon() {
     let config = config(&[("NATS_URL", "nats://alice:p@ss:word@host:4222")]);
 
@@ -573,4 +596,14 @@ fn settings_debug_redacts_url_userinfo_and_user() {
         assert!(!debug.contains(secret), "{secret} leaked: {debug}");
     }
     assert!(debug.contains("a:4222") && debug.contains("b:4222"), "{debug}");
+}
+
+#[test]
+fn config_debug_redacts_a_password_that_breaks_the_url() {
+    let config = config(&[("NATS_URL", "nats://alice:url/secret@host:4222")]);
+
+    let debug = format!("{config:?}");
+
+    assert!(!debug.contains("secret") && !debug.contains("alice"), "{debug}");
+    assert!(debug.contains("host:4222"), "{debug}");
 }
