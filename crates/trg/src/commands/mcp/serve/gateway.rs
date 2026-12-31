@@ -11,8 +11,8 @@ use std::sync::Arc;
 
 use axum::body::{to_bytes, Body};
 use axum::extract::{Path, RawQuery, Request, State};
-use axum::http::header::{HeaderMap, CONNECTION, CONTENT_LENGTH, HOST, ORIGIN};
-use axum::http::header::{PROXY_AUTHENTICATE, WWW_AUTHENTICATE};
+use axum::http::header::{HeaderMap, HeaderValue, CONNECTION, CONTENT_LENGTH, HOST, ORIGIN};
+use axum::http::header::{CONTENT_SECURITY_POLICY, PROXY_AUTHENTICATE, WWW_AUTHENTICATE, X_CONTENT_TYPE_OPTIONS};
 use axum::http::uri::Authority;
 use axum::http::{HeaderName, StatusCode};
 use axum::response::Response;
@@ -217,6 +217,10 @@ fn relayed(upstream: reqwest::Response, open: Open) -> Response {
     // OAuth discovery from the host against this address just as a 401 would.
     headers.remove(WWW_AUTHENTICATE);
     headers.remove(PROXY_AUTHENTICATE);
+    // This is served from the gateway's origin, where a script could read the
+    // sign-in page and post its consent. `insert` drops every upstream value.
+    headers.insert(CONTENT_SECURITY_POLICY, HeaderValue::from_static("sandbox"));
+    headers.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
     let body = upstream.bytes_stream().map(move |chunk| {
         let _held = &open;
         chunk

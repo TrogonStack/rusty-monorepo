@@ -9,6 +9,7 @@ use axum::routing::{get, post};
 use axum::Router;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
+use futures_util::FutureExt as _;
 use reqwest::Url;
 use rmcp::transport::auth::{AuthorizationManager, AuthorizationRequest, AuthorizationSession};
 use secrecy::SecretString;
@@ -16,6 +17,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use tokio::net::TcpListener;
+use tokio::sync::Notify;
 
 use crate::commands::mcp::serve::gateway::{router, Gateway};
 use crate::commands::mcp::serve::guard::LocalToken;
@@ -38,6 +40,29 @@ struct Provider {
     registrations: Arc<AtomicUsize>,
     open: Arc<AtomicBool>,
     refuses_consent: Arc<AtomicBool>,
+    register_gate: Arc<Gate>,
+    token_gate: Arc<Gate>,
+}
+
+/// Lets a test stop an upstream step halfway, and know that it has.
+#[derive(Default)]
+struct Gate {
+    held: AtomicBool,
+    entered: Notify,
+    release: Notify,
+}
+
+impl Gate {
+    fn hold(&self) {
+        self.held.store(true, Ordering::SeqCst);
+    }
+
+    async fn pass(&self) {
+        if self.held.load(Ordering::SeqCst) {
+            self.entered.notify_one();
+            self.release.notified().await;
+        }
+    }
 }
 
 impl Provider {
@@ -88,6 +113,7 @@ async fn server_metadata(State(provider): State<Provider>) -> Response {
 async fn upstream_register(State(provider): State<Provider>, body: String) -> Response {
     let body: Value = serde_json::from_str(&body).expect("registration");
     provider.registrations.fetch_add(1, Ordering::SeqCst);
+    provider.register_gate.pass().await;
     json_body(
         StatusCode::CREATED,
         json!({ "client_id": "upstream-client", "redirect_uris": body["redirect_uris"] }),
@@ -108,7 +134,8 @@ async fn upstream_authorize(State(provider): State<Provider>, RawQuery(query): R
     (StatusCode::FOUND, [(LOCATION, back.to_string())]).into_response()
 }
 
-async fn upstream_token(body: String) -> Response {
+async fn upstream_token(State(provider): State<Provider>, body: String) -> Response {
+    provider.token_gate.pass().await;
     if body.contains("grant_type=refresh_token") {
         return json_body(StatusCode::BAD_REQUEST, json!({ "error": "invalid_grant" }));
     }
@@ -183,15 +210,22 @@ struct Harness {
     backend: Backend,
     path: SecretPath,
     gateway: String,
+    readiness: Readiness,
     http: reqwest::Client,
 }
 
-async fn start_gateway(url: String, backend: Backend, path: SecretPath, token: Option<&str>) -> String {
+async fn start_gateway(
+    url: String,
+    backend: Backend,
+    path: SecretPath,
+    token: Option<&str>,
+    readiness: Readiness,
+) -> String {
     let wired = Wired { url, backend, path };
     let gateway = Arc::new(Gateway::new(
         token.map(|token| LocalToken::new(&SecretString::from(token.to_owned()))),
         Upstreams::wired([("remote".to_owned(), wired)]),
-        Readiness::new(),
+        readiness,
     ));
     let (listener, base) = listen().await;
     spawn(listener, router(gateway));
@@ -236,8 +270,17 @@ impl Harness {
         let provider = provider().await;
         let backend = Backend::Fake(FakeBackend::new());
         let path = SecretPath::parse("mcp/remote").expect("path");
-        let gateway = start_gateway(format!("{}/mcp", provider.base()), backend.clone(), path.clone(), token).await;
+        let readiness = Readiness::new();
+        let gateway = start_gateway(
+            format!("{}/mcp", provider.base()),
+            backend.clone(),
+            path.clone(),
+            token,
+            readiness.clone(),
+        )
+        .await;
         Self {
+            readiness,
             provider,
             backend,
             path,
@@ -491,8 +534,10 @@ async fn a_restarted_gateway_accepts_the_old_token_and_registration() {
             harness.backend.clone(),
             harness.path.clone(),
             None,
+            Readiness::new(),
         )
         .await,
+        readiness: Readiness::new(),
         provider: harness.provider.clone(),
         backend: harness.backend.clone(),
         path: harness.path.clone(),
@@ -508,6 +553,7 @@ async fn a_restarted_gateway_accepts_the_old_token_and_registration() {
             harness.backend.clone(),
             harness.path.clone(),
             None,
+            Readiness::new(),
         )
         .await,
         ..restarted
@@ -536,6 +582,7 @@ async fn a_server_that_cannot_be_reached_is_not_a_login_problem() {
         Backend::Fake(FakeBackend::new()),
         SecretPath::parse("mcp/remote").expect("path"),
         None,
+        Readiness::new(),
     )
     .await;
 
@@ -579,25 +626,28 @@ async fn only_loopback_redirects_can_be_registered() {
     }
 }
 
+/// `url` with one query parameter replaced, or removed.
+fn replaced(url: &Url, name: &str, value: Option<&str>) -> Url {
+    let pairs: Vec<(String, String)> = url.query_pairs().into_owned().collect();
+    let mut url = url.clone();
+    url.query_pairs_mut().clear();
+    for (key, old) in pairs {
+        if key != name {
+            url.query_pairs_mut().append_pair(&key, &old);
+        } else if let Some(value) = value {
+            url.query_pairs_mut().append_pair(&key, value);
+        }
+    }
+    url
+}
+
 #[tokio::test]
 async fn an_authorization_request_that_is_not_exactly_registered_never_redirects() {
     let harness = Harness::start().await;
     let client_id = harness.client_id().await;
     let forged = URL_SAFE_NO_PAD.encode(r#"["https://evil.example/cb"]"#);
     let good = harness.authorize_url(&client_id);
-    let replaced = |name: &str, value: Option<&str>| {
-        let mut url = good.clone();
-        let pairs: Vec<(String, String)> = good.query_pairs().into_owned().collect();
-        url.query_pairs_mut().clear();
-        for (key, old) in pairs {
-            if key != name {
-                url.query_pairs_mut().append_pair(&key, &old);
-            } else if let Some(value) = value {
-                url.query_pairs_mut().append_pair(&key, value);
-            }
-        }
-        url
-    };
+    let replaced = |name: &str, value: Option<&str>| replaced(&good, name, value);
 
     for url in [
         replaced("redirect_uri", Some("http://localhost:54546/callback")),
@@ -605,15 +655,19 @@ async fn an_authorization_request_that_is_not_exactly_registered_never_redirects
         replaced("redirect_uri", Some("https://evil.example/cb")),
         replaced("client_id", Some(&forged)),
         replaced("client_id", Some("unknown")),
-        replaced("code_challenge", None),
-        replaced("code_challenge_method", Some("plain")),
-        replaced("code_challenge_method", None),
-        replaced("response_type", Some("token")),
-        replaced("resource", Some("https://other.example/mcp")),
+        replaced("redirect_uri", None),
+        replaced("client_id", None),
     ] {
-        let response = harness.http.get(url.clone()).send().await.expect("send");
-        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{url}");
-        assert!(response.headers().get(LOCATION).is_none(), "{url}");
+        // Nothing else wrong with the request earns it a redirect either.
+        let mut also_wrong = url.clone();
+        also_wrong
+            .query_pairs_mut()
+            .append_pair("resource", "https://other.example/mcp");
+        for url in [url, also_wrong] {
+            let response = harness.http.get(url.clone()).send().await.expect("send");
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{url}");
+            assert!(response.headers().get(LOCATION).is_none(), "{url}");
+        }
     }
 }
 
@@ -807,4 +861,79 @@ async fn the_mcp_sdk_client_completes_the_flow() {
     let callback = harness.browse(consented).await;
 
     session.handle_callback_url(callback.as_str()).await.expect("exchange");
+}
+
+#[tokio::test]
+async fn a_registered_client_is_told_what_is_wrong_with_its_request() {
+    let harness = Harness::start().await;
+    let good = harness.authorize_url(&harness.client_id().await);
+
+    for (name, value, error) in [
+        ("response_type", Some("token"), "unsupported_response_type"),
+        ("response_type", None, "invalid_request"),
+        ("code_challenge", None, "invalid_request"),
+        ("code_challenge", Some("short"), "invalid_request"),
+        ("code_challenge_method", Some("plain"), "invalid_request"),
+        ("code_challenge_method", None, "invalid_request"),
+        ("resource", Some("https://other.example/mcp"), "invalid_target"),
+    ] {
+        let url = replaced(&good, name, value);
+        let response = harness.http.get(url.clone()).send().await.expect("send");
+
+        assert_eq!(response.status(), StatusCode::SEE_OTHER, "{url}");
+        let back = location(&response);
+        assert!(back.as_str().starts_with(&format!("{HOST_CALLBACK}?")), "{back}");
+        assert_eq!(param(&back, "error").as_deref(), Some(error), "{url}");
+        assert_eq!(param(&back, "state").as_deref(), Some("host state&="));
+        assert_eq!(param(&back, "iss"), Some(format!("{}/mcp/remote", harness.gateway)));
+        assert_eq!(param(&back, "code"), None);
+    }
+    assert_eq!(harness.provider.registrations.load(Ordering::SeqCst), 0);
+}
+
+/// The gateway must still be waiting while `step` is held upstream, and be done
+/// once it has answered.
+async fn drains_after(harness: &Harness, gate: &Gate, step: reqwest::RequestBuilder) {
+    gate.hold();
+    let (response, ()) = tokio::join!(step.send(), async {
+        gate.entered.notified().await;
+        harness.readiness.begin_shutdown();
+        assert!(
+            harness.readiness.drained().now_or_never().is_none(),
+            "shutdown would not wait for this request"
+        );
+        gate.release.notify_one();
+    });
+
+    assert_eq!(response.expect("send").status(), StatusCode::SEE_OTHER);
+    assert!(harness.readiness.drained().now_or_never().is_some());
+}
+
+#[tokio::test]
+async fn shutdown_waits_for_a_consent_in_progress() {
+    let harness = Harness::start().await;
+    let ticket = harness.ticket(&harness.client_id().await).await;
+    let consent = harness
+        .http
+        .post(format!("{}/mcp/remote/oauth/consent", harness.gateway))
+        .header("origin", &harness.gateway)
+        .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(format!("ticket={ticket}"));
+
+    drains_after(&harness, &harness.provider.register_gate, consent).await;
+}
+
+#[tokio::test]
+async fn shutdown_waits_for_a_callback_in_progress() {
+    let harness = Harness::start().await;
+    let ticket = harness.ticket(&harness.client_id().await).await;
+    let consented = harness.consent(&[("ticket", &ticket)], Some(&harness.gateway)).await;
+    let at_provider = harness.http.get(location(&consented)).send().await.expect("send");
+
+    drains_after(
+        &harness,
+        &harness.provider.token_gate,
+        harness.http.get(location(&at_provider)),
+    )
+    .await;
 }

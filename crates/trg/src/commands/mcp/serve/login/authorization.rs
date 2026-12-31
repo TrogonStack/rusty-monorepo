@@ -11,16 +11,43 @@ use sha2::{Digest, Sha256};
 use super::client::{ClientId, LoopbackRedirect};
 use crate::oauth::Confirmation;
 
-#[derive(Debug, thiserror::Error, PartialEq, Eq)]
-pub(super) enum InvalidRequestError {
+/// Why an authorization request is refused, split by who may be told.
+#[derive(Debug, thiserror::Error)]
+pub(super) enum AuthorizationRequestError {
+    /// No address in the request can be trusted, so only the browser is told.
     #[error("This client or its redirect address is not registered. Start again from your MCP client.")]
     Unregistered,
-    #[error("Only the authorization code flow is supported.")]
+    /// The client is registered, so it is answered at its redirect (RFC 6749
+    /// section 4.1.2.1).
+    #[error("{reason}")]
+    Refused {
+        redirect: Box<LoopbackRedirect>,
+        state: Option<String>,
+        reason: RefusalReasonError,
+    },
+}
+
+#[derive(Debug, Clone, Copy, thiserror::Error, PartialEq, Eq)]
+pub(super) enum RefusalReasonError {
+    #[error("no response type was named")]
+    MissingResponseType,
+    #[error("only the authorization code flow is supported")]
     ResponseType,
-    #[error("A PKCE S256 code challenge is required.")]
+    #[error("a PKCE S256 code challenge is required")]
     Pkce,
-    #[error("The request is for a different resource.")]
+    #[error("the request is for a different resource")]
     Resource,
+}
+
+impl RefusalReasonError {
+    /// The OAuth `error` value (RFC 6749, RFC 8707).
+    pub(super) fn code(self) -> &'static str {
+        match self {
+            Self::MissingResponseType | Self::Pkce => "invalid_request",
+            Self::ResponseType => "unsupported_response_type",
+            Self::Resource => "invalid_target",
+        }
+    }
 }
 
 /// A host's authorization request, once it has been found sound.
@@ -37,29 +64,47 @@ impl HostRequest {
         params: &HashMap<String, String>,
         server: &str,
         resource: &Url,
-    ) -> Result<Self, InvalidRequestError> {
+    ) -> Result<Self, AuthorizationRequestError> {
         let get = |name: &str| params.get(name).map(String::as_str);
-        let client_id = get("client_id").ok_or(InvalidRequestError::Unregistered)?;
-        let redirect = get("redirect_uri")
-            .and_then(|redirect| ClientId::registered(client_id, redirect))
-            .ok_or(InvalidRequestError::Unregistered)?;
-        if get("response_type") != Some("code") {
-            return Err(InvalidRequestError::ResponseType);
+        let (client_id, redirect) = get("client_id")
+            .zip(get("redirect_uri"))
+            .and_then(|(client_id, redirect)| Some((client_id, ClientId::registered(client_id, redirect)?)))
+            .ok_or(AuthorizationRequestError::Unregistered)?;
+        let state = get("state").map(str::to_owned);
+        match Self::challenge(&get, resource) {
+            Ok(challenge) => Ok(Self {
+                server: server.to_owned(),
+                client_id: client_id.to_owned(),
+                redirect,
+                state,
+                challenge,
+            }),
+            Err(reason) => Err(AuthorizationRequestError::Refused {
+                redirect: Box::new(redirect),
+                state,
+                reason,
+            }),
+        }
+    }
+
+    /// The rest of the request, once the client is known to be registered.
+    fn challenge<'a>(
+        get: &impl Fn(&str) -> Option<&'a str>,
+        resource: &Url,
+    ) -> Result<CodeChallenge, RefusalReasonError> {
+        match get("response_type") {
+            Some("code") => {}
+            Some(_) => return Err(RefusalReasonError::ResponseType),
+            None => return Err(RefusalReasonError::MissingResponseType),
         }
         let challenge = get("code_challenge")
             .filter(|_| get("code_challenge_method") == Some("S256"))
             .and_then(CodeChallenge::parse)
-            .ok_or(InvalidRequestError::Pkce)?;
+            .ok_or(RefusalReasonError::Pkce)?;
         if get("resource").is_some_and(|named| !names(named, resource)) {
-            return Err(InvalidRequestError::Resource);
+            return Err(RefusalReasonError::Resource);
         }
-        Ok(Self {
-            server: server.to_owned(),
-            client_id: client_id.to_owned(),
-            redirect,
-            state: get("state").map(str::to_owned),
-            challenge,
-        })
+        Ok(challenge)
     }
 
     pub(super) fn error(&self, issuer: &Url, error: &str) -> Url {

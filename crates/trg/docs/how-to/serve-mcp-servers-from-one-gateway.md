@@ -194,6 +194,12 @@ The gateway serves these for each server:
 - A host can register only `http` redirect addresses on this machine, which
   must match exactly, and must use PKCE with S256. Codes are single use and
   expire after a minute.
+- A registered client whose sign-in request is otherwise wrong is told so at its
+  redirect address. An unregistered client or address gets an error page and no
+  redirect.
+- Everything relayed from a server carries `Content-Security-Policy: sandbox`
+  and `X-Content-Type-Options: nosniff` in place of the server's own values, so
+  a page it serves cannot run scripts on the gateway's address.
 - A login starts only from the sign-in page's own button, so a web page that
   sends your browser to the gateway cannot start or finish one.
 

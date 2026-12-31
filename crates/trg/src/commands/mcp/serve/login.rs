@@ -34,14 +34,14 @@ use reqwest::Url;
 use serde_json::Value;
 use tracing::warn;
 
-use authorization::{names, HostRequest, UpstreamLogin};
+use authorization::{names, AuthorizationRequestError, HostRequest, UpstreamLogin};
 use client::{ClientId, LoopbackRedirect};
 use documents::{IssuedToken, Refusal, Registration, ResourceMetadata, ServerMetadata};
 use pending::{secret, Pending};
 
 use super::constants::{CODE_LIFETIME, LOGIN_LIFETIME, MAX_OAUTH_BODY};
 use super::guard::{authority, check_origin, LocalToken};
-use super::readiness::Readiness;
+use super::readiness::{Open, Readiness};
 use super::reply::json_response;
 use super::upstreams::Upstreams;
 use crate::oauth::flow::{begin_authorization, complete_authorization, escape_html, page, Mark, PendingAuthorization};
@@ -138,19 +138,22 @@ impl Site {
     }
 }
 
-/// The same gate every route here passes: a loopback `Host` and `Origin`, and
-/// a server the config declares.
+/// The same gate every route here passes: a loopback `Host` and `Origin`, a
+/// gateway that is not shutting down, and a server the config declares.
+///
+/// Shutdown waits for as long as the handler holds the [`Open`].
 #[allow(clippy::result_large_err)]
-fn admit(gateway: &SignIn, server: &str, request: &Request) -> Result<Site, Response> {
+fn admit(gateway: &SignIn, server: &str, request: &Request) -> Result<(Site, Open), Response> {
     if check_origin(request.uri(), request.headers()).is_err() {
         return Err(refusal(StatusCode::FORBIDDEN, "access_denied"));
     }
-    if !gateway.readiness.is_ready() {
+    let Some(open) = gateway.readiness.admit() else {
         return Err(refusal(StatusCode::SERVICE_UNAVAILABLE, "temporarily_unavailable"));
-    }
+    };
     authority(request.uri(), request.headers())
         .filter(|_| gateway.upstreams.declares(server))
         .and_then(|authority| Site::new(&authority, server))
+        .map(|site| (site, open))
         .ok_or_else(|| refusal(StatusCode::NOT_FOUND, "invalid_request"))
 }
 
@@ -171,7 +174,7 @@ async fn resource_metadata(
     request: Request,
 ) -> Response {
     match admit(&gateway, &server, &request) {
-        Ok(site) => json_response(
+        Ok((site, _open)) => json_response(
             StatusCode::OK,
             &ResourceMetadata {
                 resource: site.resource().as_str(),
@@ -185,7 +188,7 @@ async fn resource_metadata(
 
 async fn server_metadata(State(gateway): State<Arc<SignIn>>, Path(server): Path<String>, request: Request) -> Response {
     match admit(&gateway, &server, &request) {
-        Ok(site) => json_response(
+        Ok((site, _open)) => json_response(
             StatusCode::OK,
             &ServerMetadata {
                 issuer: site.resource().as_str(),
@@ -204,9 +207,10 @@ async fn server_metadata(State(gateway): State<Arc<SignIn>>, Path(server): Path<
 }
 
 async fn register(State(gateway): State<Arc<SignIn>>, Path(server): Path<String>, request: Request) -> Response {
-    if let Err(refused) = admit(&gateway, &server, &request) {
-        return refused;
-    }
+    let _open = match admit(&gateway, &server, &request) {
+        Ok((_, open)) => open,
+        Err(refused) => return refused,
+    };
     let body = read(request.into_body()).await;
     let redirects = serde_json::from_slice::<Value>(&body).ok().and_then(|body| {
         body.get("redirect_uris")?
@@ -237,8 +241,8 @@ async fn authorize(
     RawQuery(query): RawQuery,
     request: Request,
 ) -> Response {
-    let site = match admit(&gateway, &server, &request) {
-        Ok(site) => site,
+    let (site, _open) = match admit(&gateway, &server, &request) {
+        Ok(admitted) => admitted,
         Err(refused) => return refused,
     };
     let params = params(query.as_deref().unwrap_or_default());
@@ -246,7 +250,17 @@ async fn authorize(
         Ok(asked) => asked,
         // Never a redirect: until the request is known to be a registered
         // client's, the address it names is not one to send anybody to.
-        Err(invalid) => return failure_page(StatusCode::BAD_REQUEST, &invalid.to_string()),
+        Err(error @ AuthorizationRequestError::Unregistered) => {
+            return failure_page(StatusCode::BAD_REQUEST, &error.to_string())
+        }
+        Err(AuthorizationRequestError::Refused {
+            redirect,
+            state,
+            reason,
+        }) => {
+            let error = ("error", reason.code());
+            return see_other(redirect.answer(&site.resource(), state.as_deref(), error).as_str());
+        }
     };
     let destination = escape_html(&asked.redirect.authority());
     let Some(ticket) = gateway.logins.asked.insert(asked) else {
@@ -281,8 +295,8 @@ async fn authorize(
 /// The user said yes: run the upstream login, or skip it when the stored
 /// credential already works.
 async fn consent(State(gateway): State<Arc<SignIn>>, Path(server): Path<String>, request: Request) -> Response {
-    let site = match admit(&gateway, &server, &request) {
-        Ok(site) => site,
+    let (site, _open) = match admit(&gateway, &server, &request) {
+        Ok(admitted) => admitted,
         Err(refused) => return refused,
     };
     if !site.is_own_origin(request.headers()) {
@@ -379,8 +393,8 @@ async fn callback(
     RawQuery(query): RawQuery,
     request: Request,
 ) -> Response {
-    let site = match admit(&gateway, &server, &request) {
-        Ok(site) => site,
+    let (site, _open) = match admit(&gateway, &server, &request) {
+        Ok(admitted) => admitted,
         Err(refused) => return refused,
     };
     let answer = params(query.as_deref().unwrap_or_default());
@@ -443,8 +457,8 @@ async fn grant(gateway: &SignIn, site: &Site, asked: HostRequest) -> Response {
 /// Redeems a code. The token answers the host's protocol and nothing else: it
 /// is not kept, because no request is let in or turned away by it.
 async fn token(State(gateway): State<Arc<SignIn>>, Path(server): Path<String>, request: Request) -> Response {
-    let site = match admit(&gateway, &server, &request) {
-        Ok(site) => site,
+    let (site, _open) = match admit(&gateway, &server, &request) {
+        Ok(admitted) => admitted,
         Err(refused) => return refused,
     };
     let body = read(request.into_body()).await;
