@@ -14,7 +14,7 @@ pub use nats_url::NatsUrl;
 pub use nats_urls::NatsUrls;
 pub(crate) use userinfo::UrlUserinfo;
 
-const REDACTED: &str = "<redacted>";
+use crate::constants::REDACTED;
 
 /// Where the authority starts: after `scheme://`, or at 0 without a scheme. Only
 /// a scheme NATS uses counts, because a password can hold `://` too.

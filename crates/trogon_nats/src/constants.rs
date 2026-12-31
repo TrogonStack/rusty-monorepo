@@ -20,6 +20,9 @@ pub const ENV_NATS_TLS_DISABLED: &str = "NATS_TLS_DISABLED";
 /// Server used when `NATS_URL` is unset or empty.
 pub const DEFAULT_NATS_URL: &str = "localhost:4222";
 
+/// Stands in for the credential when a server address is shown.
+pub(crate) const REDACTED: &str = "<redacted>";
+
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 pub const MAX_RECONNECT_DELAY: Duration = Duration::from_secs(30);
 
