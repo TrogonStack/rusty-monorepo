@@ -1,15 +1,15 @@
-use std::fmt;
+use secrecy::{ExposeSecret, SecretString};
 
 use super::{redact_server_list, redact_server_userinfo, split_userinfo};
 
-/// One server address to dial. Its debug output never shows a credential, even
-/// one that a malformed URL left in the address.
+/// One server address to dial. The address is a secret because a malformed URL
+/// can leave a credential in it.
 ///
 /// What to show is decided before the address is taken apart: a piece of a
 /// password split at a comma looks like any other host by itself.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct NatsServer {
-    address: String,
+    address: SecretString,
     redacted: String,
 }
 
@@ -21,7 +21,13 @@ impl NatsServer {
             .zip(redact_server_list(servers))
             .map(|(server, redacted)| {
                 let (address, userinfo) = split_userinfo(server);
-                (Self { address, redacted }, userinfo)
+                (
+                    Self {
+                        address: address.into(),
+                        redacted,
+                    },
+                    userinfo,
+                )
             })
             .collect()
     }
@@ -34,7 +40,10 @@ impl NatsServer {
 impl From<String> for NatsServer {
     fn from(address: String) -> Self {
         let redacted = redact_server_userinfo(&address);
-        Self { address, redacted }
+        Self {
+            address: address.into(),
+            redacted,
+        }
     }
 }
 
@@ -46,18 +55,12 @@ impl From<&str> for NatsServer {
 
 impl AsRef<str> for NatsServer {
     fn as_ref(&self) -> &str {
-        &self.address
+        self.address.expose_secret()
     }
 }
 
 impl PartialEq<&str> for NatsServer {
     fn eq(&self, other: &&str) -> bool {
-        self.address == *other
-    }
-}
-
-impl fmt::Debug for NatsServer {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt::Debug::fmt(&self.redacted, f)
+        self.as_ref() == *other
     }
 }

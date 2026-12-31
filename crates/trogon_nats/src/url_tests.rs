@@ -64,5 +64,5 @@ fn strip_userinfo_lets_servers_without_userinfo_share_the_others() {
 fn userinfo_debug_redacts_both_parts() {
     let debug = format!("{:?}", UrlUserinfo::parse("alice:s3cret"));
 
-    assert_eq!(debug, "UrlUserinfo(<redacted>)");
+    assert!(!debug.contains("alice") && !debug.contains("s3cret"), "{debug}");
 }

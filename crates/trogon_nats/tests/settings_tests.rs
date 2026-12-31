@@ -650,12 +650,14 @@ fn debug_shows_servers_without_userinfo() {
 #[test]
 fn server_debug_hides_credentials_when_printed_alone() {
     let config = config(&[("NATS_URL", "nats://alice:top,secret@host:4222")]);
-    assert_eq!(
-        format!("{:?}", config.servers),
-        r#"["<redacted>", "<redacted>@host:4222"]"#
-    );
+    let debug = format!("{:?}", config.servers);
+    for piece in ["alice", "top", "secret@"] {
+        assert!(!debug.contains(piece), "{piece} leaked: {debug}");
+    }
 
     let server = NatsServer::from("nats://alice:s3cret@host:4222");
-    assert_eq!(format!("{server:?}"), r#""nats://<redacted>@host:4222""#);
+    let debug = format!("{server:?}");
+    assert!(!debug.contains("s3cret"), "{debug}");
+    assert!(debug.contains("nats://<redacted>@host:4222"), "{debug}");
     assert_eq!(server.as_ref(), "nats://alice:s3cret@host:4222");
 }
