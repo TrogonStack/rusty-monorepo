@@ -450,8 +450,11 @@ async fn an_oauth_server_that_keeps_refusing_names_the_login_command() {
         .await
         .expect("send");
 
-    assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
-    assert!(response.headers().get(WWW_AUTHENTICATE).is_none());
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    assert!(response.headers()[WWW_AUTHENTICATE]
+        .to_str()
+        .expect("ascii")
+        .contains("/.well-known/oauth-protected-resource/mcp/guarded"));
     let text = response.text().await.expect("body");
     assert!(text.contains("trg mcp auth login --server guarded"), "{text}");
 }
@@ -706,7 +709,7 @@ async fn a_server_whose_credentials_failed_is_resolved_again_on_the_next_request
         .await
         .expect("send");
 
-    assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     assert_eq!(gateway.upstreams.state(), [("closedoauth", false)]);
 }
 

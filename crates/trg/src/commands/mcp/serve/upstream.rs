@@ -67,8 +67,8 @@ impl Upstream {
             headers.insert(name.clone(), value);
         }
 
-        // Never opens a browser: a gateway has no terminal to ask on, so a
-        // server that is signed out is answered with the command that signs it in.
+        // Never opens a browser: a server that is signed out is answered with
+        // a challenge, and the command that signs it in.
         let outcome = credentials(ctx, Reuse::ExistingOnly).await?;
         let auth = authorized_client(&server, outcome).await?;
         Ok(Self {

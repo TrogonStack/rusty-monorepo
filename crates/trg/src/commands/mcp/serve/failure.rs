@@ -34,6 +34,14 @@ pub(super) enum UpstreamError {
 }
 
 impl UpstreamError {
+    /// Whether signing in is what would fix it.
+    pub(super) fn needs_login(&self) -> bool {
+        matches!(
+            self,
+            Self::Credentials(EnsureError::Unusable { .. } | EnsureError::LoginRequired { .. })
+        )
+    }
+
     pub(super) fn error_type(&self) -> &'static str {
         match self {
             Self::Wire(error) => error.error_type(),

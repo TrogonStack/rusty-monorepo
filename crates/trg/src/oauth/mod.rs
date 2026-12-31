@@ -43,6 +43,9 @@ pub enum Reuse {
     Verify,
     /// Discard it and run the flow.
     Discard,
+    /// Run the flow whether or not it still works, leaving it in place until
+    /// the flow overwrites it.
+    Replace,
 }
 
 /// Whether a stored credential can still produce an access token.
@@ -290,8 +293,40 @@ async fn ensure(
     reuse: Reuse,
     http: &OAuthHttp,
 ) -> Result<EnsureOutcome, EnsureError> {
+    match prepare_credentials_for(profile, server_name, backend, cred_path, fallback, reuse, http).await? {
+        Prepared::Ready(outcome) => Ok(*outcome),
+        Prepared::Login { manager, confirmation } => {
+            let _ = run_authorization(*manager, server_name, &[], FlowConfig::default()).await?;
+            confirmation.confirm().await
+        }
+    }
+}
+
+/// What [`prepare_credentials_for`] found.
+pub enum Prepared {
+    /// Nothing to sign in to.
+    Ready(Box<EnsureOutcome>),
+    /// The authorization flow has to run with `manager`, and `confirmation`
+    /// then checks that it stored a grant.
+    Login {
+        manager: Box<AuthorizationManager>,
+        confirmation: Box<Confirmation>,
+    },
+}
+
+/// The half of [`ensure_credentials_for`] that comes before the browser, for a
+/// caller that drives the authorization flow itself.
+pub async fn prepare_credentials_for(
+    profile: &ResolvedMcpServer,
+    server_name: &str,
+    backend: &Backend,
+    cred_path: &SecretPath,
+    fallback: Option<&SecretPath>,
+    reuse: Reuse,
+    http: &OAuthHttp,
+) -> Result<Prepared, EnsureError> {
     if profile.http_headers.contains_key(&AUTHORIZATION) {
-        return Ok(EnsureOutcome::NoAuthRequired);
+        return Ok(Prepared::Ready(Box::new(EnsureOutcome::NoAuthRequired)));
     }
 
     let url = profile.url.expose_secret();
@@ -309,7 +344,7 @@ async fn ensure(
     };
     let resolution = match resolution {
         Ok(resolution) => resolution,
-        Err(AuthError::NoAuthorizationSupport) => return Ok(EnsureOutcome::NoAuthRequired),
+        Err(AuthError::NoAuthorizationSupport) => return Ok(Prepared::Ready(Box::new(EnsureOutcome::NoAuthRequired))),
         Err(e) => return Err(e.into()),
     };
 
@@ -318,7 +353,7 @@ async fn ensure(
     // would otherwise be taken through the browser flow against URLs it never
     // published.
     if !resolution.source.is_discovered() {
-        return Ok(EnsureOutcome::NoAuthRequired);
+        return Ok(Prepared::Ready(Box::new(EnsureOutcome::NoAuthRequired)));
     }
 
     manager.set_metadata(resolution.metadata);
@@ -341,13 +376,14 @@ async fn ensure(
             .map_err(|e| storage_or(&failure, e))?;
     let stale = match (stored, reuse) {
         (true, Reuse::Verify) => match stored_state(&manager).await.map_err(|e| storage_or(&failure, e))? {
-            StoredState::Usable => return Ok(EnsureOutcome::AlreadyAuthorized(manager)),
+            StoredState::Usable => return Ok(Prepared::Ready(Box::new(EnsureOutcome::AlreadyAuthorized(manager)))),
             StoredState::Stale => {
                 announce_stale(server_name);
                 true
             }
         },
-        (true, _) => return Ok(EnsureOutcome::AlreadyAuthorized(manager)),
+        (true, Reuse::Replace) => false,
+        (true, _) => return Ok(Prepared::Ready(Box::new(EnsureOutcome::AlreadyAuthorized(manager)))),
         (false, Reuse::ExistingOnly) => {
             return Err(EnsureError::LoginRequired {
                 quoted: quote_for_shell(server_name),
@@ -382,34 +418,63 @@ async fn ensure(
         None,
     ));
 
-    let _ = run_authorization(manager, server_name, &[], FlowConfig::default()).await?;
-
-    // Same reasoning: this only has to confirm the flow persisted to
-    // `cred_path`. A fallback-capable store could answer `MissingAfterFlow`
-    // from the shared path even when the flow wrote nothing, and would hand
-    // back a manager still pointed at the shared path for refreshes on a
-    // machine that just logged in and should own its own credential.
-    let mut manager = AuthorizationManager::new_with_oauth_http_client(url, http.client()).await?;
-    let store = OAuthCredentialStore::new(backend.clone(), cred_path.clone(), server_name, None);
-    let failure = store.failure();
-    manager.set_credential_store(store);
-    let persisted = manager
-        .initialize_from_store()
-        .await
-        .map_err(|e| storage_or(&failure, e))?;
-    if !persisted
-        || same_token(
-            rejected.as_ref(),
-            primary_access_token(backend, cred_path, server_name).await?.as_ref(),
-        )
-    {
-        return Err(EnsureError::MissingAfterFlow);
-    }
-    Ok(if stale {
-        EnsureOutcome::Reauthorized(manager)
-    } else {
-        EnsureOutcome::Authorized(manager)
+    Ok(Prepared::Login {
+        manager: Box::new(manager),
+        confirmation: Box::new(Confirmation {
+            url: SecretString::from(url.to_string()),
+            server_name: server_name.to_string(),
+            backend: backend.clone(),
+            cred_path: cred_path.clone(),
+            http: http.clone(),
+            stale,
+            rejected,
+        }),
     })
+}
+
+/// Checks, once the flow has run, that a new grant reached the backend.
+pub struct Confirmation {
+    url: SecretString,
+    server_name: String,
+    backend: Backend,
+    cred_path: SecretPath,
+    http: OAuthHttp,
+    stale: bool,
+    rejected: Option<SecretString>,
+}
+
+impl Confirmation {
+    pub async fn confirm(self) -> Result<EnsureOutcome, EnsureError> {
+        // Same reasoning: this only has to confirm the flow persisted to
+        // `cred_path`. A fallback-capable store could answer `MissingAfterFlow`
+        // from the shared path even when the flow wrote nothing, and would hand
+        // back a manager still pointed at the shared path for refreshes on a
+        // machine that just logged in and should own its own credential.
+        let mut manager =
+            AuthorizationManager::new_with_oauth_http_client(self.url.expose_secret(), self.http.client()).await?;
+        let store = OAuthCredentialStore::new(self.backend.clone(), self.cred_path.clone(), &self.server_name, None);
+        let failure = store.failure();
+        manager.set_credential_store(store);
+        let persisted = manager
+            .initialize_from_store()
+            .await
+            .map_err(|e| storage_or(&failure, e))?;
+        if !persisted
+            || same_token(
+                self.rejected.as_ref(),
+                primary_access_token(&self.backend, &self.cred_path, &self.server_name)
+                    .await?
+                    .as_ref(),
+            )
+        {
+            return Err(EnsureError::MissingAfterFlow);
+        }
+        Ok(if self.stale {
+            EnsureOutcome::Reauthorized(manager)
+        } else {
+            EnsureOutcome::Authorized(manager)
+        })
+    }
 }
 
 #[cfg(test)]

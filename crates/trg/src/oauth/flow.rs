@@ -124,21 +124,11 @@ async fn authorize(
     let port = loopback_port(server.as_ref())?;
     let redirect_uri = format!("http://127.0.0.1:{port}/oauth/callback");
 
-    let request = AuthorizationRequest::new(&redirect_uri).with_scopes(scopes.iter().copied());
-    let session = {
-        let register = OAuthStep::RegisterClient.span(server_name);
-        AuthorizationSession::new(auth_manager, request)
-            .instrument(register.clone())
-            .await
-            .map_err(|(_, e)| {
-                record_error(&register, auth_error_type(&e));
-                FlowError::Oauth(e)
-            })?
-    };
-
+    let PendingAuthorization {
+        session,
+        state: expected_state,
+    } = begin_authorization(auth_manager, server_name, &redirect_uri, scopes).await?;
     let auth_url = session.get_authorization_url().to_string();
-    let expected_state = oauth_state_from_authorization_url(&auth_url)
-        .ok_or_else(|| AuthError::InternalError("authorization URL missing state parameter".to_string()))?;
     eprintln!("OAuth: open this URL in your browser if it doesn't open automatically: {auth_url}");
 
     let browser_err = open::that(&auth_url).err();
@@ -177,14 +167,53 @@ async fn authorize(
         }
     };
 
-    let token_result = {
-        let exchange = OAuthStep::ExchangeCode.span(server_name);
-        session
-            .handle_callback_with_issuer(&code, &state, issuer.as_deref())
-            .instrument(exchange.clone())
-            .await
-            .inspect_err(|e| record_error(&exchange, auth_error_type(e)))?
-    };
+    complete_authorization(&session, server_name, &code, &state, issuer.as_deref()).await
+}
+
+/// An authorization the user has not answered yet.
+pub struct PendingAuthorization {
+    pub session: AuthorizationSession,
+    /// What the provider must send back with its answer.
+    pub state: String,
+}
+
+/// Registers `redirect_uri` with the provider and builds the URL to send the
+/// user's browser to.
+pub async fn begin_authorization(
+    auth_manager: AuthorizationManager,
+    server_name: &str,
+    redirect_uri: &str,
+    scopes: &[&str],
+) -> Result<PendingAuthorization, FlowError> {
+    let request = AuthorizationRequest::new(redirect_uri).with_scopes(scopes.iter().copied());
+    let register = OAuthStep::RegisterClient.span(server_name);
+    let session = AuthorizationSession::new(auth_manager, request)
+        .instrument(register.clone())
+        .await
+        .map_err(|(_, e)| {
+            record_error(&register, auth_error_type(&e));
+            FlowError::Oauth(e)
+        })?;
+    let state = oauth_state_from_authorization_url(session.get_authorization_url())
+        .ok_or_else(|| AuthError::InternalError("authorization URL missing state parameter".to_string()))?;
+    Ok(PendingAuthorization { session, state })
+}
+
+/// Exchanges the provider's answer for tokens, which the session's manager
+/// saves to its credential store.
+pub async fn complete_authorization(
+    session: &AuthorizationSession,
+    server_name: &str,
+    code: &str,
+    state: &str,
+    issuer: Option<&str>,
+) -> Result<StoredCredentials, FlowError> {
+    let exchange = OAuthStep::ExchangeCode.span(server_name);
+    let token_result = session
+        .handle_callback_with_issuer(code, state, issuer)
+        .instrument(exchange.clone())
+        .await
+        .inspect_err(|e| record_error(&exchange, auth_error_type(e)))?;
 
     let granted_scopes = granted_scopes_from_token_response(&token_result);
 
@@ -429,7 +458,7 @@ fn provider_error_response() -> Response<std::io::Cursor<Vec<u8>>> {
     ))
 }
 
-enum Mark {
+pub(crate) enum Mark {
     Ok,
     Bad,
 }
@@ -467,7 +496,7 @@ impl Mark {
         reason = "The bundled HTML template contains CSS braces and named markup slots, so format! cannot parse it as a Rust format string"
     )
 )]
-fn page(title: &str, mark: Mark, heading: &str, body: &str) -> String {
+pub(crate) fn page(title: &str, mark: Mark, heading: &str, body: &str) -> String {
     TEMPLATE
         .replace("{{TITLE}}", title)
         .replace("{{MARK}}", mark.svg())
@@ -479,7 +508,7 @@ fn page(title: &str, mark: Mark, heading: &str, body: &str) -> String {
 ///
 /// A server name reaches this page, and the Keychain backend accepts any name
 /// at all, so one containing markup would otherwise be rendered as markup.
-fn escape_html(raw: &str) -> String {
+pub(crate) fn escape_html(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     for c in raw.chars() {
         match c {

@@ -35,3 +35,19 @@ pub(super) const SESSION_ID: &str = "mcp-session-id";
 
 /// JSON-RPC's code for an error on the server's side.
 pub(super) const INTERNAL_ERROR: i32 = -32603;
+
+/// A host registration or token request is a few hundred bytes.
+pub(super) const MAX_OAUTH_BODY: usize = 16 * 1024;
+
+pub(super) const MAX_REDIRECT_URI: usize = 512;
+pub(super) const MAX_REDIRECT_URIS: usize = 5;
+
+/// How long the user has to answer the sign-in page and then the provider.
+pub(super) const LOGIN_LIFETIME: Duration = Duration::from_secs(600);
+
+/// How long a host has to redeem its code, which it does at once.
+pub(super) const CODE_LIFETIME: Duration = Duration::from_secs(60);
+
+/// Logins in progress at one step. The oldest makes room past this, so nothing
+/// a caller does grows the gateway.
+pub(super) const PENDING_CAPACITY: usize = 32;

@@ -37,15 +37,14 @@ token = { env = "TRG_GATEWAY_TOKEN" }
 `token` is read from an environment variable or a secrets backend, the same way
 a server's `vars` are. A token written into the file is refused.
 
-Servers that use OAuth must already be signed in, because the gateway never
-opens a browser:
+Sign in to servers that use OAuth, either ahead of time:
 
 ```sh
 trg mcp auth login --server linear
 ```
 
-A server that is signed out is answered with a 502 whose JSON-RPC error names
-that command.
+or from the host when it asks. See
+[Sign in from the host](#sign-in-from-the-host).
 
 ## 2. Run it
 
@@ -148,6 +147,36 @@ The helper is a script of yours that prints a JSON object of headers, such as
 `{"Authorization": "Bearer <token>"}`, with the token read from the same
 place the gateway reads it.
 
+## Sign in from the host
+
+A server that needs a login is answered with a 401 whose JSON-RPC error names
+`trg mcp auth login`, and whose `WWW-Authenticate` header lets the host run the
+login itself. In Claude Code, open `/mcp`, choose the server and authenticate.
+The gateway shows a page asking you to continue, sends the browser to the
+server's provider, stores the credential where `trg mcp auth login` stores it,
+and returns you to the host.
+
+The host never receives the provider's tokens. The token it is given is random
+and grants nothing, so it keeps working, or is ignored, across a gateway
+restart.
+
+When the gateway has a `token`, sign in with `trg mcp auth login`. Claude Code
+does not offer to authenticate a server that has an `Authorization` header
+configured. A host that does is asked for the gateway token on the sign-in
+page, and must keep sending that token afterwards.
+
+The gateway serves these for each server:
+
+| Path | Purpose |
+|---|---|
+| `/.well-known/oauth-protected-resource/mcp/<server>` | Protected resource metadata (RFC 9728) |
+| `/.well-known/oauth-authorization-server/mcp/<server>` | Authorization server metadata (RFC 8414) |
+| `/mcp/<server>/oauth/register` | Dynamic client registration (RFC 7591) |
+| `/mcp/<server>/oauth/authorize` | The page that asks you to continue |
+| `/mcp/<server>/oauth/consent` | Where that page's button posts |
+| `/mcp/<server>/oauth/callback` | Where the provider returns the browser |
+| `/mcp/<server>/oauth/token` | Code for gateway token |
+
 ## What the gateway checks
 
 - It binds to loopback only.
@@ -159,9 +188,14 @@ place the gateway reads it.
   DNS rebinding.
 - An unknown server is a 404.
 - An upstream 401 is refreshed once and retried once. If the server still
-  refuses, or has no OAuth to refresh, the host gets a 502 and never the
-  upstream's 401 or `WWW-Authenticate`, which would send it into an OAuth flow
-  against the gateway.
+  refuses, or has no OAuth to refresh, the upstream's 401 and
+  `WWW-Authenticate` never reach the host. A server that needs a login gets the
+  gateway's own 401 challenge; any other failure is a 502.
+- A host can register only `http` redirect addresses on this machine, which
+  must match exactly, and must use PKCE with S256. Codes are single use and
+  expire after a minute.
+- A login starts only from the sign-in page's own button, so a web page that
+  sends your browser to the gateway cannot start or finish one.
 
 Request bodies are held in memory (up to 16 MiB) so a rejected request can be
 retried. Responses, JSON or event streams, are passed along as they arrive.

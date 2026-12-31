@@ -6,6 +6,7 @@ use tokio::sync::Mutex;
 
 use super::failure::UpstreamError;
 use super::upstream::Upstream;
+use crate::commands::mcp::McpContext;
 use crate::config;
 use crate::wiring::{wire_server, WireError};
 
@@ -17,15 +18,22 @@ use crate::wiring::{wire_server, WireError};
 /// is down fails alone. A failure is not kept: the next request tries again,
 /// which is what makes `trg mcp auth login` take effect without a restart.
 pub(super) struct Upstreams {
-    config_path: PathBuf,
+    source: Source,
     client: reqwest::Client,
     slots: HashMap<String, Mutex<Option<Arc<Upstream>>>>,
+}
+
+/// Where a server's endpoint and credential store are read from.
+enum Source {
+    Config(PathBuf),
+    #[cfg(test)]
+    Wired(HashMap<String, tests::Wired>),
 }
 
 impl Upstreams {
     pub(super) fn new(config_path: PathBuf, client: reqwest::Client, names: impl IntoIterator<Item = String>) -> Self {
         Self {
-            config_path,
+            source: Source::Config(config_path),
             client,
             slots: names.into_iter().map(|name| (name, Mutex::new(None))).collect(),
         }
@@ -41,9 +49,33 @@ impl Upstreams {
             slots.insert((*name).to_owned(), Mutex::new(None));
         }
         Self {
-            config_path: PathBuf::new(),
+            source: Source::Config(PathBuf::new()),
             client: reqwest::Client::new(),
             slots,
+        }
+    }
+
+    /// Servers wired as the config would wire them, so that each is resolved
+    /// by the real code on its first request.
+    #[cfg(test)]
+    pub(super) fn wired(servers: impl IntoIterator<Item = (String, tests::Wired)>) -> Self {
+        let servers: HashMap<_, _> = servers.into_iter().collect();
+        Self {
+            slots: servers.keys().map(|name| (name.clone(), Mutex::new(None))).collect(),
+            source: Source::Wired(servers),
+            client: reqwest::Client::new(),
+        }
+    }
+
+    pub(super) fn declares(&self, name: &str) -> bool {
+        self.slots.contains_key(name)
+    }
+
+    /// Forgets whatever is held for `name`, so the next request reads its
+    /// credential again.
+    pub(super) async fn forget(&self, name: &str) {
+        if let Some(slot) = self.slots.get(name) {
+            *slot.lock().await = None;
         }
     }
 
@@ -87,9 +119,27 @@ impl Upstreams {
         }
     }
 
+    /// The endpoint and credential store of one server, read afresh.
+    pub(super) async fn context(&self, name: &str) -> Result<McpContext, UpstreamError> {
+        match &self.source {
+            Source::Config(path) => {
+                let pending = config::load_mcp(path, name).map_err(|e| Box::new(WireError::from(e)))?;
+                Ok(wire_server(name.to_owned(), pending, true).await?)
+            }
+            #[cfg(test)]
+            Source::Wired(servers) => servers
+                .get(name)
+                .map(|wired| wired.context(name))
+                .ok_or_else(|| Box::new(WireError::from(config::ConfigError::NoMcpServers)).into()),
+        }
+    }
+
     async fn resolve(&self, name: &str) -> Result<Upstream, UpstreamError> {
-        let pending = config::load_mcp(&self.config_path, name).map_err(|e| Box::new(WireError::from(e)))?;
-        let ctx = wire_server(name.to_owned(), pending, true).await?;
+        let ctx = self.context(name).await?;
         Upstream::connect(&ctx, self.client.clone()).await
     }
 }
+
+#[cfg(test)]
+#[path = "upstreams_tests.rs"]
+pub(super) mod tests;
