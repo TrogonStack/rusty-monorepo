@@ -62,4 +62,4 @@ pub use tls::{ClientCertificate, IncompleteClientCertificate, NatsTls, TlsMiscon
 pub use token::NatsToken;
 pub use trogon_std::env::{ReadEnv, SystemEnv};
 pub use unsupported::UnsupportedVariable;
-pub use url::{ConflictingUrlCredentials, NatsUrl, NatsUrls};
+pub use url::{ConflictingUrlCredentials, NatsServer, NatsUrl, NatsUrls};

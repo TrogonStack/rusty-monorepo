@@ -5,8 +5,8 @@ use trogon_std::env::InMemoryEnv;
 use secrecy::ExposeSecret;
 use trogon_nats::{
     AuthMisconfiguration, ClientCertificate, ConflictingUrlCredentials, CredentialValue, IncompleteClientCertificate,
-    Location, NatsAuth, NatsConfig, NatsIdentity, NatsSettings, NatsTls, TlsMisconfiguration, UnsupportedVariable,
-    ENV_NATS_CA, ENV_NATS_CERT, ENV_NATS_KEY,
+    Location, NatsAuth, NatsConfig, NatsIdentity, NatsServer, NatsSettings, NatsTls, TlsMisconfiguration,
+    UnsupportedVariable, ENV_NATS_CA, ENV_NATS_CERT, ENV_NATS_KEY,
 };
 
 fn literal_text(value: &CredentialValue) -> Option<&str> {
@@ -606,4 +606,56 @@ fn config_debug_redacts_a_password_that_breaks_the_url() {
 
     assert!(!debug.contains("secret") && !debug.contains("alice"), "{debug}");
     assert!(debug.contains("host:4222"), "{debug}");
+}
+
+#[test]
+fn debug_hides_every_piece_of_a_password_split_at_a_comma() {
+    for url in [
+        "nats://alice:top,secret@host:4222",
+        "alice:top,secret@host:4222",
+        "nats://top,mid,secret@host:4222",
+        "nats://alice:p@top,secret@host:4222",
+    ] {
+        let env = [("NATS_URL", url)];
+        for debug in [format!("{:?}", settings(&env)), format!("{:?}", config(&env))] {
+            for piece in ["alice", "top", "mid", "secret"] {
+                assert!(!debug.contains(piece), "{piece} leaked from {url}: {debug}");
+            }
+            assert!(debug.contains("host:4222"), "{debug}");
+        }
+    }
+}
+
+#[test]
+fn debug_hides_a_password_holding_a_scheme_separator() {
+    let env = [("NATS_URL", "alice:s3cret://@host:4222")];
+
+    for debug in [format!("{:?}", settings(&env)), format!("{:?}", config(&env))] {
+        assert!(!debug.contains("s3cret"), "{debug}");
+    }
+}
+
+#[test]
+fn debug_shows_servers_without_userinfo() {
+    let debug = format!(
+        "{:?}",
+        config(&[("NATS_URL", "nats://h1:4222,[::1]:4222,wss://h3/path")])
+    );
+
+    for server in ["nats://h1:4222", "[::1]:4222", "wss://h3/path"] {
+        assert!(debug.contains(server), "{debug}");
+    }
+}
+
+#[test]
+fn server_debug_hides_credentials_when_printed_alone() {
+    let config = config(&[("NATS_URL", "nats://alice:top,secret@host:4222")]);
+    assert_eq!(
+        format!("{:?}", config.servers),
+        r#"["<redacted>", "<redacted>@host:4222"]"#
+    );
+
+    let server = NatsServer::from("nats://alice:s3cret@host:4222");
+    assert_eq!(format!("{server:?}"), r#""nats://<redacted>@host:4222""#);
+    assert_eq!(server.as_ref(), "nats://alice:s3cret@host:4222");
 }

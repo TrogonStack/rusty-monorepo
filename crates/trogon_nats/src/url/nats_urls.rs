@@ -1,6 +1,6 @@
 use std::fmt;
 
-use super::redact_server_userinfo;
+use super::redact_server_list;
 
 /// A raw comma-separated NATS server list whose debug output never exposes URL userinfo.
 #[derive(Clone, Eq, Hash, PartialEq)]
@@ -26,12 +26,8 @@ impl From<String> for NatsUrls {
 
 impl fmt::Debug for NatsUrls {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let redacted = self
-            .0
-            .split(',')
-            .map(|server| redact_server_userinfo(server.trim()))
-            .collect::<Vec<_>>()
-            .join(",");
+        let servers: Vec<&str> = self.0.split(',').map(str::trim).collect();
+        let redacted = redact_server_list(&servers).join(",");
         f.debug_tuple("NatsUrls").field(&redacted).finish()
     }
 }

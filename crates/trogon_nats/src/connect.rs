@@ -234,16 +234,15 @@ pub async fn connect_options(config: &NatsConfig, env: &impl ReadEnv) -> Result<
 
 async fn prepare(config: &NatsConfig) -> Result<ConnectOptions, ConnectError> {
     let (auth, tls) = check(config)?;
-    let servers = servers_for_logging(&config.servers);
     info!(
-        servers = ?servers,
+        servers = ?config.servers,
         auth = %auth.description(),
         tls = tls.description(),
         "Connecting to NATS"
     );
     if *tls == NatsTls::Disabled {
         warn!(
-            servers = ?servers,
+            servers = ?config.servers,
             "NATS TLS is disabled, which is only for tests and local debugging"
         );
     }
@@ -254,26 +253,26 @@ fn connected(config: &NatsConfig, result: Result<Client, async_nats::ConnectErro
     let auth = config.auth_description();
     match result {
         Ok(client) => {
-            info!(servers = ?servers_for_logging(&config.servers), auth, "Connected to NATS");
+            info!(servers = ?config.servers, auth, "Connected to NATS");
             Ok(client)
         }
         Err(error) => {
             warn!(
                 error = %error,
-                servers = ?servers_for_logging(&config.servers),
+                servers = ?config.servers,
                 auth,
                 "Failed to connect to NATS"
             );
             Err(ConnectError::ConnectionFailed {
-                servers: servers_for_logging(&config.servers),
+                servers: config
+                    .servers
+                    .iter()
+                    .map(|server| server.redacted().to_owned())
+                    .collect(),
                 error,
             })
         }
     }
-}
-
-fn servers_for_logging(servers: &[String]) -> Vec<String> {
-    servers.iter().map(|server| redact_server_userinfo(server)).collect()
 }
 
 /// `server` with the user name, password, or token it carries replaced by
@@ -302,7 +301,7 @@ pub async fn connect(config: &NatsConfig, connection_timeout: Duration) -> Resul
     name = "nats.connect",
     skip_all,
     fields(
-        servers = ?servers_for_logging(&config.servers),
+        servers = ?config.servers,
         auth = %config.auth_description(),
         timeout_secs = connection_timeout.as_secs(),
     )
@@ -334,7 +333,7 @@ pub async fn connect_or_fail(config: &NatsConfig, connection_timeout: Duration) 
     name = "nats.connect",
     skip_all,
     fields(
-        servers = ?servers_for_logging(&config.servers),
+        servers = ?config.servers,
         auth = %config.auth_description(),
         timeout_secs = connection_timeout.as_secs(),
     )
@@ -377,7 +376,7 @@ pub async fn connect_once(
     name = "nats.connect",
     skip_all,
     fields(
-        servers = ?servers_for_logging(&config.servers),
+        servers = ?config.servers,
         auth = %auth.description(),
         timeout_secs = connection_timeout.as_secs(),
     )
