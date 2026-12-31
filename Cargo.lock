@@ -536,31 +536,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "buffa"
-version = "0.10.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b51dccc1a176916a7ae01ba0269c4684ea6c70bc741225d5d83f59f4452ac55e"
-dependencies = [
- "base64 0.22.1",
- "bytes",
- "foldhash 0.1.5",
- "hashbrown 0.15.5",
- "itoa",
- "once_cell",
- "rustversion",
- "serde",
- "serde_json",
- "smoothutf8",
- "thiserror 2.0.27",
-]
-
-[[package]]
 name = "buffa-codegen"
 version = "0.9.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "bb4bea10ef85ea3d06a20412c67cb612527feb25f33367eab850139441fb5dd9"
 dependencies = [
- "buffa 0.9.2",
+ "buffa",
  "buffa-descriptor",
  "prettyplease 0.2.37",
  "proc-macro2",
@@ -575,7 +556,7 @@ version = "0.9.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2b7dd79a6898e70dac8adae959c8ad2cae51ed96397935c91c996280cedcb55e"
 dependencies = [
- "buffa 0.9.2",
+ "buffa",
  "rustversion",
  "serde",
  "serde_json",
@@ -583,11 +564,11 @@ dependencies = [
 
 [[package]]
 name = "buffa-types"
-version = "0.10.0"
+version = "0.9.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "423d5c9513566bb4354b63cc95a369fa6823bc961392921c4dcc8c78e3565553"
+checksum = "b15b05c8418f1e200e406e5b19df97400dffa833e2450e4392c506896cbc97ac"
 dependencies = [
- "buffa 0.10.0",
+ "buffa",
  "bytes",
  "jiff 0.2.46",
  "serde",
@@ -726,7 +707,7 @@ dependencies = [
  "async-nats",
  "axum",
  "base64 0.23.1",
- "buffa 0.10.0",
+ "buffa",
  "buffa-types",
  "connectrpc",
  "connectrpc-build",
@@ -837,7 +818,7 @@ dependencies = [
  "async-trait",
  "axum",
  "base64 0.22.1",
- "buffa 0.9.2",
+ "buffa",
  "bytes",
  "futures",
  "http",
@@ -865,7 +846,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "029b83b8982dffe347ff15e423636a310a08472b9d2893339625bc76c3663e14"
 dependencies = [
  "anyhow",
- "buffa 0.9.2",
+ "buffa",
  "buffa-codegen",
  "connectrpc-codegen",
  "tempfile",
@@ -878,7 +859,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9c7c7da717d03412c04410a7ae7df484a0bbb6924bd61ec99ce81057889b06f6"
 dependencies = [
  "anyhow",
- "buffa 0.9.2",
+ "buffa",
  "buffa-codegen",
  "heck",
  "prettyplease 0.2.37",
@@ -3513,9 +3494,9 @@ dependencies = [
 
 [[package]]
 name = "rmcp"
-version = "3.17.0"
+version = "3.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7c873a454021a27fbfcb2f04c63f8d1fae9998d3f0b3eff277795ed78794ffcf"
+checksum = "1bc956cc52c2f4e749a22e0f8f88749ced0622a9743ea897dedc1ecf182c5036"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -3551,9 +3532,9 @@ dependencies = [
 
 [[package]]
 name = "rmcp-macros"
-version = "3.17.0"
+version = "3.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "80492819308ea886d698c5a48eef8a717dbf54e8532ee02a81f904ed6cadae64"
+checksum = "2db4246be2b9c4c8bfd529716053cdd6de80d682c3b0a9bd5624d74022d05d7b"
 dependencies = [
  "darling",
  "proc-macro2",
