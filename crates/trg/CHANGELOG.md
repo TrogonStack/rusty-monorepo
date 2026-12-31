@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.22.1](https://github.com/TrogonStack/rusty-monorepo/compare/trg@v0.22.0...trg@v0.22.1) (2026-12-31)
+
+
+### Bug Fixes
+
+* **trg:** Stop the sign-in page from looking already finished ([#489](https://github.com/TrogonStack/rusty-monorepo/issues/489)) ([954c082](https://github.com/TrogonStack/rusty-monorepo/commit/954c082a16994caee3c01c9b77db877d6cdc1fc5))
+
 ## [0.22.0](https://github.com/TrogonStack/rusty-monorepo/compare/trg@v0.21.0...trg@v0.22.0) (2026-12-31)
 
 
