@@ -16,9 +16,10 @@ pub struct NatsServer {
 impl NatsServer {
     /// Takes the userinfo off every server and returns it next to the address.
     pub(super) fn split_list(servers: &[String]) -> Vec<(Self, Option<&str>)> {
+        let servers: Vec<&str> = servers.iter().map(|server| server.trim()).collect();
         servers
             .iter()
-            .zip(redact_server_list(servers))
+            .zip(redact_server_list(&servers))
             .map(|(server, loggable)| {
                 let (address, userinfo) = split_userinfo(server);
                 (

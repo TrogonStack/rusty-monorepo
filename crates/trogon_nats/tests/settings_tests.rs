@@ -528,6 +528,14 @@ fn url_userinfo_works_without_a_scheme() {
 }
 
 #[test]
+fn a_padded_server_keeps_its_credentials() {
+    let config = NatsConfig::new(vec![" nats://tok@host:4222\n".to_owned()], NatsAuth::none());
+
+    assert_eq!(config.servers, vec!["nats://host:4222"]);
+    assert_eq!(token_text(&config), Some("tok"));
+}
+
+#[test]
 fn explicit_settings_win_over_url_userinfo() {
     let config = config(&[("NATS_URL", "nats://alice:pw@host:4222"), ("NATS_TOKEN", "tok")]);
 

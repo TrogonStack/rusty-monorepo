@@ -11,7 +11,7 @@ use crate::tls::{NatsTls, TlsMisconfiguration};
 use crate::unsupported::UnsupportedVariable;
 use crate::url::NatsServer;
 use crate::ReconnectPolicy;
-use async_nats::{Client, ConnectOptions, Event};
+use async_nats::{Client, ConnectErrorKind, ConnectOptions, Event};
 use std::time::Duration;
 use tracing::{info, instrument, warn};
 use trogon_std::env::{ReadEnv, SystemEnv};
@@ -259,6 +259,7 @@ fn connected(config: &NatsConfig, result: Result<Client, async_nats::ConnectErro
             Ok(client)
         }
         Err(error) => {
+            let error = without_address(error);
             warn!(
                 error = %error,
                 servers = ?servers_for_logging(&config.servers),
@@ -273,6 +274,15 @@ fn connected(config: &NatsConfig, result: Result<Client, async_nats::ConnectErro
                 error,
             })
         }
+    }
+}
+
+/// Drops the source of a parse error, because it can quote a piece of the
+/// address, and a malformed address may hold a credential.
+fn without_address(error: async_nats::ConnectError) -> async_nats::ConnectError {
+    match error.kind() {
+        kind @ ConnectErrorKind::ServerParse => async_nats::ConnectError::new(kind),
+        _ => error,
     }
 }
 

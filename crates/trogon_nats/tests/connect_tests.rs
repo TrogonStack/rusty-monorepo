@@ -1,6 +1,10 @@
 #![allow(clippy::unwrap_used)]
 
+use std::fmt;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use tracing::field::{Field, Visit};
+use tracing_subscriber::layer::{Context, Layer, SubscriberExt};
 use trogon_std::env::InMemoryEnv;
 
 use trogon_nats::{
@@ -423,4 +427,42 @@ async fn connection_failed_redacts_server_credentials() {
         panic!("unexpected {err:?}");
     };
     assert!(!format!("{servers:?}").contains("hunter2"));
+}
+
+#[derive(Clone, Default)]
+struct RecordedEvents(Arc<Mutex<String>>);
+
+impl<S: tracing::Subscriber> Layer<S> for RecordedEvents {
+    fn on_event(&self, event: &tracing::Event<'_>, _: Context<'_, S>) {
+        event.record(&mut self.clone());
+    }
+}
+
+impl Visit for RecordedEvents {
+    fn record_debug(&mut self, field: &Field, value: &dyn fmt::Debug) {
+        self.0.lock().unwrap().push_str(&format!("{field}={value:?}\n"));
+    }
+}
+
+#[tokio::test]
+async fn a_malformed_address_is_reported_without_quoting_it() {
+    // Without a scheme, the user name in front of the raw `://` is parsed as one.
+    let config =
+        NatsConfig::new(vec!["alice:s3cret://@host:4222".to_string()], NatsAuth::none()).with_tls(NatsTls::Disabled);
+    let events = RecordedEvents::default();
+    let guard = tracing::subscriber::set_default(tracing_subscriber::registry().with(events.clone()));
+
+    let err = connect_or_fail(&config, Duration::from_millis(200)).await.unwrap_err();
+    drop(guard);
+
+    let logged = events.0.lock().unwrap().clone();
+    assert!(
+        logged.contains("Failed to connect to NATS") && logged.contains("failed to parse server"),
+        "{logged}"
+    );
+    for shown in [logged, format!("{err:?}")] {
+        for piece in ["alice", "s3cret"] {
+            assert!(!shown.contains(piece), "{piece} leaked: {shown}");
+        }
+    }
 }
