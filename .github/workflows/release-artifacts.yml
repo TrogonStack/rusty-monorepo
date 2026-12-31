@@ -196,7 +196,7 @@ jobs:
         run: mise run github:workflows:release-artifacts:resolve-metadata
 
       - name: Sign packslip manifest
-        uses: jdx/packslip@512beebdbf8d4ecd2e60b4b4376909abcb49c609 # v1
+        uses: jdx/packslip@a7e9e3f5f813570fac1f36705974c97199b21c0e # v1
         with:
           project: github.com/${{ github.repository }}/trg
           tag: ${{ steps.release.outputs.tag }}
