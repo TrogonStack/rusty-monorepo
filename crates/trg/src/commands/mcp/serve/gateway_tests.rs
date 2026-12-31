@@ -67,6 +67,16 @@ async fn json_endpoint(State(mock): State<Mock>, method: Method, headers: Header
         .into_response()
 }
 
+async fn html_endpoint() -> Response {
+    Response::builder()
+        .header(CONTENT_TYPE, "text/html")
+        .header("content-security-policy", "default-src * 'unsafe-inline'")
+        .header("content-security-policy", "script-src *")
+        .header("x-content-type-options", "sniff-away")
+        .body(Body::from("<script>steal()</script>"))
+        .expect("response")
+}
+
 async fn delete_endpoint(State(mock): State<Mock>, method: Method, headers: HeaderMap) -> Response {
     record(&mock, method, "/session", &headers, String::new()).await;
     StatusCode::ACCEPTED.into_response()
@@ -168,6 +178,7 @@ async fn mock_upstream() -> (Mock, std::net::SocketAddr) {
     let mock = Mock::default();
     let app = Router::new()
         .route("/json", any(json_endpoint))
+        .route("/html", any(html_endpoint))
         .route("/session", any(delete_endpoint))
         .route("/sse", any(sse_endpoint))
         .route("/guarded", any(expired_endpoint))
@@ -222,6 +233,10 @@ impl Harness {
         configured.insert("x-configured", HeaderValue::from_static("from-config"));
 
         let servers = vec![
+            (
+                "page".to_owned(),
+                Upstream::assembled("page", url("/html"), HeaderMap::new(), None),
+            ),
             (
                 "plain".to_owned(),
                 Upstream::assembled("plain", url("/json"), configured, None),
@@ -450,8 +465,11 @@ async fn an_oauth_server_that_keeps_refusing_names_the_login_command() {
         .await
         .expect("send");
 
-    assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
-    assert!(response.headers().get(WWW_AUTHENTICATE).is_none());
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    assert!(response.headers()[WWW_AUTHENTICATE]
+        .to_str()
+        .expect("ascii")
+        .contains("/.well-known/oauth-protected-resource/mcp/guarded"));
     let text = response.text().await.expect("body");
     assert!(text.contains("trg mcp auth login --server guarded"), "{text}");
 }
@@ -706,7 +724,7 @@ async fn a_server_whose_credentials_failed_is_resolved_again_on_the_next_request
         .await
         .expect("send");
 
-    assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     assert_eq!(gateway.upstreams.state(), [("closedoauth", false)]);
 }
 
@@ -724,4 +742,26 @@ async fn a_challenge_on_any_status_is_kept_from_the_host() {
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
     assert!(response.headers().get(WWW_AUTHENTICATE).is_none());
     assert!(response.headers().get("proxy-authenticate").is_none());
+}
+
+/// What an upstream serves is served from the gateway's origin, where its
+/// script could read the sign-in page's ticket and post consent by itself.
+#[tokio::test]
+async fn upstream_content_cannot_run_on_the_gateways_origin() {
+    let harness = Harness::start().await;
+
+    for path in ["/mcp/page", "/mcp/plain", "/mcp/scoped"] {
+        let response = harness.request(Method::GET, path).send().await.expect("send");
+        let all = |name: &str| {
+            response
+                .headers()
+                .get_all(name)
+                .iter()
+                .map(|value| value.to_str().expect("ascii").to_owned())
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(all("content-security-policy"), ["sandbox"], "{path}");
+        assert_eq!(all("x-content-type-options"), ["nosniff"], "{path}");
+    }
 }

@@ -1,5 +1,6 @@
-//! The routes: `/mcp/<server>` relays to a configured server, and
-//! `/-/readiness` and `/-/liveness` answer the platform's probes.
+//! The routes: `/mcp/<server>` relays to a configured server, `/-/readiness`
+//! and `/-/liveness` answer the platform's probes, and [`super::login`] lets a
+//! host sign in.
 //!
 //! The gateway does not speak MCP. It relays HTTP, so a session belongs to the
 //! upstream that assigned it (`Mcp-Session-Id` crosses unchanged) and a stream
@@ -10,8 +11,9 @@ use std::sync::Arc;
 
 use axum::body::{to_bytes, Body};
 use axum::extract::{Path, RawQuery, Request, State};
-use axum::http::header::{HeaderMap, CONNECTION, CONTENT_LENGTH, HOST, ORIGIN};
-use axum::http::header::{PROXY_AUTHENTICATE, WWW_AUTHENTICATE};
+use axum::http::header::{HeaderMap, HeaderValue, CONNECTION, CONTENT_LENGTH, HOST, ORIGIN};
+use axum::http::header::{CONTENT_SECURITY_POLICY, PROXY_AUTHENTICATE, WWW_AUTHENTICATE, X_CONTENT_TYPE_OPTIONS};
+use axum::http::uri::Authority;
 use axum::http::{HeaderName, StatusCode};
 use axum::response::Response;
 use axum::routing::{get, on, MethodFilter};
@@ -21,7 +23,8 @@ use tracing::{warn, Instrument};
 
 use super::constants::{HOP_BY_HOP, MAX_REQUEST_BODY, SESSION_ID};
 use super::failure::UpstreamError;
-use super::guard::{check_bearer, check_origin, LocalToken, Rejection};
+use super::guard::{authority, check_bearer, check_origin, LocalToken, Rejection};
+use super::login::{self, challenge, Logins, SignIn};
 use super::readiness::{Open, Readiness};
 use super::reply::rpc_error;
 use super::telemetry::{record_failure, record_status, request_span};
@@ -32,7 +35,7 @@ pub(super) struct Gateway {
     /// `None` when `[mcp.serve]` names no token: loopback and the `Host` and
     /// `Origin` checks are then the only gate.
     pub(super) token: Option<LocalToken>,
-    pub(super) upstreams: Upstreams,
+    pub(super) upstreams: Arc<Upstreams>,
     pub(super) readiness: Readiness,
 }
 
@@ -40,13 +43,19 @@ impl Gateway {
     pub(super) fn new(token: Option<LocalToken>, upstreams: Upstreams, readiness: Readiness) -> Self {
         Self {
             token,
-            upstreams,
+            upstreams: Arc::new(upstreams),
             readiness,
         }
     }
 }
 
 pub(super) fn router(gateway: Arc<Gateway>) -> Router {
+    let sign_in = login::routes(SignIn {
+        token: gateway.token.clone(),
+        upstreams: Arc::clone(&gateway.upstreams),
+        readiness: gateway.readiness.clone(),
+        logins: Logins::default(),
+    });
     Router::new()
         .route(
             "/mcp/{server}",
@@ -57,6 +66,7 @@ pub(super) fn router(gateway: Arc<Gateway>) -> Router {
         .route("/-/readiness", get(readiness))
         .route("/-/liveness", get(liveness))
         .with_state(gateway)
+        .merge(sign_in)
 }
 
 fn refuse(rejection: Rejection) -> Response {
@@ -101,6 +111,7 @@ async fn relay(State(gateway): State<Arc<Gateway>>, Path(server): Path<String>, 
         .and_then(|value| value.to_str().ok())
         .map(str::to_owned);
     let span = request_span(&server, &parts.method, session.as_deref());
+    let authority = authority(&parts.uri, &parts.headers);
     async {
         let Ok(body) = to_bytes(body, MAX_REQUEST_BODY).await else {
             return rpc_error(
@@ -134,7 +145,7 @@ async fn relay(State(gateway): State<Arc<Gateway>>, Path(server): Path<String>, 
             }
             Err(failure) => {
                 record_failure(&tracing::Span::current(), failure.error_type());
-                failed(&server, &outgoing.body, &failure)
+                failed(&server, authority.as_ref(), &outgoing.body, &failure)
             }
         }
     }
@@ -143,15 +154,24 @@ async fn relay(State(gateway): State<Arc<Gateway>>, Path(server): Path<String>, 
 }
 
 /// A failure is answered with 502, never with what the upstream said: a 401 or
-/// a `WWW-Authenticate` reaching the host would send it into an OAuth flow
-/// against this address, which cannot complete one.
-fn failed(server: &str, request_body: &[u8], failure: &UpstreamError) -> Response {
+/// a `WWW-Authenticate` reaching the host would send it into an OAuth flow.
+/// The exception is a server that needs a login, where the gateway sends its
+/// own challenge so the host can sign in here.
+fn failed(server: &str, authority: Option<&Authority>, request_body: &[u8], failure: &UpstreamError) -> Response {
     warn!(
         server,
         error_type = failure.error_type(),
         "request could not be relayed"
     );
-    rpc_error(StatusCode::BAD_GATEWAY, request_body, &failure.to_string())
+    let message = failure.to_string();
+    match authority.and_then(|authority| failure.needs_login().then(|| challenge(authority, server)).flatten()) {
+        Some(challenge) => {
+            let mut response = rpc_error(StatusCode::UNAUTHORIZED, request_body, &message);
+            response.headers_mut().insert(WWW_AUTHENTICATE, challenge);
+            response
+        }
+        None => rpc_error(StatusCode::BAD_GATEWAY, request_body, &message),
+    }
 }
 
 /// The request's headers minus what describes the host's own connection, and
@@ -197,6 +217,10 @@ fn relayed(upstream: reqwest::Response, open: Open) -> Response {
     // OAuth discovery from the host against this address just as a 401 would.
     headers.remove(WWW_AUTHENTICATE);
     headers.remove(PROXY_AUTHENTICATE);
+    // This is served from the gateway's origin, where a script could read the
+    // sign-in page and post its consent. `insert` drops every upstream value.
+    headers.insert(CONTENT_SECURITY_POLICY, HeaderValue::from_static("sandbox"));
+    headers.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
     let body = upstream.bytes_stream().map(move |chunk| {
         let _held = &open;
         chunk

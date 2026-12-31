@@ -9,6 +9,7 @@
 //! machine, since loopback is shared between them.
 
 use axum::http::header::{AUTHORIZATION, HOST, ORIGIN};
+use axum::http::uri::Authority;
 use axum::http::{HeaderMap, Uri};
 use secrecy::{ExposeSecret, SecretString};
 use sha2::{Digest, Sha256};
@@ -24,6 +25,7 @@ pub(super) enum Rejection {
 
 /// The token the gateway asks for, kept as a digest so that comparing it takes
 /// the same time whatever was presented and wherever it first differs.
+#[derive(Clone)]
 pub(super) struct LocalToken([u8; 32]);
 
 impl LocalToken {
@@ -31,7 +33,7 @@ impl LocalToken {
         Self(Sha256::digest(token.expose_secret().as_bytes()).into())
     }
 
-    fn accepts(&self, presented: &str) -> bool {
+    pub(super) fn accepts(&self, presented: &str) -> bool {
         let digest: [u8; 32] = Sha256::digest(presented.as_bytes()).into();
         digest
             .iter()
@@ -74,6 +76,14 @@ pub(super) fn check_origin(uri: &Uri, headers: &HeaderMap) -> Result<(), Rejecti
     Ok(())
 }
 
+/// The name the request reached the gateway by, which [`check_origin`] has
+/// already held to loopback.
+pub(super) fn authority(uri: &Uri, headers: &HeaderMap) -> Option<Authority> {
+    uri.authority()
+        .cloned()
+        .or_else(|| headers.get(HOST)?.to_str().ok()?.parse().ok())
+}
+
 pub(super) fn check_bearer(headers: &HeaderMap, token: &LocalToken) -> Result<(), Rejection> {
     let presented = headers
         .get(AUTHORIZATION)
@@ -92,11 +102,11 @@ fn bearer_token(value: &str) -> Option<&str> {
 
 fn is_local_authority(authority: &str) -> bool {
     authority
-        .parse::<axum::http::uri::Authority>()
+        .parse::<Authority>()
         .is_ok_and(|authority| is_local_host(authority.host()))
 }
 
-fn is_local_host(host: &str) -> bool {
+pub(super) fn is_local_host(host: &str) -> bool {
     let host = host.trim_start_matches('[').trim_end_matches(']');
     host.eq_ignore_ascii_case("localhost") || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
