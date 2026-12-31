@@ -4,6 +4,7 @@ mod claim_policy;
 mod client_authentication;
 mod constants;
 mod jwks;
+mod request_credential;
 #[cfg(test)]
 #[path = "lib_tests.rs"]
 mod tests;
@@ -33,6 +34,7 @@ pub use crate::claim_policy::ClaimPolicy;
 pub use crate::client_authentication::{ClientAuthentication, ClientSecret};
 use crate::constants::{MAX_DISCOVERY_BYTES, MAX_TOKEN_BYTES, MAX_TOKEN_RESPONSE_BYTES, REQUEST_TIMEOUT};
 use crate::jwks::JwksSource;
+pub use crate::request_credential::{bearer_token, RequestCredential, RequestCredentialError};
 
 /// The ways a deployment authenticates its callers.
 ///
@@ -542,8 +544,14 @@ impl TrustedProxyNetworks {
     }
 
     /// Return true when the address is inside one of the trusted networks.
+    ///
+    /// A dual-stack listener reports an IPv4 peer as an IPv4-mapped IPv6 address,
+    /// so both spellings of the same peer are checked.
     pub fn contains(&self, peer: IpAddr) -> bool {
-        self.0.iter().any(|network| network.contains(&peer))
+        let canonical = peer.to_canonical();
+        self.0
+            .iter()
+            .any(|network| network.contains(&peer) || network.contains(&canonical))
     }
 
     /// Return the parsed trusted networks.
