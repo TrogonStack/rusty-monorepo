@@ -712,6 +712,27 @@ async fn a_web_page_cannot_start_a_login() {
 }
 
 #[tokio::test]
+async fn the_page_that_asks_does_not_look_like_a_finished_login() {
+    let harness = Harness::start().await;
+    let url = harness.authorize_url(&harness.client_id().await);
+
+    let page = harness
+        .http
+        .get(url)
+        .send()
+        .await
+        .expect("send")
+        .text()
+        .await
+        .expect("page");
+
+    assert!(!page.contains("<svg"), "{page}");
+    assert!(page.contains("<dt>Server</dt><dd><code>remote</code></dd>"), "{page}");
+    let address = harness.provider.base().trim_start_matches("http://");
+    assert!(page.contains(&format!("<dt>Address</dt><dd>{address}</dd>")), "{page}");
+}
+
+#[tokio::test]
 async fn a_consent_ticket_is_used_once() {
     let harness = Harness::start().await;
     let ticket = harness.ticket(&harness.client_id().await).await;

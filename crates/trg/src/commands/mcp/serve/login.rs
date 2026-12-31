@@ -266,25 +266,31 @@ async fn authorize(
     let Some(ticket) = gateway.logins.asked.insert(asked) else {
         return failure_page(StatusCode::SERVICE_UNAVAILABLE, "Try again.");
     };
+    let address_row = gateway
+        .upstreams
+        .displayable_authority(&server)
+        .map(|authority| format!("<dt>Address</dt><dd>{}</dd>", escape_html(&authority)))
+        .unwrap_or_default();
     let token_field = if gateway.token.is_some() {
-        "<p><label>Gateway token <input type=\"password\" name=\"gateway_token\" required autocomplete=\"off\"></label></p>"
+        "<label>Gateway token<input type=\"password\" name=\"gateway_token\" required autocomplete=\"off\"></label>"
     } else {
         ""
     };
+    let name = escape_html(&server);
     html(
         StatusCode::OK,
         &page(
-            "Sign in",
-            Mark::Ok,
-            "Sign in",
+            &format!("Sign in to {name}"),
+            None,
+            "Sign in to MCP server",
             &format!(
-                "<p class=\"subject\"><code>{}</code></p>\n\
-                 <p>An MCP client listening on <code>{destination}</code> asks you to sign in to this server. \
-                 Continue only if you just started this.</p>\n\
+                "<dl><dt>Server</dt><dd><code>{name}</code></dd>{address_row}<dt>Requested by</dt><dd>{destination}</dd></dl>\n\
                  <form method=\"post\" action=\"{}\">\
                  <input type=\"hidden\" name=\"ticket\" value=\"{}\">{token_field}\
-                 <p><button type=\"submit\">Continue</button></p></form>",
-                escape_html(&server),
+                 <button type=\"submit\">Continue to sign in</button></form>\n\
+                 <p class=\"note\">If this browser is already signed in to the service, it may approve \
+                 without asking. Check that the right account is open first.</p>\n\
+                 <p class=\"note\">Didn't start this? Close this tab and nothing changes.</p>",
                 escape_html(site.endpoint("consent").path()),
                 escape_html(&ticket),
             ),
@@ -542,7 +548,7 @@ fn failure_page(status: StatusCode, reason: &str) -> Response {
         status,
         &page(
             "Sign in failed",
-            Mark::Bad,
+            Some(Mark::Bad),
             "Sign in failed",
             &format!("<p>{}</p>", escape_html(reason)),
         ),

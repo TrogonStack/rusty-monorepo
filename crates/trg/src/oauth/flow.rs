@@ -440,7 +440,7 @@ fn wait_for_callback(
 fn success_response(server_name: &str) -> Response<std::io::Cursor<Vec<u8>>> {
     html_response(&page(
         "Authorized",
-        Mark::Ok,
+        Some(Mark::Ok),
         "Authorized",
         &format!(
             "<p class=\"subject\"><code>{}</code></p>\n<p><code>trg</code> is finishing in your terminal. You can close this tab.</p>",
@@ -452,7 +452,7 @@ fn success_response(server_name: &str) -> Response<std::io::Cursor<Vec<u8>>> {
 fn provider_error_response() -> Response<std::io::Cursor<Vec<u8>>> {
     html_response(&page(
         "Authorization failed",
-        Mark::Bad,
+        Some(Mark::Bad),
         "Authorization failed",
         "<p>Nothing was stored. Your terminal has the reason. You can close this tab.</p>",
     ))
@@ -476,7 +476,7 @@ impl Mark {
     }
 }
 
-/// The page a browser lands on when the flow ends.
+/// The page a browser is shown when the flow needs an answer or ends.
 ///
 /// The markup is a file rather than a string literal so the CSS keeps its own
 /// braces and an editor can highlight it. `include_str!` reads it at compile
@@ -487,6 +487,8 @@ impl Mark {
 /// into a request some third party could count, and it would break on the
 /// air-gapped hosts that are the reason `token` exists alongside `token_file`.
 ///
+/// `mark` reports an outcome, so a page that is still asking has none.
+///
 /// `body` is substituted as markup, so anything from outside this function has
 /// to go through [`escape_html`] before it gets here.
 #[cfg_attr(
@@ -496,10 +498,10 @@ impl Mark {
         reason = "The bundled HTML template contains CSS braces and named markup slots, so format! cannot parse it as a Rust format string"
     )
 )]
-pub(crate) fn page(title: &str, mark: Mark, heading: &str, body: &str) -> String {
+pub(crate) fn page(title: &str, mark: Option<Mark>, heading: &str, body: &str) -> String {
     TEMPLATE
         .replace("{{TITLE}}", title)
-        .replace("{{MARK}}", mark.svg())
+        .replace("{{MARK}}", mark.map_or("", |mark| mark.svg()))
         .replace("{{HEADING}}", heading)
         .replace("{{BODY}}", body)
 }
