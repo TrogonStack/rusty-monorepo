@@ -346,6 +346,11 @@ impl PendingMcp {
         self.entry.secrets.as_deref()
     }
 
+    /// [`ListedMcpServer::url`] for this server.
+    pub fn displayable_url(&self) -> String {
+        displayable_url(&self.entry)
+    }
+
     /// Every distinct secret this server's vars name.
     ///
     /// Deduplicated, because two vars pointing at the same coordinates are one

@@ -71,6 +71,18 @@ impl Upstreams {
         self.slots.contains_key(name)
     }
 
+    /// `host[:port]` of one server, to show the user. Reads the config and no
+    /// secret, so it is `None` when the address itself comes from a var.
+    pub(super) fn displayable_authority(&self, name: &str) -> Option<String> {
+        let url = match &self.source {
+            Source::Config(path) => config::load_mcp(path, name).ok()?.displayable_url(),
+            #[cfg(test)]
+            Source::Wired(servers) => servers.get(name)?.url.clone(),
+        };
+        let authority = reqwest::Url::parse(&url).ok()?.authority().to_owned();
+        (!authority.is_empty() && !authority.contains('$')).then_some(authority)
+    }
+
     /// Forgets whatever is held for `name`, so the next request reads its
     /// credential again.
     pub(super) async fn forget(&self, name: &str) {
