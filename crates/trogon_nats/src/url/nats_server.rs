@@ -10,7 +10,7 @@ use super::{redact_server_list, redact_server_userinfo, split_userinfo};
 #[derive(Debug, Clone)]
 pub struct NatsServer {
     address: SecretString,
-    redacted: String,
+    loggable: String,
 }
 
 impl NatsServer {
@@ -19,12 +19,12 @@ impl NatsServer {
         servers
             .iter()
             .zip(redact_server_list(servers))
-            .map(|(server, redacted)| {
+            .map(|(server, loggable)| {
                 let (address, userinfo) = split_userinfo(server);
                 (
                     Self {
                         address: address.into(),
-                        redacted,
+                        loggable,
                     },
                     userinfo,
                 )
@@ -32,17 +32,17 @@ impl NatsServer {
             .collect()
     }
 
-    pub(crate) fn redacted(&self) -> &str {
-        &self.redacted
+    pub(crate) fn loggable(&self) -> &str {
+        &self.loggable
     }
 }
 
 impl From<String> for NatsServer {
     fn from(address: String) -> Self {
-        let redacted = redact_server_userinfo(&address);
+        let loggable = redact_server_userinfo(&address);
         Self {
             address: address.into(),
-            redacted,
+            loggable,
         }
     }
 }

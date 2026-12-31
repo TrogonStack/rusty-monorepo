@@ -277,7 +277,7 @@ fn connected(config: &NatsConfig, result: Result<Client, async_nats::ConnectErro
 }
 
 fn servers_for_logging(servers: &[NatsServer]) -> Vec<&str> {
-    servers.iter().map(NatsServer::redacted).collect()
+    servers.iter().map(NatsServer::loggable).collect()
 }
 
 /// `server` with the user name, password, or token it carries replaced by
